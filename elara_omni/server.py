@@ -1,0 +1,530 @@
+"""ELARA Omni Host HTTP + SSE Server (Desktop Web + LAN Mobile App Remote Backend)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import queue
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from dataclasses import asdict
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from elara_omni import BUILD_CHANNEL, VERSION
+from elara_omni.config import CHANNEL_PRESETS, get_lan_ip
+from elara_omni.engine import OmniEngine
+from elara_omni.providers import test_channel
+from elara_omni.tools import classify_shell_risk
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+
+
+def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]:
+    class OmniHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            del format, args
+
+        def _send_json(self, data: Any, status: int = 200) -> None:
+            raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_bytes(
+            self,
+            body: bytes,
+            ctype: str,
+            status: int = 200,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json(self) -> dict[str, Any]:
+            n = int(self.headers.get("Content-Length") or "0")
+            if n <= 0 or n > 4_000_000:
+                return {}
+            raw = self.rfile.read(n).decode("utf-8", "ignore")
+            try:
+                obj = json.loads(raw)
+                return obj if isinstance(obj, dict) else {}
+            except ValueError:
+                return {}
+
+        def _check_auth(self, parsed: urllib.parse.ParseResult) -> bool:
+            # Localhost is trusted; LAN/remote mobile clients authenticate via pairing token.
+            client_ip = str(self.client_address[0] or "")
+            if client_ip in ("127.0.0.1", "::1"):
+                return True
+            token = engine.settings.get().pairing_token
+            hdr = str(self.headers.get("X-Elara-Token") or "").strip()
+            qs = urllib.parse.parse_qs(parsed.query)
+            q_tok = (qs.get("token") or [""])[0].strip()
+            return bool(token) and (hdr == token or q_tok == token)
+
+        def do_OPTIONS(self) -> None:  # noqa: N802
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type,X-Elara-Token")
+            self.end_headers()
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            # Static UI shell (accessible over LAN so mobile browser loads pairing cleanly).
+            if path in ("/", "/index.html", "/styles.css", "/app.js", "/manifest.json"):
+                fname = "index.html" if path == "/" else path.lstrip("/")
+                fpath = WEB_DIR / fname
+                if fpath.exists():
+                    ctype, _ = mimetypes.guess_type(str(fpath))
+                    self._send_bytes(fpath.read_bytes(), f"{ctype or 'text/plain'}; charset=utf-8")
+                    return
+
+            if path == "/api/health":
+                self._send_json(
+                    {
+                        "ok": True,
+                        "version": VERSION,
+                        "channel": BUILD_CHANNEL,
+                        "host_lan_url": f"http://{get_lan_ip()}:{port}",
+                    }
+                )
+                return
+
+            if not self._check_auth(parsed):
+                self._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
+                return
+
+            if path == "/api/bootstrap":
+                s = engine.settings.get()
+                lan = get_lan_ip()
+                pair_url = f"http://{lan}:{port}/?token={s.pairing_token}"
+                self._send_json(
+                    {
+                        "version": VERSION,
+                        "channel": BUILD_CHANNEL,
+                        "host": {
+                            "lan_ip": lan,
+                            "port": port,
+                            "lan_url": f"http://{lan}:{port}",
+                            "pair_url": pair_url,
+                            "pairing_token": s.pairing_token,
+                        },
+                        "settings": asdict(s),
+                        "channels": [c.public_dict() for c in engine.channels.list_channels()],
+                        "active_channel_id": engine.channels.get_active().id,
+                        "channel_presets": CHANNEL_PRESETS,
+                        "agents": engine.hub.list_agents_status(),
+                        "conversations": engine.store.list_conversations(),
+                        "evolution": engine.store.evolution_stats(),
+                        "skills": engine.store.list_skills(),
+                        "plans": engine.store.list_plans(),
+                        "tasks": engine.store.list_tasks(),
+                        "plugins": engine.registry.loaded_plugins,
+                        "tool_count": len(engine.registry.list_specs()),
+                        "mcp_servers": engine.mcp.list_servers(),
+                        "pending_approvals": engine.list_pending_approvals(),
+                    }
+                )
+                return
+
+            if path == "/api/conversations":
+                status_f = (qs.get("status") or ["all"])[0]
+                agent_f = (qs.get("agent_id") or [""])[0]
+                q_f = (qs.get("q") or [""])[0]
+                self._send_json(
+                    {
+                        "conversations": engine.store.list_conversations(
+                            status=status_f, agent_id=agent_f, query=q_f
+                        )
+                    }
+                )
+                return
+
+            if path.startswith("/api/conversations/") and path.endswith("/messages"):
+                cid = path.split("/")[3]
+                engine.store.update_conversation(cid, unread=0)
+                self._send_json(
+                    {
+                        "conversation": engine.store.get_conversation(cid),
+                        "messages": engine.store.list_messages(cid),
+                        "artifacts": engine.store.list_artifacts(cid),
+                        "pending_approvals": engine.list_pending_approvals(cid),
+                    }
+                )
+                return
+
+            if path.startswith("/api/conversations/") and path.endswith("/export.zip"):
+                cid = path.split("/")[3]
+                blob = engine.store.export_conversation_zip(cid)
+                self._send_bytes(
+                    blob,
+                    "application/zip",
+                    extra_headers={
+                        "Content-Disposition": f'attachment; filename="elara-{cid}.zip"'
+                    },
+                )
+                return
+
+            if path == "/api/agents":
+                self._send_json(
+                    {
+                        "agents": engine.hub.list_agents_status(),
+                        "active_runs": engine.hub.active_runs_snapshot(),
+                    }
+                )
+                return
+
+            if path == "/api/files":
+                raw_dir = (qs.get("path") or [engine.settings.get().default_workspace])[0]
+                p = Path(raw_dir).expanduser()
+                if not p.exists():
+                    self._send_json({"error": f"路径不存在：{p}"}, status=404)
+                    return
+                if p.is_file():
+                    txt = p.read_text(encoding="utf-8", errors="replace")[:30000]
+                    self._send_json({"kind": "file", "path": str(p), "content": txt})
+                    return
+                entries = []
+                for c in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:120]:
+                    try:
+                        sz = 0 if c.is_dir() else c.stat().st_size
+                    except OSError:
+                        sz = 0
+                    entries.append(
+                        {"name": c.name, "path": str(c), "is_dir": c.is_dir(), "size": sz}
+                    )
+                self._send_json(
+                    {"kind": "dir", "path": str(p), "parent": str(p.parent), "entries": entries}
+                )
+                return
+
+            if path == "/api/media/status":
+                url = engine.settings.get().comfyui_url.rstrip("/")
+                comfy_ok, running, pending = False, 0, 0
+                try:
+                    with urllib.request.urlopen(f"{url}/queue", timeout=1.5) as r:  # noqa: S310
+                        q = json.loads(r.read().decode("utf-8", "ignore"))
+                    comfy_ok = True
+                    running = len(q.get("queue_running") or [])
+                    pending = len(q.get("queue_pending") or [])
+                except Exception:  # noqa: BLE001
+                    pass
+                self._send_json(
+                    {
+                        "comfyui_url": url,
+                        "comfyui_online": comfy_ok,
+                        "queue_running": running,
+                        "queue_pending": pending,
+                        "devhub_url": engine.settings.get().devhub_url,
+                    }
+                )
+                return
+
+            if path == "/api/version/check":
+                # OTA Update manifest check (for Phase 4 Android APK + Web Hot-Update)
+                s = engine.settings.get()
+                latest = VERSION
+                download_url = ""
+                notes = "当前已是最新稳定版本。"
+                if s.ota_manifest_url.startswith(("http://", "https://")):
+                    try:
+                        with urllib.request.urlopen(s.ota_manifest_url, timeout=4.0) as r:  # noqa: S310
+                            m = json.loads(r.read().decode("utf-8", "ignore"))
+                        latest = str(m.get("version") or VERSION)
+                        download_url = str(m.get("apk_url") or "")
+                        notes = str(m.get("notes") or "")
+                    except Exception:  # noqa: BLE001
+                        pass
+                self._send_json(
+                    {
+                        "current_version": VERSION,
+                        "latest_version": latest,
+                        "has_update": latest != VERSION,
+                        "apk_url": download_url,
+                        "notes": notes,
+                    }
+                )
+                return
+
+            if path == "/api/stream":
+                cid = (qs.get("conv_id") or ["__global__"])[0]
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                sub = engine.bus.subscribe(cid)
+                try:
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            ev = sub.get(timeout=15.0)
+                            frame = f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode()
+                            self.wfile.write(frame)
+                            self.wfile.flush()
+                        except queue.Empty:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    engine.bus.unsubscribe(cid, sub)
+                return
+
+            self._send_json({"error": "Not Found"}, status=404)
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            if not self._check_auth(parsed):
+                self._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
+                return
+            body = self._read_json()
+
+            if path == "/api/conversations":
+                conv = engine.store.create_conversation(
+                    title=str(body.get("title") or "新对话"),
+                    agent_id=str(body.get("agent_id") or engine.settings.get().default_agent),
+                    workspace=str(body.get("workspace") or engine.settings.get().default_workspace),
+                )
+                self._send_json({"conversation": conv})
+                return
+
+            if path.startswith("/api/conversations/") and path.endswith("/send"):
+                cid = path.split("/")[3]
+                txt = str(body.get("content") or "").strip()
+                if not txt:
+                    self._send_json({"error": "消息不能为空"}, status=400)
+                    return
+                msg = engine.send_message_async(
+                    cid,
+                    txt,
+                    agent_id=str(body.get("agent_id") or "") or None,
+                    channel_id=str(body.get("channel_id") or "") or None,
+                )
+                self._send_json({"message": msg})
+                return
+
+            if path.startswith("/api/conversations/") and path.endswith("/stop"):
+                cid = path.split("/")[3]
+                engine.stop_conversation(cid)
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/approvals/resolve":
+                aid = str(body.get("approval_id") or "")
+                dec = str(body.get("decision") or "deny")
+                ok = engine.resolve_approval(aid, dec)
+                self._send_json({"ok": ok})
+                return
+
+            if path == "/api/channels":
+                ch = engine.channels.upsert(body, make_active=bool(body.get("make_active", True)))
+                self._send_json(
+                    {
+                        "channel": ch.public_dict(),
+                        "channels": [c.public_dict() for c in engine.channels.list_channels()],
+                        "active_channel_id": engine.channels.get_active().id,
+                    }
+                )
+                return
+
+            if path == "/api/channels/activate":
+                cid = str(body.get("id") or "")
+                engine.channels.set_active(cid)
+                self._send_json({"active_channel_id": engine.channels.get_active().id})
+                return
+
+            if path == "/api/channels/test":
+                cid = str(body.get("id") or "")
+                found_ch = next((c for c in engine.channels.list_channels() if c.id == cid), None)
+                if found_ch is None:
+                    self._send_json({"ok": False, "message": "未找到渠道"}, status=404)
+                    return
+                test_ok, test_msg = test_channel(found_ch)
+                self._send_json({"ok": test_ok, "message": test_msg})
+                return
+
+            if path == "/api/agents/install":
+                aid = str(body.get("agent_id") or "")
+                inst_ok, inst_msg = engine.hub.start_install_agent(aid)
+                self._send_json({"ok": inst_ok, "message": inst_msg})
+                return
+
+            if path == "/api/agents/custom":
+                desc = engine.hub.add_custom_agent(
+                    name=str(body.get("name") or ""),
+                    binary=str(body.get("binary") or ""),
+                    args_template=str(body.get("args_template") or "{prompt}"),
+                    subtitle=str(body.get("subtitle") or ""),
+                )
+                self._send_json({"agent": asdict(desc), "agents": engine.hub.list_agents_status()})
+                return
+
+            if path == "/api/hive/run":
+                goal = str(body.get("goal") or "").strip()
+                agents = [str(a) for a in (body.get("agent_ids") or ["elara"])]
+                if not goal:
+                    self._send_json({"error": "请输入蜂巢协作目标"}, status=400)
+                    return
+                conv = engine.run_hive_async(
+                    goal, agents, workspace=str(body.get("workspace") or "")
+                )
+                self._send_json({"conversation": conv})
+                return
+
+            if path == "/api/terminal/exec":
+                cmd = str(body.get("command") or "").strip()
+                cwd = str(body.get("cwd") or engine.settings.get().default_workspace)
+                if not cmd:
+                    self._send_json({"error": "命令不能为空"}, status=400)
+                    return
+                rk, rsn = classify_shell_risk(cmd)
+                if rk == "blocked":
+                    self._send_json({"ok": False, "output": rsn}, status=400)
+                    return
+                proc = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        f"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); {cmd}",
+                    ],
+                    cwd=cwd if Path(cwd).exists() else str(Path.home()),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+                self._send_json(
+                    {
+                        "ok": proc.returncode == 0,
+                        "exit_code": proc.returncode,
+                        "output": out[:12000],
+                    }
+                )
+                return
+
+            if path == "/api/plans":
+                plan = engine.store.add_plan(
+                    str(body.get("title") or ""),
+                    conv_id=str(body.get("conv_id") or ""),
+                    notes=str(body.get("notes") or ""),
+                )
+                self._send_json({"plan": plan, "plans": engine.store.list_plans()})
+                return
+
+            if path == "/api/plans/status":
+                engine.store.update_plan(
+                    str(body.get("id") or ""), str(body.get("status") or "done")
+                )
+                self._send_json({"plans": engine.store.list_plans()})
+                return
+
+            if path == "/api/skills":
+                sk = engine.store.add_skill(
+                    str(body.get("name") or ""),
+                    str(body.get("description") or ""),
+                    str(body.get("prompt_template") or ""),
+                )
+                self._send_json(
+                    {
+                        "skill": sk,
+                        "skills": engine.store.list_skills(),
+                        "evolution": engine.store.evolution_stats(),
+                    }
+                )
+                return
+
+            if path == "/api/settings":
+                updated = engine.settings.update(body)
+                self._send_json({"settings": asdict(updated)})
+                return
+
+            self._send_json({"error": "Not Found"}, status=404)
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            if not self._check_auth(parsed):
+                self._send_json({"error": "Unauthorized"}, status=401)
+                return
+            if path.startswith("/api/conversations/"):
+                cid = path.split("/")[3]
+                engine.store.delete_conversation(cid)
+                self._send_json({"ok": True})
+                return
+            if path.startswith("/api/channels/"):
+                cid = path.split("/")[3]
+                engine.channels.delete(cid)
+                self._send_json(
+                    {"channels": [c.public_dict() for c in engine.channels.list_channels()]}
+                )
+                return
+            if path.startswith("/api/plans/"):
+                engine.store.delete_plan(path.split("/")[3])
+                self._send_json({"plans": engine.store.list_plans()})
+                return
+            if path.startswith("/api/skills/"):
+                engine.store.delete_skill(path.split("/")[3])
+                self._send_json({"skills": engine.store.list_skills()})
+                return
+            self._send_json({"error": "Not Found"}, status=404)
+
+    return OmniHandler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ELARA Omni Host Server")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+
+    engine = OmniEngine()
+    httpd = ThreadingHTTPServer((args.host, args.port), _make_handler(engine, args.port))
+    lan = get_lan_ip()
+    tok = engine.settings.get().pairing_token
+    print(f"[ELARA Omni v{VERSION}] Host running:")
+    print(f"  Desktop : http://127.0.0.1:{args.port}")
+    print(f"  Mobile  : http://{lan}:{args.port}/?token={tok}")
+    sys.stdout.flush()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

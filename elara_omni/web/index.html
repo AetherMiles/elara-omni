@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>ELARA Omni · 全能多 Agent 助手</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-theme="mist_blue">
+  <div id="app" class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
+    <!-- Left Sidebar / Mobile Slide-Over Drawer (DSH Go style) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-top">
+        <div class="brand-pill">
+          <span class="brand-dot">✦</span>
+          <div>
+            <div class="brand-title">ELARA Omni</div>
+            <div id="evo-badge" class="brand-sub">Lv.1 探索者 · 0 XP</div>
+          </div>
+        </div>
+        <button id="btn-new-chat" class="btn-primary btn-sm">＋ 新对话</button>
+      </div>
+
+      <div class="sb-search-wrap">
+        <input id="conv-search" class="input-pill" placeholder="🔍 搜索对话…" />
+      </div>
+
+      <div id="agent-pills" class="pill-strip"></div>
+
+      <div class="filter-strip">
+        <button class="filter-chip active" data-filter="all">全部</button>
+        <button class="filter-chip" data-filter="running">运行中</button>
+        <button class="filter-chip" data-filter="pending_approval">待确认</button>
+        <button class="filter-chip" data-filter="unread">未读</button>
+      </div>
+
+      <div id="conv-list" class="conv-list"></div>
+
+      <div class="sb-footer">
+        <div class="host-chip" id="btn-nav-host" title="查看主机与手机配对">
+          <span class="status-dot online"></span>
+          <div>
+            <div class="host-name">本机引擎</div>
+            <div id="host-sub" class="host-sub">运行中</div>
+          </div>
+        </div>
+        <div class="sb-footer-icons">
+          <button id="btn-nav-agents" class="icon-btn" title="Agent 与蜂巢中心">🤖</button>
+          <button id="btn-nav-features" class="icon-btn" title="全部功能">⊞</button>
+          <button id="btn-nav-settings" class="icon-btn" title="设置">⚙</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-area">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="tb-left">
+          <button id="btn-menu" class="icon-btn mobile-only" aria-label="菜单">☰</button>
+          <button id="btn-back" class="icon-btn hidden" aria-label="返回">←</button>
+          <div>
+            <div id="topbar-title" class="tb-title">ELARA Omni</div>
+            <div id="topbar-sub" class="tb-sub">全能多 Agent · 电脑管控 · 持续进化</div>
+          </div>
+        </div>
+        <div class="tb-right">
+          <button id="btn-top-agents" class="pill-btn">🤖 Agent</button>
+          <button id="btn-top-features" class="pill-btn">⊞ 功能</button>
+          <button id="btn-top-settings" class="pill-btn">⚙ 设置</button>
+        </div>
+      </header>
+
+      <!-- VIEW 1: Chat Workspace -->
+      <section id="view-chat" class="view active">
+        <div id="messages-scroll" class="messages-scroll">
+          <div id="empty-hero" class="empty-hero">
+            <div class="hero-orb">✦</div>
+            <h1>你好，我是 ELARA Omni</h1>
+            <p>不局限单一项目：自由聊天、联网检索、视觉控电脑、装软件，或随时调度 DSH / Claude / Codex / OpenCode 与蜂巢协作。</p>
+            <div class="starter-grid">
+              <button class="starter-card" data-prompt="打开 Edge 浏览器">
+                <b>🌐 打开 Edge 浏览器</b><span>自动检索注册表/开始菜单秒开任意软件</span>
+              </button>
+              <button class="starter-card" data-prompt="巡检一下我电脑当前的显卡显存占用、已运行的本地 AI 服务和磁盘剩余空间">
+                <b>🖥 本机算力与服务巡检</b><span>一键查 RTX 显卡、Ollama、ComfyUI 与磁盘</span>
+              </button>
+              <button class="starter-card" data-prompt="联网查一下 ToDesk Windows 目前最新版本号是多少，官方下载源是什么？">
+                <b>🔍 联网实时检索与验源</b><span>自带 web_search 查最新版本与官网</span>
+              </button>
+              <button class="starter-card" data-prompt="调用 capture_screen 看一眼我当前电脑屏幕，告诉我上面正在做什么">
+                <b>👁 视觉看屏协助</b><span>Visual CUA 看懂屏幕并按需精准操控</span>
+              </button>
+            </div>
+          </div>
+          <div id="messages-list" class="messages-list"></div>
+        </div>
+
+        <!-- Live Pending Remote Approval Banner -->
+        <div id="approval-banner" class="approval-banner hidden">
+          <div class="ap-head">🔐 等待你确认操作（桌面/手机均可一键审批）</div>
+          <pre id="approval-body" class="ap-body"></pre>
+          <div class="ap-actions">
+            <button id="ap-allow" class="btn-ok">✅ 允许本次</button>
+            <button id="ap-allow-all" class="btn-warn">⚡ 本轮全部放行</button>
+            <button id="ap-deny" class="btn-danger">✕ 拒绝</button>
+          </div>
+        </div>
+
+        <!-- Bottom Composer -->
+        <div class="composer-wrap">
+          <div class="composer-meta">
+            <select id="composer-agent" class="mini-select" title="选择执行引擎"></select>
+            <select id="composer-channel" class="mini-select" title="选择共享模型渠道"></select>
+            <span id="composer-status" class="composer-status">就绪</span>
+          </div>
+          <div class="composer-box">
+            <textarea id="composer-input" rows="1" placeholder="问我任何问题，或直接下达电脑操作/安装软件/编程任务…"></textarea>
+            <button id="btn-send" class="btn-primary">发送</button>
+            <button id="btn-stop" class="btn-danger hidden">⏹ 停止</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: Agent Hub & Hive (DSH Go Screenshots 1 & 2) -->
+      <section id="view-agents" class="view hidden">
+        <div class="page-scroll">
+          <!-- Hive Card -->
+          <div class="card highlight-card">
+            <div class="card-row">
+              <div>
+                <div class="card-title">🐝 蜂巢（Multi-Agent 协同）</div>
+                <div class="card-desc">看 Agent 们在哪、在做什么，拉几个一起并发做事</div>
+              </div>
+              <span id="hive-active-count" class="tag-badge">0 运行中</span>
+            </div>
+            <div id="hive-checks" class="hive-checks"></div>
+            <div class="inline-form">
+              <input id="hive-goal" class="input-field" placeholder="输入协同目标（如：从架构与实操两方面评估我的项目方案）…" />
+              <button id="btn-run-hive" class="btn-primary">启动蜂巢</button>
+            </div>
+          </div>
+
+          <!-- Unified Model Channels Card -->
+          <div class="card">
+            <div class="card-row">
+              <div>
+                <div class="card-title">🔑 模型渠道（统一共享）</div>
+                <div class="card-desc">Key 只填一次，ELARA / DSH / Claude / Codex / OpenCode 全部自动共用</div>
+              </div>
+              <button id="btn-toggle-ch-form" class="btn-ghost">＋ 配置 / 新建</button>
+            </div>
+            <div id="channels-list" class="stack-list"></div>
+            <div id="channel-editor" class="sub-panel hidden">
+              <div id="channel-presets" class="pill-strip"></div>
+              <div class="form-grid">
+                <input id="ch-name" class="input-field" placeholder="渠道名称，如 DeepSeek Flash" />
+                <select id="ch-kind" class="input-field">
+                  <option value="openai_compat">OpenAI 兼容（DeepSeek/中转）</option>
+                  <option value="anthropic">Anthropic Claude 原生</option>
+                  <option value="ollama">本地 Ollama（免 Key）</option>
+                </select>
+                <input id="ch-url" class="input-field" placeholder="Base URL，如 https://api.deepseek.com/v1" />
+                <input id="ch-model" class="input-field" placeholder="模型名，如 deepseek-flash" />
+                <input id="ch-key" type="password" class="input-field" placeholder="API Key（留空保留原 Key）" />
+                <input id="ch-proxy" class="input-field" placeholder="代理（留空自动读 Windows 系统代理）" />
+              </div>
+              <div class="row-actions">
+                <label class="chk-label"><input id="ch-vision" type="checkbox" checked /> 👁 支持视觉识图</label>
+                <button id="btn-save-channel" class="btn-primary btn-sm">💾 保存并启用</button>
+                <span id="ch-editor-msg" class="muted-text"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Primary & More ACP Agents -->
+          <div class="card">
+            <div class="card-title">🤖 编程与通用 Agent 引擎（ACP 协议）</div>
+            <div class="card-desc">在本机统一运行与调度，未安装的可一键后台安装（自动补装 Node.js LTS）</div>
+            <div id="agents-list" class="stack-list"></div>
+          </div>
+
+          <!-- Custom ACP Agent -->
+          <div class="card">
+            <div class="card-title">⚙ 添加自定义 ACP / CLI Agent</div>
+            <div class="form-grid">
+              <input id="ca-name" class="input-field" placeholder="显示名称，如 MyAgent" />
+              <input id="ca-bin" class="input-field" placeholder="命令行可执行名，如 myagent" />
+              <input id="ca-args" class="input-field" placeholder="参数模板，如 run {prompt}" value="run {prompt}" />
+              <button id="btn-add-custom-agent" class="btn-primary">添加 Agent</button>
+            </div>
+          </div>
+
+          <!-- Run & Reclaim Governance -->
+          <div class="card">
+            <div class="card-title">♻ 运行与回收</div>
+            <div class="setting-row">
+              <div><div class="s-name">空闲多久后结束</div><div class="s-desc">仅回收无活跃会话且未等待确认的进程</div></div>
+              <select id="set-idle-min" class="mini-select">
+                <option value="5">5 分钟</option>
+                <option value="10">10 分钟</option>
+                <option value="30">30 分钟</option>
+                <option value="60">60 分钟</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div><div class="s-name">最多同时运行 Agent 数</div><div class="s-desc">保护显存与 CPU 资源</div></div>
+              <select id="set-max-agents" class="mini-select">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="4">4</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: All Features 9-Grid (DSH Go Screenshot 4) -->
+      <section id="view-features" class="view hidden">
+        <div class="page-scroll">
+          <div class="feature-grid">
+            <button class="feature-tile" data-tool="details"><span class="ft-ico">📈</span><b>对话详情</b><span>轨迹、改动与进度</span></button>
+            <button class="feature-tile" data-tool="artifacts"><span class="ft-ico">📦</span><b>产出的文件</b><span>预览、路径与记录</span></button>
+            <button class="feature-tile" data-tool="files"><span class="ft-ico">📁</span><b>文件浏览器</b><span>浏览与查看本机文件</span></button>
+            <button class="feature-tile" data-tool="terminal"><span class="ft-ico">💻</span><b>工作区终端</b><span>远程直跑 PowerShell</span></button>
+            <button class="feature-tile" data-tool="export"><span class="ft-ico">🗜</span><b>导出对话日志</b><span>一键打包成 ZIP</span></button>
+            <button class="feature-tile" data-tool="tasks"><span class="ft-ico">📋</span><b>后台任务</b><span>查看输出与状态</span></button>
+            <button class="feature-tile" data-tool="plans"><span class="ft-ico">🚩</span><b>计划与目标</b><span>长期目标与待办</span></button>
+            <button class="feature-tile" data-tool="skills"><span class="ft-ico">🧬</span><b>进化技能库</b><span>在对话里一键用技能</span></button>
+            <button class="feature-tile" data-tool="media"><span class="ft-ico">🎨</span><b>图像与视频</b><span>直连 ComfyUI 8188</span></button>
+          </div>
+          <div id="feature-detail" class="card"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: Settings & Mobile Pairing (DSH Go Screenshots 5, 6, 7) -->
+      <section id="view-settings" class="view hidden">
+        <div class="page-scroll">
+          <div class="card highlight-card">
+            <div class="card-title">📱 本机引擎 & 手机远程直连</div>
+            <div class="card-desc">手机连同一 Wi-Fi（或 Tailscale 异地组网），浏览器打开下方配对链接即可随时遥控电脑、审批命令；阶段 4 将直接打包成 Android APK 推送更新。</div>
+            <div class="pair-box">
+              <div><b>局域网配对链接：</b><code id="pair-url-code">-</code></div>
+              <div class="row-actions" style="margin-top:8px;">
+                <button id="btn-copy-pair" class="btn-primary btn-sm">📋 复制手机直连链接</button>
+                <button id="btn-rotate-token" class="btn-ghost btn-sm">🔄 重置配对码</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">🛡 权限与能力</div>
+            <div class="setting-row">
+              <div><div class="s-name">操作权限策略</div><div class="s-desc">控制写入文件、装软件与桌面点击的确认方式</div></div>
+              <select id="set-perm" class="mini-select">
+                <option value="confirm_writes">写操作前确认（推荐）</option>
+                <option value="auto_safe">安全自动放行</option>
+                <option value="read_only">仅只读查询</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div><div class="s-name">🖥 电脑视觉操控</div><div class="s-desc">允许截屏、启动软件与键鼠接管</div></div>
+              <input id="set-cua" type="checkbox" />
+            </div>
+            <div class="setting-row">
+              <div><div class="s-name">🌐 联网搜索</div><div class="s-desc">允许查实时资讯、软件官网与最新版本号</div></div>
+              <input id="set-web" type="checkbox" />
+            </div>
+            <div class="setting-row">
+              <div><div class="s-name">📂 默认工作目录</div><div class="s-desc">不强制绑定任何单一项目</div></div>
+              <input id="set-ws" class="input-field" style="max-width:260px;" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">🎨 外观与体验</div>
+            <div class="setting-row">
+              <div><div class="s-name">主题配色</div><div class="s-desc">雾蓝浅色 / 极夜深色</div></div>
+              <select id="set-theme" class="mini-select">
+                <option value="mist_blue">雾蓝（浅色）</option>
+                <option value="midnight">极夜（深色）</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div><div class="s-name">完成后自动收起过程</div><div class="s-desc">像 DSH Go 一样保持对话整洁</div></div>
+              <input id="set-collapse" type="checkbox" />
+            </div>
+            <div class="setting-row">
+              <div><div class="s-name">✨ 桌面 3D 宠物</div><div class="s-desc">当前伴侣：艾拉拉 3D（支持全局热键联动）</div></div>
+              <span class="tag-badge">已就绪</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-row">
+              <div>
+                <div class="card-title">ℹ 关于 ELARA Omni</div>
+                <div id="about-ver" class="card-desc">版本 v0.2.0 · 支持后续 Android App OTA 检查更新</div>
+              </div>
+              <button id="btn-check-update" class="btn-ghost btn-sm">检查更新</button>
+            </div>
+            <div id="update-msg" class="muted-text" style="margin-top:6px;"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Token Pairing Modal for LAN Mobile access without ?token= -->
+  <div id="auth-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>🔐 连接 ELARA Omni 主机</h3>
+      <p class="card-desc">检测到局域网/远程访问，请输入电脑端「设置」页显示的配对码。</p>
+      <input id="auth-token-input" class="input-field" placeholder="输入配对码…" />
+      <button id="btn-auth-submit" class="btn-primary" style="width:100%;margin-top:10px;">连接主机</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

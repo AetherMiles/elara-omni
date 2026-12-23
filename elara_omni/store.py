@@ -1,0 +1,442 @@
+"""SQLite persistence for Conversations, Process Steps, Artifacts, Tasks, Plans & Evolution."""
+
+from __future__ import annotations
+
+import datetime
+import io
+import json
+import sqlite3
+import threading
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from elara_omni.config import DATA_DIR, LESSONS_FILE, SKILLS_FILE
+
+DB_PATH = DATA_DIR / "elara_omni.sqlite3"
+
+
+def _now() -> str:
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+class OmniStore:
+    """Thread-safe SQLite store backing DSH-Go-style conversations, tasks, plans & skills."""
+
+    def __init__(self, db_path: Path = DB_PATH) -> None:
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._init_db()
+        self._ensure_skills()
+
+    def _conn(self) -> sqlite3.Connection:
+        c = sqlite3.connect(str(self.db_path), timeout=15.0)
+        c.row_factory = sqlite3.Row
+        return c
+
+    def _init_db(self) -> None:
+        with self._lock, self._conn() as c:
+            c.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    agent_id TEXT NOT NULL DEFAULT 'elara',
+                    workspace TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'idle',
+                    unread INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY,
+                    conv_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL DEFAULT '',
+                    steps_json TEXT NOT NULL DEFAULT '[]',
+                    meta_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS artifacts (
+                    id TEXT PRIMARY KEY,
+                    conv_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'file',
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS plans (
+                    id TEXT PRIMARY KEY,
+                    conv_id TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'todo',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS background_tasks (
+                    id TEXT PRIMARY KEY,
+                    conv_id TEXT NOT NULL DEFAULT '',
+                    agent_id TEXT NOT NULL DEFAULT 'elara',
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'running',
+                    output TEXT NOT NULL DEFAULT '',
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT NOT NULL DEFAULT ''
+                );
+                """
+            )
+
+    # ── Conversations ──
+
+    def create_conversation(
+        self, title: str = "新对话", agent_id: str = "elara", workspace: str = ""
+    ) -> dict[str, Any]:
+        cid = f"c_{uuid.uuid4().hex[:10]}"
+        now = _now()
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT INTO conversations"
+                "(id,title,agent_id,workspace,status,unread,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (cid, title[:60], agent_id, workspace, "idle", 0, now, now),
+            )
+        return self.get_conversation(cid) or {}
+
+    def get_conversation(self, conv_id: str) -> dict[str, Any] | None:
+        with self._lock, self._conn() as c:
+            row = c.execute("SELECT * FROM conversations WHERE id=?", (conv_id,)).fetchone()
+            return dict(row) if row else None
+
+    def list_conversations(
+        self, *, status: str = "all", agent_id: str = "", query: str = "", limit: int = 60
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM conversations WHERE 1=1"
+        params: list[Any] = []
+        if status == "running":
+            sql += " AND status='running'"
+        elif status == "pending_approval":
+            sql += " AND status='pending_approval'"
+        elif status == "unread":
+            sql += " AND unread=1"
+        if agent_id:
+            sql += " AND agent_id=?"
+            params.append(agent_id)
+        if query.strip():
+            sql += " AND title LIKE ?"
+            params.append(f"%{query.strip()}%")
+        sql += " ORDER BY updated_at DESC LIMIT ?"
+        params.append(limit)
+        with self._lock, self._conn() as c:
+            return [dict(r) for r in c.execute(sql, params).fetchall()]
+
+    def update_conversation(
+        self,
+        conv_id: str,
+        *,
+        title: str | None = None,
+        agent_id: str | None = None,
+        workspace: str | None = None,
+        status: str | None = None,
+        unread: int | None = None,
+    ) -> None:
+        fields: list[str] = ["updated_at=?"]
+        vals: list[Any] = [_now()]
+        if title is not None:
+            fields.append("title=?")
+            vals.append(title[:60])
+        if agent_id is not None:
+            fields.append("agent_id=?")
+            vals.append(agent_id)
+        if workspace is not None:
+            fields.append("workspace=?")
+            vals.append(workspace)
+        if status is not None:
+            fields.append("status=?")
+            vals.append(status)
+        if unread is not None:
+            fields.append("unread=?")
+            vals.append(int(unread))
+        vals.append(conv_id)
+        with self._lock, self._conn() as c:
+            c.execute(f"UPDATE conversations SET {', '.join(fields)} WHERE id=?", vals)
+
+    def delete_conversation(self, conv_id: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("DELETE FROM messages WHERE conv_id=?", (conv_id,))
+            c.execute("DELETE FROM artifacts WHERE conv_id=?", (conv_id,))
+            c.execute("DELETE FROM conversations WHERE id=?", (conv_id,))
+
+    # ── Messages ──
+
+    def add_message(
+        self,
+        conv_id: str,
+        role: str,
+        content: str,
+        *,
+        steps: list[dict[str, Any]] | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        mid = f"m_{uuid.uuid4().hex[:10]}"
+        now = _now()
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT INTO messages(id,conv_id,role,content,steps_json,meta_json,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (
+                    mid,
+                    conv_id,
+                    role,
+                    content,
+                    json.dumps(steps or [], ensure_ascii=False),
+                    json.dumps(meta or {}, ensure_ascii=False),
+                    now,
+                ),
+            )
+            c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, conv_id))
+        return {
+            "id": mid,
+            "conv_id": conv_id,
+            "role": role,
+            "content": content,
+            "steps": steps or [],
+            "meta": meta or {},
+            "created_at": now,
+        }
+
+    def list_messages(self, conv_id: str, limit: int = 80) -> list[dict[str, Any]]:
+        with self._lock, self._conn() as c:
+            rows = c.execute(
+                "SELECT * FROM messages WHERE conv_id=? ORDER BY created_at ASC LIMIT ?",
+                (conv_id, limit),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["steps"] = json.loads(d.pop("steps_json") or "[]")
+            d["meta"] = json.loads(d.pop("meta_json") or "{}")
+            out.append(d)
+        return out
+
+    # ── Artifacts ──
+
+    def record_artifact(self, conv_id: str, path: str, kind: str = "file") -> dict[str, Any]:
+        p = Path(path)
+        size = p.stat().st_size if p.exists() and p.is_file() else 0
+        aid = f"a_{uuid.uuid4().hex[:10]}"
+        now = _now()
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT INTO artifacts(id,conv_id,name,path,kind,size_bytes,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (aid, conv_id, p.name or path, str(p), kind, size, now),
+            )
+        return {
+            "id": aid,
+            "conv_id": conv_id,
+            "name": p.name or path,
+            "path": str(p),
+            "kind": kind,
+            "size_bytes": size,
+            "created_at": now,
+        }
+
+    def list_artifacts(self, conv_id: str = "", limit: int = 60) -> list[dict[str, Any]]:
+        with self._lock, self._conn() as c:
+            if conv_id:
+                rows = c.execute(
+                    "SELECT * FROM artifacts WHERE conv_id=? ORDER BY created_at DESC LIMIT ?",
+                    (conv_id, limit),
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT * FROM artifacts ORDER BY created_at DESC LIMIT ?", (limit,)
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Plans & Goals ──
+
+    def add_plan(self, title: str, conv_id: str = "", notes: str = "") -> dict[str, Any]:
+        pid = f"p_{uuid.uuid4().hex[:8]}"
+        now = _now()
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT INTO plans(id,conv_id,title,status,notes,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (pid, conv_id, title.strip()[:120], "todo", notes.strip(), now, now),
+            )
+        return {"id": pid, "conv_id": conv_id, "title": title, "status": "todo", "notes": notes}
+
+    def list_plans(self) -> list[dict[str, Any]]:
+        with self._lock, self._conn() as c:
+            return [
+                dict(r)
+                for r in c.execute(
+                    "SELECT * FROM plans ORDER BY updated_at DESC LIMIT 80"
+                ).fetchall()
+            ]
+
+    def update_plan(self, plan_id: str, status: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute(
+                "UPDATE plans SET status=?, updated_at=? WHERE id=?", (status, _now(), plan_id)
+            )
+
+    def delete_plan(self, plan_id: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("DELETE FROM plans WHERE id=?", (plan_id,))
+
+    # ── Background Tasks ──
+
+    def create_task(self, title: str, agent_id: str = "elara", conv_id: str = "") -> str:
+        tid = f"t_{uuid.uuid4().hex[:8]}"
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT INTO background_tasks(id,conv_id,agent_id,title,status,output,started_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (tid, conv_id, agent_id, title[:80], "running", "", _now()),
+            )
+        return tid
+
+    def update_task(
+        self, task_id: str, *, status: str | None = None, output: str | None = None
+    ) -> None:
+        fields: list[str] = []
+        vals: list[Any] = []
+        if status is not None:
+            fields.append("status=?")
+            vals.append(status)
+            if status in ("done", "error", "stopped"):
+                fields.append("ended_at=?")
+                vals.append(_now())
+        if output is not None:
+            fields.append("output=?")
+            vals.append(output[-12000:])
+        if not fields:
+            return
+        vals.append(task_id)
+        with self._lock, self._conn() as c:
+            c.execute(f"UPDATE background_tasks SET {', '.join(fields)} WHERE id=?", vals)
+
+    def list_tasks(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._lock, self._conn() as c:
+            return [
+                dict(r)
+                for r in c.execute(
+                    "SELECT * FROM background_tasks ORDER BY started_at DESC LIMIT ?", (limit,)
+                ).fetchall()
+            ]
+
+    # ── Export Conversation ZIP ──
+
+    def export_conversation_zip(self, conv_id: str) -> bytes:
+        conv = self.get_conversation(conv_id) or {"id": conv_id, "title": "unknown"}
+        msgs = self.list_messages(conv_id, limit=500)
+        arts = self.list_artifacts(conv_id, limit=200)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "conversation.json",
+                json.dumps(
+                    {"conversation": conv, "messages": msgs, "artifacts": arts},
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            )
+            md_lines = [f"# {conv.get('title', conv_id)}\n"]
+            for m in msgs:
+                md_lines.append(f"## {m['role']} ({m['created_at']})\n\n{m['content']}\n")
+            zf.writestr("transcript.md", "\n".join(md_lines))
+        return buf.getvalue()
+
+    # ── Self-Evolution Skills & Lessons ──
+
+    def _ensure_skills(self) -> None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if not SKILLS_FILE.exists():
+            starter = [
+                {
+                    "id": "sk_winget_install",
+                    "name": "官方源静默安装 Windows 软件",
+                    "description": "自动查目录 + winget show 验源 + 指定路径安装并核验。",
+                    "prompt_template": "帮我用官方源把 {app} 安装到 {path}，完成后核验版本与进程。",
+                    "xp": 50,
+                    "level": 1,
+                    "uses": 1,
+                    "created_at": _now(),
+                },
+                {
+                    "id": "sk_screen_audit",
+                    "name": "视觉看屏诊断与桌面协助",
+                    "description": "截取高清 Set-of-Mark 画面分析当前界面并按需操控。",
+                    "prompt_template": "调用 capture_screen 看一下当前屏幕并告诉我下一步操作。",
+                    "xp": 40,
+                    "level": 1,
+                    "uses": 1,
+                    "created_at": _now(),
+                },
+                {
+                    "id": "sk_sys_health",
+                    "name": "本机显卡、端口与 AI 服务巡检",
+                    "description": "并发巡检 RTX 显卡显存、Ollama、ComfyUI 与开发服务状态。",
+                    "prompt_template": "巡检显卡显存占用、已启动 AI 服务和关键端口状态并汇报。",
+                    "xp": 35,
+                    "level": 1,
+                    "uses": 1,
+                    "created_at": _now(),
+                },
+            ]
+            SKILLS_FILE.write_text(
+                json.dumps(starter, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        if not LESSONS_FILE.exists():
+            LESSONS_FILE.write_text("[]", encoding="utf-8")
+
+    def list_skills(self) -> list[dict[str, Any]]:
+        self._ensure_skills()
+        try:
+            raw = json.loads(SKILLS_FILE.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def add_skill(self, name: str, description: str, prompt_template: str) -> dict[str, Any]:
+        skills = self.list_skills()
+        sk = {
+            "id": f"sk_{uuid.uuid4().hex[:8]}",
+            "name": name.strip()[:48],
+            "description": description.strip()[:160],
+            "prompt_template": prompt_template.strip(),
+            "xp": 40,
+            "level": 1,
+            "uses": 1,
+            "created_at": _now(),
+        }
+        skills.insert(0, sk)
+        SKILLS_FILE.write_text(json.dumps(skills, ensure_ascii=False, indent=2), encoding="utf-8")
+        return sk
+
+    def delete_skill(self, skill_id: str) -> None:
+        skills = [s for s in self.list_skills() if s.get("id") != skill_id]
+        SKILLS_FILE.write_text(json.dumps(skills, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def evolution_stats(self) -> dict[str, Any]:
+        skills = self.list_skills()
+        try:
+            lessons = json.loads(LESSONS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            lessons = []
+        xp = sum(int(s.get("xp") or 0) for s in skills) + len(lessons) * 15
+        lv = max(1, 1 + xp // 100)
+        ranks = ("探索者", "全能协作者", "蜂巢指挥官", "自主进化体", "ELARA Omni")
+        return {
+            "level": lv,
+            "rank": ranks[min(len(ranks) - 1, (lv - 1) // 2)],
+            "xp": xp,
+            "skill_count": len(skills),
+            "lesson_count": len(lessons),
+        }

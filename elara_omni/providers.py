@@ -1,0 +1,470 @@
+"""Unified Multi-Protocol Streaming & Vision Provider Client for ELARA Omni."""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from elara_omni.config import ModelChannel, detect_windows_proxy
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ProviderResponse:
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    stop_reason: str = "stop"
+    elapsed_ms: int = 0
+    error: str = ""
+
+
+def is_local_url(url: str) -> bool:
+    low = url.lower()
+    return any(h in low for h in ("127.0.0.1", "localhost", "[::1]"))
+
+
+def build_opener(url: str, proxy_url: str = "") -> urllib.request.OpenerDirector:
+    if is_local_url(url):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    chosen = proxy_url.strip() or detect_windows_proxy()
+    if chosen:
+        return urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": chosen, "https": chosen})
+        )
+    return urllib.request.build_opener()
+
+
+def _safe_json(raw: str) -> dict[str, Any]:
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except ValueError:
+        pass
+    return {}
+
+
+def _openai_messages(
+    system_prompt: str, messages: list[dict[str, Any]], *, allow_vision: bool
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for msg in messages:
+        role = msg.get("role")
+        imgs = [str(x) for x in (msg.get("images") or []) if x] if allow_vision else []
+        if role == "user":
+            txt = str(msg.get("content") or "")
+            if imgs:
+                parts: list[dict[str, Any]] = [{"type": "text", "text": txt}]
+                for b64 in imgs[:2]:
+                    parts.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "high"},
+                        }
+                    )
+                out.append({"role": "user", "content": parts})
+            else:
+                out.append({"role": "user", "content": txt})
+        elif role == "assistant":
+            entry: dict[str, Any] = {"role": "assistant", "content": str(msg.get("content") or "")}
+            tcs = msg.get("tool_calls") or []
+            if tcs:
+                entry["tool_calls"] = [
+                    {
+                        "id": str(tc["id"]),
+                        "type": "function",
+                        "function": {
+                            "name": str(tc["name"]),
+                            "arguments": json.dumps(tc.get("arguments") or {}, ensure_ascii=False),
+                        },
+                    }
+                    for tc in tcs
+                ]
+            out.append(entry)
+        elif role == "tool":
+            out.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": str(msg.get("tool_call_id") or ""),
+                    "content": str(msg.get("content") or ""),
+                }
+            )
+            if imgs:
+                img_parts: list[dict[str, Any]] = [
+                    {"type": "text", "text": "上一步工具返回的高清视觉截图（含红框编号与网格）："}
+                ]
+                for b64 in imgs[:2]:
+                    img_parts.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "high"},
+                        }
+                    )
+                out.append({"role": "user", "content": img_parts})
+    return out
+
+
+def _ollama_messages(
+    system_prompt: str, messages: list[dict[str, Any]], *, allow_vision: bool
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for msg in messages:
+        role = msg.get("role")
+        imgs = [str(x) for x in (msg.get("images") or []) if x] if allow_vision else []
+        if role == "user":
+            e: dict[str, Any] = {"role": "user", "content": str(msg.get("content") or "")}
+            if imgs:
+                e["images"] = imgs[:2]
+            out.append(e)
+        elif role == "assistant":
+            ae: dict[str, Any] = {"role": "assistant", "content": str(msg.get("content") or "")}
+            tcs = msg.get("tool_calls") or []
+            if tcs:
+                ae["tool_calls"] = [
+                    {"function": {"name": str(tc["name"]), "arguments": tc.get("arguments") or {}}}
+                    for tc in tcs
+                ]
+            out.append(ae)
+        elif role == "tool":
+            out.append({"role": "tool", "content": str(msg.get("content") or "")})
+            if imgs:
+                out.append({"role": "user", "content": "工具视觉截图：", "images": imgs[:2]})
+    return out
+
+
+def _anthropic_messages(
+    messages: list[dict[str, Any]], *, allow_vision: bool
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for msg in messages:
+        role = msg.get("role")
+        imgs = [str(x) for x in (msg.get("images") or []) if x] if allow_vision else []
+        if role == "user":
+            txt = str(msg.get("content") or "")
+            if imgs:
+                u_blocks: list[dict[str, Any]] = [{"type": "text", "text": txt}]
+                for b64 in imgs[:2]:
+                    u_blocks.append(
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": "image/jpeg", "data": b64},
+                        }
+                    )
+                out.append({"role": "user", "content": u_blocks})
+            else:
+                out.append({"role": "user", "content": txt})
+        elif role == "assistant":
+            blocks: list[dict[str, Any]] = []
+            txt = str(msg.get("content") or "")
+            if txt:
+                blocks.append({"type": "text", "text": txt})
+            for tc in msg.get("tool_calls") or []:
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": str(tc["id"]),
+                        "name": str(tc["name"]),
+                        "input": tc.get("arguments") or {},
+                    }
+                )
+            if blocks:
+                out.append({"role": "assistant", "content": blocks})
+        elif role == "tool":
+            tc_content: Any = str(msg.get("content") or "")
+            if imgs:
+                tb: list[dict[str, Any]] = [{"type": "text", "text": str(tc_content)}]
+                for b64 in imgs[:2]:
+                    tb.append(
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": "image/jpeg", "data": b64},
+                        }
+                    )
+                tc_content = tb
+            block = {
+                "type": "tool_result",
+                "tool_use_id": str(msg.get("tool_call_id") or ""),
+                "content": tc_content,
+            }
+            if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
+                out[-1]["content"].append(block)
+            else:
+                out.append({"role": "user", "content": [block]})
+    return out
+
+
+def _openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": t["parameters"],
+            },
+        }
+        for t in tools
+    ]
+
+
+def call_channel(
+    ch: ModelChannel,
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    *,
+    on_text_delta: Callable[[str], None] | None = None,
+) -> ProviderResponse:
+    """Unified streaming + tool-calling invocation across OpenAI/DeepSeek, Claude, and Ollama."""
+    t0 = time.monotonic()
+    tool_list = tools or []
+
+    if ch.kind == "anthropic":
+        base = ch.base_url.rstrip("/")
+        url = base if base.endswith("/v1/messages") else f"{base}/v1/messages"
+        payload: dict[str, Any] = {
+            "model": ch.model,
+            "max_tokens": 3072,
+            "system": system_prompt,
+            "messages": _anthropic_messages(messages, allow_vision=ch.supports_vision),
+            "stream": True,
+        }
+        if tool_list:
+            payload["tools"] = [
+                {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "input_schema": t["parameters"],
+                }
+                for t in tool_list
+            ]
+        headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+        if ch.api_key:
+            headers["x-api-key"] = ch.api_key
+        req = urllib.request.Request(
+            url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers
+        )
+        full_text = ""
+        tc_acc: dict[int, dict[str, str]] = {}
+        try:
+            with build_opener(url, ch.proxy_url).open(req, timeout=ch.timeout_s) as resp:
+                for raw in resp:
+                    ln = raw.decode("utf-8", "ignore").strip()
+                    if not ln.startswith("data:"):
+                        continue
+                    ds = ln[5:].strip()
+                    if not ds or ds == "[DONE]":
+                        continue
+                    try:
+                        ev = json.loads(ds)
+                    except ValueError:
+                        continue
+                    et = ev.get("type")
+                    if et == "content_block_start":
+                        cb = ev.get("content_block") or {}
+                        if cb.get("type") == "tool_use":
+                            tc_acc[int(ev.get("index", 0))] = {
+                                "id": str(cb.get("id") or f"tc_{uuid.uuid4().hex[:8]}"),
+                                "name": str(cb.get("name") or ""),
+                                "args": "",
+                            }
+                    elif et == "content_block_delta":
+                        idx = int(ev.get("index", 0))
+                        dl = ev.get("delta") or {}
+                        if dl.get("type") == "text_delta":
+                            tok = str(dl.get("text") or "")
+                            if tok:
+                                full_text += tok
+                                if on_text_delta:
+                                    on_text_delta(tok)
+                        elif dl.get("type") == "input_json_delta" and idx in tc_acc:
+                            tc_acc[idx]["args"] += str(dl.get("partial_json") or "")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "ignore")[:260]
+            return ProviderResponse(
+                error=f"Claude HTTP {exc.code}: {body or exc.reason}",
+                elapsed_ms=int((time.monotonic() - t0) * 1000),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ProviderResponse(
+                error=f"Claude 调用失败：{exc}", elapsed_ms=int((time.monotonic() - t0) * 1000)
+            )
+        tcs = [
+            ToolCall(id=s["id"], name=s["name"], arguments=_safe_json(s["args"]))
+            for _, s in sorted(tc_acc.items())
+            if s["name"]
+        ]
+        return ProviderResponse(
+            text=full_text, tool_calls=tcs, elapsed_ms=int((time.monotonic() - t0) * 1000)
+        )
+
+    if ch.kind == "ollama":
+        url = f"{ch.base_url.rstrip('/') or 'http://127.0.0.1:11434'}/api/chat"
+        payload = {
+            "model": ch.model or "qwen2.5:14b",
+            "stream": True,
+            "think": False,
+            "keep_alive": "15m",
+            "options": {"temperature": 0.25, "num_predict": 1536},
+            "messages": _ollama_messages(system_prompt, messages, allow_vision=ch.supports_vision),
+        }
+        if tool_list:
+            payload["tools"] = _openai_tools(tool_list)
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        full_text = ""
+        tcs_ollama: list[ToolCall] = []
+        try:
+            with build_opener(url).open(req, timeout=ch.timeout_s) as resp:
+                for raw in resp:
+                    if not raw:
+                        continue
+                    ev = json.loads(raw.decode("utf-8", "ignore"))
+                    msg = ev.get("message") or {}
+                    tok = str(msg.get("content") or "")
+                    if tok:
+                        full_text += tok
+                        if on_text_delta:
+                            on_text_delta(tok)
+                    for tc in msg.get("tool_calls") or []:
+                        fn = tc.get("function") or {}
+                        a = fn.get("arguments")
+                        args_d = (
+                            _safe_json(a)
+                            if isinstance(a, str)
+                            else (a if isinstance(a, dict) else {})
+                        )
+                        if fn.get("name"):
+                            tcs_ollama.append(
+                                ToolCall(
+                                    id=f"tc_{uuid.uuid4().hex[:8]}",
+                                    name=str(fn["name"]),
+                                    arguments=args_d,
+                                )
+                            )
+                    if ev.get("done"):
+                        break
+        except Exception as exc:  # noqa: BLE001
+            return ProviderResponse(
+                error=f"本地 Ollama 调用失败：{exc}", elapsed_ms=int((time.monotonic() - t0) * 1000)
+            )
+        return ProviderResponse(
+            text=full_text, tool_calls=tcs_ollama, elapsed_ms=int((time.monotonic() - t0) * 1000)
+        )
+
+    # OpenAI-compatible (DeepSeek Flash / Chat / GPT-4o / OpenRouter / Custom Relays)
+    base = ch.base_url.rstrip("/")
+    url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+    payload = {
+        "model": ch.model,
+        "messages": _openai_messages(system_prompt, messages, allow_vision=ch.supports_vision),
+        "temperature": 0.25,
+        "stream": True,
+    }
+    if tool_list:
+        payload["tools"] = _openai_tools(tool_list)
+        payload["tool_choice"] = "auto"
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    if ch.api_key:
+        headers["Authorization"] = f"Bearer {ch.api_key}"
+    req = urllib.request.Request(
+        url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers
+    )
+    full_text = ""
+    tc_acc = {}
+    try:
+        with build_opener(url, ch.proxy_url).open(req, timeout=ch.timeout_s) as resp:
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            if "application/json" in ctype and "event-stream" not in ctype:
+                raw_j = json.loads(resp.read().decode("utf-8", "ignore"))
+                msg = ((raw_j.get("choices") or [{}])[0]).get("message") or {}
+                txt = str(msg.get("content") or "")
+                if txt and on_text_delta:
+                    on_text_delta(txt)
+                tcs_j = [
+                    ToolCall(
+                        id=str(tc.get("id") or f"tc_{uuid.uuid4().hex[:8]}"),
+                        name=str((tc.get("function") or {}).get("name") or ""),
+                        arguments=_safe_json(
+                            str((tc.get("function") or {}).get("arguments") or "{}")
+                        ),
+                    )
+                    for tc in (msg.get("tool_calls") or [])
+                ]
+                return ProviderResponse(
+                    text=txt, tool_calls=tcs_j, elapsed_ms=int((time.monotonic() - t0) * 1000)
+                )
+            for raw in resp:
+                ln = raw.decode("utf-8", "ignore").strip()
+                if not ln.startswith("data:"):
+                    continue
+                ds = ln[5:].strip()
+                if ds == "[DONE]":
+                    break
+                try:
+                    ev = json.loads(ds)
+                except ValueError:
+                    continue
+                delta = ((ev.get("choices") or [{}])[0]).get("delta") or {}
+                d_tok = delta.get("content")
+                if isinstance(d_tok, str) and d_tok:
+                    full_text += d_tok
+                    if on_text_delta:
+                        on_text_delta(d_tok)
+                for td in delta.get("tool_calls") or []:
+                    idx = int(td.get("index", 0))
+                    slot = tc_acc.setdefault(idx, {"id": "", "name": "", "args": ""})
+                    if td.get("id"):
+                        slot["id"] = str(td["id"])
+                    fn = td.get("function") or {}
+                    if fn.get("name"):
+                        slot["name"] += str(fn["name"])
+                    if fn.get("arguments"):
+                        slot["args"] += str(fn["arguments"])
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "ignore")[:260]
+        return ProviderResponse(
+            error=f"HTTP {exc.code}: {body or exc.reason}",
+            elapsed_ms=int((time.monotonic() - t0) * 1000),
+        )
+    except Exception as exc:  # noqa: BLE001
+        return ProviderResponse(
+            error=f"接口调用失败：{exc}", elapsed_ms=int((time.monotonic() - t0) * 1000)
+        )
+
+    tcs_out = [
+        ToolCall(
+            id=s["id"] or f"tc_{uuid.uuid4().hex[:8]}",
+            name=s["name"],
+            arguments=_safe_json(s["args"]),
+        )
+        for _, s in sorted(tc_acc.items())
+        if s["name"]
+    ]
+    return ProviderResponse(
+        text=full_text, tool_calls=tcs_out, elapsed_ms=int((time.monotonic() - t0) * 1000)
+    )
+
+
+def test_channel(ch: ModelChannel) -> tuple[bool, str]:
+    if ch.kind != "ollama" and not ch.api_key.strip():
+        return False, "请先填入 API Key 再测试连接。"
+    res = call_channel(ch, "Reply OK only.", [{"role": "user", "content": "ping"}], [])
+    if res.error:
+        return False, res.error
+    return True, f"连接成功 · {res.elapsed_ms} ms（{(res.text or 'OK').strip()[:24]}）"

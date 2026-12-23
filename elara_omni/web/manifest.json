@@ -1,0 +1,9 @@
+{
+  "name": "ELARA Omni",
+  "short_name": "ELARA",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#eef2fa",
+  "theme_color": "#4f46e5",
+  "description": "ELARA Omni — 跨端可进化多 Agent 枢纽与电脑管家"
+}

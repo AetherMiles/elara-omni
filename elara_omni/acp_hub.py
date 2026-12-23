@@ -1,0 +1,425 @@
+"""DSH-Go-Inspired Multi-Agent ACP Hub, 1-Click Installer, Hive Coordinator & Idle Governor.
+
+Manages built-in ELARA Omni plus external Coding / ACP CLI Agents:
+- ELARA Omni (built-in general + visual CUA + self-evolving)
+- DSH (DeepSeek Harness: `@deepseek-ai/dsh`)
+- Claude Agent (`@anthropic-ai/claude-code`)
+- Codex (`@openai/codex`)
+- OpenCode (`opencode-ai`, native ACP)
+- Gemini CLI (`@google/gemini-cli`)
+- Qwen Code (`@qwen-code/qwen-code`)
+- Custom ACP CLI Agents (`data/custom_agents.json`)
+
+Every external Agent automatically inherits the unified Model Channel API Key & Proxy
+("Key 只填一次，能用它的 Agent 共用").
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from elara_omni.config import DATA_DIR, ModelChannel, detect_windows_proxy
+
+CUSTOM_AGENTS_FILE = DATA_DIR / "custom_agents.json"
+
+
+@dataclass
+class AgentDescriptor:
+    id: str
+    name: str
+    group: str  # "primary" | "more" | "custom"
+    binary: str
+    npm_package: str
+    subtitle: str
+    supports_acp: bool = True
+    builtin: bool = False
+    exec_template: list[str] | None = None
+
+
+BUILTIN_AGENTS: list[AgentDescriptor] = [
+    AgentDescriptor(
+        id="elara",
+        name="ELARA Omni",
+        group="primary",
+        binary="builtin",
+        npm_package="",
+        subtitle="自带全能大脑 · 视觉控电脑 · 联网搜索 · 技能进化",
+        supports_acp=True,
+        builtin=True,
+    ),
+    AgentDescriptor(
+        id="dsh",
+        name="DSH",
+        group="primary",
+        binary="dsh",
+        npm_package="@deepseek-ai/dsh",
+        subtitle="DeepSeek Harness 开源插件化引擎",
+        supports_acp=True,
+        exec_template=["dsh", "run", "{prompt}"],
+    ),
+    AgentDescriptor(
+        id="claude",
+        name="Claude Agent",
+        group="primary",
+        binary="claude",
+        npm_package="@anthropic-ai/claude-code",
+        subtitle="Anthropic 官方 Claude Code CLI",
+        supports_acp=True,
+        exec_template=["claude", "-p", "{prompt}"],
+    ),
+    AgentDescriptor(
+        id="codex",
+        name="Codex",
+        group="primary",
+        binary="codex",
+        npm_package="@openai/codex",
+        subtitle="OpenAI 官方 Codex 编程与系统 Agent",
+        supports_acp=True,
+        exec_template=["codex", "exec", "{prompt}"],
+    ),
+    AgentDescriptor(
+        id="opencode",
+        name="OpenCode",
+        group="more",
+        binary="opencode",
+        npm_package="opencode-ai",
+        subtitle="开源多模型终端 Coding Agent（原生 ACP）",
+        supports_acp=True,
+        exec_template=["opencode", "run", "{prompt}"],
+    ),
+    AgentDescriptor(
+        id="gemini",
+        name="Gemini CLI",
+        group="more",
+        binary="gemini",
+        npm_package="@google/gemini-cli",
+        subtitle="Google Gemini 开源命令行 Agent",
+        supports_acp=True,
+        exec_template=["gemini", "-p", "{prompt}"],
+    ),
+    AgentDescriptor(
+        id="qwen",
+        name="Qwen Code",
+        group="more",
+        binary="qwen",
+        npm_package="@qwen-code/qwen-code",
+        subtitle="通义千问开源代码 Agent",
+        supports_acp=True,
+        exec_template=["qwen", "-p", "{prompt}"],
+    ),
+]
+
+
+def _find_binary(name: str) -> str:
+    if name == "builtin":
+        return "builtin"
+    hit = shutil.which(name) or shutil.which(f"{name}.cmd") or shutil.which(f"{name}.exe")
+    if hit:
+        return hit
+    # Check standard Windows npm global prefix even if current process PATH hasn't reloaded yet
+    npm_dir = Path(os.environ.get("APPDATA", "")) / "npm"
+    for ext in (".cmd", ".exe", ""):
+        cand = npm_dir / f"{name}{ext}"
+        if cand.exists():
+            return str(cand)
+    node_dir = Path(r"C:\Program Files\nodejs")
+    if name in ("node", "npm", "npx"):
+        cand = node_dir / (f"{name}.exe" if name == "node" else f"{name}.cmd")
+        if cand.exists():
+            return str(cand)
+    return ""
+
+
+def _read_version(bin_path: str) -> str:
+    if not bin_path or bin_path == "builtin":
+        return "built-in"
+    try:
+        proc = subprocess.run(
+            [bin_path, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=3,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        line = (proc.stdout or proc.stderr or "").strip().splitlines()
+        return line[0][:32] if line else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+class AcpAgentHub:
+    """Unified Multi-Agent Hub, Custom ACP Registry, 1-Click Installer & Run Governor."""
+
+    def __init__(self) -> None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._active_runs: dict[str, dict[str, Any]] = {}
+        self._install_jobs: dict[str, dict[str, Any]] = {}
+
+    def _load_custom(self) -> list[AgentDescriptor]:
+        if not CUSTOM_AGENTS_FILE.exists():
+            return []
+        try:
+            raw = json.loads(CUSTOM_AGENTS_FILE.read_text(encoding="utf-8"))
+            out: list[AgentDescriptor] = []
+            for item in raw if isinstance(raw, list) else []:
+                if isinstance(item, dict) and item.get("id") and item.get("binary"):
+                    out.append(
+                        AgentDescriptor(
+                            id=str(item["id"]),
+                            name=str(item.get("name") or item["id"]),
+                            group="custom",
+                            binary=str(item["binary"]),
+                            npm_package=str(item.get("npm_package") or ""),
+                            subtitle=str(item.get("subtitle") or "自定义 ACP / CLI Agent"),
+                            supports_acp=True,
+                            builtin=False,
+                            exec_template=list(
+                                item.get("exec_template") or [str(item["binary"]), "{prompt}"]
+                            ),
+                        )
+                    )
+            return out
+        except (OSError, ValueError):
+            return []
+
+    def add_custom_agent(
+        self, name: str, binary: str, args_template: str = "{prompt}", subtitle: str = ""
+    ) -> AgentDescriptor:
+        items = self._load_custom()
+        aid = f"custom_{uuid.uuid4().hex[:6]}"
+        tpl = [binary, *[a for a in args_template.split() if a]]
+        desc = AgentDescriptor(
+            id=aid,
+            name=name.strip() or binary,
+            group="custom",
+            binary=binary.strip(),
+            npm_package="",
+            subtitle=subtitle.strip() or f"自定义 ACP/CLI：{binary}",
+            supports_acp=True,
+            builtin=False,
+            exec_template=tpl,
+        )
+        items.append(desc)
+        CUSTOM_AGENTS_FILE.write_text(
+            json.dumps([asdict(x) for x in items], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return desc
+
+    def all_descriptors(self) -> list[AgentDescriptor]:
+        return [*BUILTIN_AGENTS, *self._load_custom()]
+
+    def get_descriptor(self, agent_id: str) -> AgentDescriptor | None:
+        return next((a for a in self.all_descriptors() if a.id == agent_id), None)
+
+    def list_agents_status(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        with self._lock:
+            active_copy = dict(self._active_runs)
+            inst_copy = dict(self._install_jobs)
+        for desc in self.all_descriptors():
+            path = _find_binary(desc.binary)
+            installed = desc.builtin or bool(path)
+            ver = (
+                _read_version(path)
+                if (installed and not desc.builtin)
+                else ("0.2.0" if desc.builtin else "")
+            )
+            running = [r for r in active_copy.values() if r.get("agent_id") == desc.id]
+            inst = inst_copy.get(desc.id)
+            out.append(
+                {
+                    "id": desc.id,
+                    "name": desc.name,
+                    "group": desc.group,
+                    "binary": desc.binary,
+                    "npm_package": desc.npm_package,
+                    "subtitle": desc.subtitle,
+                    "supports_acp": desc.supports_acp,
+                    "builtin": desc.builtin,
+                    "installed": installed,
+                    "binary_path": path,
+                    "version": ver,
+                    "running_count": len(running),
+                    "installing": bool(inst and inst.get("status") == "running"),
+                    "install_log": (inst or {}).get("log", "")[-600:],
+                }
+            )
+        return out
+
+    def active_runs_snapshot(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._active_runs.values())
+
+    def register_run(self, run_id: str, agent_id: str, conv_id: str, title: str) -> None:
+        with self._lock:
+            self._active_runs[run_id] = {
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "conv_id": conv_id,
+                "title": title[:48],
+                "started_at": time.time(),
+            }
+
+    def finish_run(self, run_id: str) -> None:
+        with self._lock:
+            self._active_runs.pop(run_id, None)
+
+    def start_install_agent(
+        self, agent_id: str, on_done: Callable[[bool, str], None] | None = None
+    ) -> tuple[bool, str]:
+        desc = self.get_descriptor(agent_id)
+        if desc is None or desc.builtin or not desc.npm_package:
+            return False, "该引擎无需安装或未配置安装包名。"
+        with self._lock:
+            if self._install_jobs.get(agent_id, {}).get("status") == "running":
+                return False, f"{desc.name} 正在安装中…"
+            self._install_jobs[agent_id] = {
+                "status": "running",
+                "log": f"准备安装 {desc.name} ({desc.npm_package})…\n",
+            }
+
+        def _worker() -> None:
+            logs: list[str] = [f"开始安装 {desc.name} ({desc.npm_package})…"]
+            env = os.environ.copy()
+            proxy = detect_windows_proxy()
+            if proxy:
+                env["HTTP_PROXY"] = proxy
+                env["HTTPS_PROXY"] = proxy
+            npm_bin = _find_binary("npm")
+            if not npm_bin:
+                logs.append("未检测到 Node.js / npm，正在通过 winget 安装 Node.js LTS…")
+                self._set_inst_log(agent_id, "\n".join(logs))
+                p_node = subprocess.run(
+                    [
+                        "winget",
+                        "install",
+                        "--id",
+                        "OpenJS.NodeJS.LTS",
+                        "--accept-package-agreements",
+                        "--accept-source-agreements",
+                        "--silent",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=300,
+                    check=False,
+                    env=env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                logs.append((p_node.stdout or p_node.stderr or "")[-600:])
+                npm_bin = _find_binary("npm")
+                if not npm_bin:
+                    logs.append(
+                        "❌ Node.js 安装完成后未找到 npm，请重启主机或手动安装 Node.js 20+。"
+                    )
+                    self._finish_inst(agent_id, False, "\n".join(logs), on_done)
+                    return
+
+            logs.append(f"使用 npm ({npm_bin}) 全局安装 {desc.npm_package}…")
+            self._set_inst_log(agent_id, "\n".join(logs))
+            proc = subprocess.run(
+                [npm_bin, "install", "-g", desc.npm_package],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+                check=False,
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            logs.append((proc.stdout or "")[-800:])
+            if proc.stderr:
+                logs.append((proc.stderr or "")[-400:])
+            ok = proc.returncode == 0
+            logs.append(
+                f"{'✅ 安装完成！' if ok else '❌ 安装失败（exit=' + str(proc.returncode) + '）'}"
+            )
+            self._finish_inst(agent_id, ok, "\n".join(logs), on_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True, f"已启动 {desc.name} 后台安装任务。"
+
+    def _set_inst_log(self, agent_id: str, text: str) -> None:
+        with self._lock:
+            if agent_id in self._install_jobs:
+                self._install_jobs[agent_id]["log"] = text
+
+    def _finish_inst(
+        self,
+        agent_id: str,
+        ok: bool,
+        log_text: str,
+        on_done: Callable[[bool, str], None] | None,
+    ) -> None:
+        with self._lock:
+            self._install_jobs[agent_id] = {"status": "done" if ok else "error", "log": log_text}
+        if on_done:
+            on_done(ok, log_text)
+
+    def run_external_agent(
+        self,
+        agent_id: str,
+        prompt: str,
+        cwd: Path,
+        channel: ModelChannel,
+        *,
+        on_chunk: Callable[[str], None],
+        abort_event: threading.Event,
+    ) -> tuple[bool, str]:
+        """Execute an installed external CLI/ACP agent with shared Model Channel env injection."""
+        desc = self.get_descriptor(agent_id)
+        if desc is None or desc.builtin:
+            return False, f"无效的外部 Agent：{agent_id}"
+        bin_path = _find_binary(desc.binary)
+        if not bin_path:
+            return False, f"{desc.name} 尚未安装，请先在「Agent 中心」点击一键安装。"
+
+        tpl = desc.exec_template or [desc.binary, "{prompt}"]
+        cmd = [
+            bin_path if i == 0 else part.replace("{prompt}", prompt) for i, part in enumerate(tpl)
+        ]
+        env = os.environ.copy()
+        env.update(channel.shared_env_vars())
+
+        collected: list[str] = []
+        try:
+            proc = subprocess.Popen(  # noqa: S603
+                cmd,
+                cwd=str(cwd if cwd.exists() else Path.home()),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if abort_event.is_set():
+                    proc.terminate()
+                    return False, "".join(collected) + "\n⏹ 已中止外部 Agent。"
+                collected.append(line)
+                on_chunk(line)
+            rc = proc.wait(timeout=10)
+            return rc == 0, "".join(collected).strip()
+        except Exception as exc:  # noqa: BLE001
+            return False, f"启动 {desc.name} 失败：{exc}"
