@@ -17,9 +17,14 @@
     sse: null,
     streamText: "",
     streamSteps: [],
+    streamRaf: 0,
+    pinnedToBottom: true,
+    lastConvSig: "",
+    lastQrToken: "",
     editingChannelId: "",
     skyWatching: false,
     skyTimer: null,
+    skyLoadingFrame: false,
     skyListening: false,
     recognizer: null,
     ttsAudio: null,
@@ -39,6 +44,50 @@
     elara: "ico-indigo", dsh: "ico-blue", claude: "ico-amber", codex: "ico-purple",
     opencode: "ico-slate", gemini: "ico-blue", qwen: "ico-indigo",
   };
+
+  // ── Sonner-Style Floating Toast & Frosted In-App Dialog (Zero browser alert/prompt!) ──
+  function toast(msg, kind = "info") {
+    const stack = $("toast-stack");
+    const el = document.createElement("div");
+    el.className = `toast-item ${kind === "ok" ? "ok" : kind === "err" ? "err" : ""}`;
+    el.textContent = String(msg || "");
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.classList.add("out");
+      setTimeout(() => el.remove(), 200);
+    }, 2400);
+  }
+
+  function openDialog({ title = "提示", body = "", input = false, defaultValue = "", placeholder = "", confirmText = "确定", danger = false } = {}) {
+    return new Promise((resolve) => {
+      const wrap = $("app-dialog");
+      const inp = $("dlg-input");
+      const okBtn = $("dlg-ok");
+      $("dlg-title").textContent = title;
+      $("dlg-body").textContent = body;
+      $("dlg-body").classList.toggle("hidden", !body);
+      inp.classList.toggle("hidden", !input);
+      inp.value = defaultValue || "";
+      inp.placeholder = placeholder || "";
+      okBtn.textContent = confirmText;
+      okBtn.className = `act-pill ${danger ? "danger" : "primary"}`;
+      wrap.classList.remove("hidden");
+      if (input) setTimeout(() => { inp.focus(); inp.select(); }, 60);
+
+      const finish = (val) => {
+        wrap.classList.add("hidden");
+        okBtn.onclick = $("dlg-cancel").onclick = wrap.onclick = inp.onkeydown = null;
+        resolve(val);
+      };
+      okBtn.onclick = () => finish(input ? inp.value.trim() : true);
+      $("dlg-cancel").onclick = () => finish(input ? null : false);
+      wrap.onclick = (e) => { if (e.target === wrap) finish(input ? null : false); };
+      inp.onkeydown = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); finish(inp.value.trim()); }
+        if (e.key === "Escape") finish(null);
+      };
+    });
+  }
 
   function shortModel(raw) {
     let txt = String(raw || "").trim();
@@ -70,29 +119,50 @@
     return String(v);
   }
 
+  // ── Battle-Tested Open-Source Markdown Pipeline (marked + DOMPurify + highlight.js) ──
+  if (window.marked) {
+    window.marked.setOptions({ gfm: true, breaks: true });
+  }
+
   function renderMd(raw) {
-    const blocks = [];
-    let s = String(raw || "").replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
-      const idx = blocks.length;
-      blocks.push(`<pre><code>${esc(code.trimEnd())}</code></pre>`);
-      return `__CODE_BLOCK_${idx}__`;
+    const text = String(raw || "");
+    if (!text) return "";
+    if (window.marked) {
+      const dirty = window.marked.parse(text);
+      return window.DOMPurify
+        ? window.DOMPurify.sanitize(dirty, { USE_PROFILES: { html: true } })
+        : dirty;
+    }
+    return `<p>${esc(text).replace(/\n/g, "<br>")}</p>`;
+  }
+
+  function enhanceCodeBlocks(root) {
+    if (!root) return;
+    root.querySelectorAll("pre").forEach((pre) => {
+      if (pre.parentElement?.classList.contains("code-block-wrap")) return;
+      const code = pre.querySelector("code");
+      let lang = "code";
+      if (code) {
+        const m = (code.className || "").match(/language-([\w-]+)/);
+        if (m) lang = m[1];
+        if (window.hljs && !code.dataset.highlighted) {
+          try { window.hljs.highlightElement(code); } catch {}
+        }
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "code-block-wrap";
+      const head = document.createElement("div");
+      head.className = "code-block-head";
+      head.innerHTML = `<span>${esc(lang)}</span><button class="code-copy-btn">复制</button>`;
+      head.querySelector(".code-copy-btn").onclick = async (ev) => {
+        await navigator.clipboard.writeText(code ? code.textContent : pre.textContent);
+        ev.target.textContent = "已复制";
+        setTimeout(() => { ev.target.textContent = "复制"; }, 1200);
+      };
+      pre.parentNode.insertBefore(wrap, pre);
+      wrap.appendChild(head);
+      wrap.appendChild(pre);
     });
-    s = esc(s)
-      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
-      .replace(/^###\s+(.+)$/gm, "<h4>$1</h4>")
-      .replace(/^##\s+(.+)$/gm, "<h3>$1</h3>")
-      .replace(/^---$/gm, "<hr>")
-      .replace(/^[-•]\s+(.+)$/gm, "<li>$1</li>");
-    s = s.replace(/(<li>[\s\S]*?<\/li>)/g, "<ul>$1</ul>").replace(/<\/ul>\s*<ul>/g, "");
-    const paras = s.split(/\n{2,}/).map((p) => {
-      const t = p.trim();
-      if (!t || /^<(ul|h3|h4|hr)/.test(t) || t.startsWith("__CODE_BLOCK_")) return t;
-      return `<p>${t.replace(/\n/g, "<br>")}</p>`;
-    });
-    let out = paras.join("");
-    blocks.forEach((b, i) => { out = out.replace(`__CODE_BLOCK_${i}__`, b); });
-    return out || esc(raw);
   }
 
   function agentAvatarHtml(a, size = 36) {
@@ -181,19 +251,20 @@
     const hasBal = bal.status === "ok" && typeof bal.total === "number";
     const balStr = hasBal ? `${bal.symbol || "¥"}${Number(bal.total).toFixed(2)}` : "";
 
-    // Sidebar mini balance badge
     const mini = $("sb-bal-mini");
     if (hasBal) { mini.textContent = balStr; mini.classList.remove("hidden"); }
     else mini.classList.add("hidden");
 
-    // Settings Hero Card (DSH Go Screenshot 1)
     const av = $("acc-avatar-slot");
     if (prof && prof.avatar_url) {
-      av.innerHTML = `<img src="${esc(prof.avatar_url)}" class="account-avatar" alt="" />`;
+      if (av.dataset.av !== prof.avatar_url) {
+        av.dataset.av = prof.avatar_url;
+        av.innerHTML = `<img src="${esc(prof.avatar_url)}" class="account-avatar" alt="" />`;
+      }
     } else if (prof && prof.name) {
-      av.textContent = prof.name.slice(0, 1).toUpperCase();
+      av.dataset.av = ""; av.textContent = prof.name.slice(0, 1).toUpperCase();
     } else {
-      av.textContent = a.auth_mode === "api_key" ? "KEY" : "DS";
+      av.dataset.av = ""; av.textContent = a.auth_mode === "api_key" ? "KEY" : "DS";
     }
 
     if (a.signed_in) {
@@ -201,6 +272,7 @@
       $("acc-balance-line").textContent = hasBal ? `余额 ${balStr}` : "已登录 DeepSeek 官方账号";
       $("btn-acc-action").classList.add("hidden");
       $("acc-extra-row").classList.remove("hidden");
+      $("btn-acc-signout").classList.remove("hidden");
       $("acc-wallet-detail").textContent = hasBal
         ? `充值 ${bal.symbol}${Number(bal.topped_up || 0).toFixed(2)} · 赠金 ${bal.symbol}${Number(bal.granted || 0).toFixed(2)}`
         : (prof?.contact || "OAuth 官方令牌已就绪");
@@ -269,14 +341,19 @@
     renderConversations();
   }
 
+  // Signature-diffed Conversation List (zero redundant DOM wipes -> zero sidebar flicker!)
   function renderConversations() {
-    const list = $("conv-list");
-    list.innerHTML = "";
     const convs = state.boot?.conversations || [];
+    const sig = `${state.activeConvId}|` + convs.map((c) => `${c.id}:${c.title}:${c.status}:${c.unread}:${c.updated_at}`).join(",");
+    if (sig === state.lastConvSig) return;
+    state.lastConvSig = sig;
+
+    const list = $("conv-list");
     if (!convs.length) {
       list.innerHTML = '<div class="row-sub" style="padding:14px 8px;">暂无对话，点上方「新对话」开始。</div>';
       return;
     }
+    const frag = document.createDocumentFragment();
     for (const c of convs) {
       const div = document.createElement("div");
       div.className = "conv-item" + (c.id === state.activeConvId ? " active" : "");
@@ -289,11 +366,12 @@
         ${dotCls ? `<span class="state-dot ${dotCls}"></span>` : ""}
       `;
       div.onclick = () => { setView("chat"); selectConversation(c.id); };
-      list.appendChild(div);
+      frag.appendChild(div);
     }
+    list.replaceChildren(frag);
   }
 
-  // ── Right Inspector (DSH Go Screenshots 2 & 3) ──
+  // ── Right Inspector ──
   function renderInspectorSession() {
     const s = state.boot?.settings || {};
     const conv = state.activeConv;
@@ -333,96 +411,56 @@
     `).join("") || '<div class="group-row no-ico"><div class="row-sub">暂无已加载插件。</div></div>';
   }
 
-  function connectStream(convId) {
-    if (state.sse) { state.sse.close(); state.sse = null; }
-    const tok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
-    const es = new EventSource(`/api/stream?conv_id=${encodeURIComponent(convId)}${tok}`);
-    es.onmessage = (e) => {
-      const ev = JSON.parse(e.data);
-      if (ev.type === "emergency_stop") {
-        stopTtsAudio(); setRunningUI(false);
-        $("sky-voice-status").textContent = `已触发急停：${ev.reason || ""}`;
-        return;
-      }
-      if (ev.conv_id !== state.activeConvId) return;
-      if (ev.type === "status") {
-        setRunningUI(ev.status === "running" || ev.status === "pending_approval");
-        refreshConversations();
-      } else if (ev.type === "step_start") {
-        state.streamSteps.push({ badge: ev.badge, ok: true, pending: true });
-        renderMessages();
-      } else if (ev.type === "step_done") {
-        if (state.streamSteps.length && state.streamSteps[state.streamSteps.length - 1].pending) {
-          state.streamSteps[state.streamSteps.length - 1] = ev.step;
-        } else state.streamSteps.push(ev.step);
-        renderMessages();
-      } else if (ev.type === "text_delta") {
-        state.streamText += ev.delta || "";
-        renderMessages();
-      } else if (ev.type === "approval_needed") {
-        state.pendingApprovals = [ev]; renderApprovals();
-      } else if (ev.type === "approval_resolved") {
-        state.pendingApprovals = []; renderApprovals();
-      } else if (ev.type === "done" || ev.type === "error") {
-        const doneMsg = ev.message;
-        state.streamText = ""; state.streamSteps = [];
-        setRunningUI(false);
-        if (doneMsg && doneMsg.content && state.view === "skydive") {
-          const rb = $("sky-reply-box");
-          rb.classList.remove("hidden"); rb.innerHTML = renderMd(doneMsg.content);
-          if ($("chk-sky-tts").checked) speakText(doneMsg.content);
-        }
-        selectConversation(state.activeConvId, false);
-        refreshConversations();
-      }
-    };
-    state.sse = es;
-  }
-
-  function setRunningUI(running) {
-    $("btn-send").classList.toggle("hidden", running);
-    $("btn-stop").classList.toggle("hidden", !running);
-  }
-
-  async function selectConversation(convId, reconnect = true) {
-    state.activeConvId = convId;
-    const data = await api(`/api/conversations/${convId}/messages`);
-    state.activeConv = data.conversation || null;
-    state.messages = data.messages || [];
-    state.artifacts = data.artifacts || [];
-    state.pendingApprovals = data.pending_approvals || [];
-    state.telemetry = data.telemetry || null;
-    if (data.conversation) {
-      const aObj = (state.boot?.agents || []).find((x) => x.id === data.conversation.agent_id && isHealthy(x));
-      state.selectedAgentId = aObj ? aObj.id : "elara";
-      setRunningUI(data.conversation.status === "running" || data.conversation.status === "pending_approval");
+  // ── Smart Scroll & Surgical Zero-Flicker Streaming ──
+  function maybeScrollBottom(force = false) {
+    const sc = $("messages-scroll");
+    if (force || state.pinnedToBottom) {
+      sc.scrollTop = sc.scrollHeight;
     }
-    renderConversations();
-    renderMessages();
-    renderApprovals();
-    renderInspectorSession();
-    if (reconnect) connectStream(convId);
   }
 
-  function renderApprovals() {
-    const box = $("approval-banner");
-    const ap = state.pendingApprovals[0];
-    if (!ap) { box.classList.add("hidden"); return; }
-    box.classList.remove("hidden");
-    $("approval-body").textContent = `[${ap.tool_name}] ${ap.reason}\n${ap.preview || ""}`;
-    $("ap-allow").onclick = () => resolveApproval(ap.approval_id, "allow");
-    $("ap-allow-all").onclick = () => resolveApproval(ap.approval_id, "allow_all");
-    $("ap-deny").onclick = () => resolveApproval(ap.approval_id, "deny");
+  function scheduleStreamPaint() {
+    if (state.streamRaf) return;
+    state.streamRaf = requestAnimationFrame(() => {
+      state.streamRaf = 0;
+      paintStreamSlot();
+    });
   }
 
-  async function resolveApproval(approvalId, decision) {
-    await api("/api/approvals/resolve", { method: "POST", body: JSON.stringify({ approval_id: approvalId, decision }) });
-    state.pendingApprovals = []; renderApprovals();
+  function paintStreamSlot() {
+    const slot = $("stream-slot");
+    const hasStream = Boolean(state.streamText || state.streamSteps.length);
+    $("empty-hero").classList.toggle("hidden", state.messages.length > 0 || hasStream);
+    if (!hasStream) {
+      if (slot.childNodes.length) slot.replaceChildren();
+      return;
+    }
+    let wrap = slot.firstElementChild;
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.className = "msg assistant";
+      wrap.innerHTML = `<details class="process-card hidden" open><summary></summary><div class="stream-steps-body"></div></details><div class="msg-bubble"></div>`;
+      slot.appendChild(wrap);
+    }
+    const det = wrap.firstElementChild;
+    const bubble = wrap.lastElementChild;
+    if (state.streamSteps.length) {
+      det.classList.remove("hidden");
+      det.querySelector("summary").textContent = `正在执行 · ${state.streamSteps.length} 步`;
+      det.querySelector(".stream-steps-body").innerHTML = state.streamSteps
+        .map((s) => `<div class="step-row ${s.ok ? "ok" : "err"}">${esc(s.badge)}</div>`).join("");
+    } else {
+      det.classList.add("hidden");
+    }
+    bubble.innerHTML = state.streamText
+      ? `${renderMd(state.streamText)}<span class="stream-caret"></span>`
+      : '思考中…<span class="stream-caret"></span>';
+    maybeScrollBottom(false);
   }
 
-  function renderMessages() {
-    const list = $("messages-list");
-    const hasAny = state.messages.length > 0 || state.streamText || state.streamSteps.length > 0;
+  function renderCommittedMessages() {
+    const list = $("messages-committed");
+    const hasAny = state.messages.length > 0 || Boolean(state.streamText || state.streamSteps.length);
     $("empty-hero").classList.toggle("hidden", hasAny);
     const collapse = Boolean(state.boot?.settings?.collapse_process_on_done);
     let html = "";
@@ -446,16 +484,13 @@
         : "";
       html += `<div class="msg ${m.role}">${proc}${bubble}${tools}</div>`;
     }
-    if (state.streamSteps.length || state.streamText) {
-      const lines = state.streamSteps.map((s) => `<div class="step-row ${s.ok ? "ok" : "err"}">${esc(s.badge)}</div>`).join("");
-      const proc = state.streamSteps.length ? `<details class="process-card" open><summary>正在执行 · ${state.streamSteps.length} 步</summary>${lines}</details>` : "";
-      html += `<div class="msg assistant">${proc}<div class="msg-bubble">${state.streamText ? renderMd(state.streamText) : "思考中…"}</div></div>`;
-    }
     list.innerHTML = html;
+    enhanceCodeBlocks(list);
+
     list.querySelectorAll("[data-copy-msg]").forEach((b) => {
       b.onclick = async () => {
         await navigator.clipboard.writeText(state.messages[Number(b.dataset.copyMsg)]?.content || "");
-        b.textContent = "已复制"; setTimeout(() => { b.textContent = "复制"; }, 1200);
+        toast("已复制到剪贴板", "ok");
       };
     });
     list.querySelectorAll("[data-speak-msg]").forEach((b) => {
@@ -465,28 +500,119 @@
       b.onclick = async () => {
         const m = state.messages[Number(b.dataset.evoSkill)];
         const goal = m?.meta?.goal || state.messages[Math.max(0, Number(b.dataset.evoSkill) - 1)]?.content || "";
-        const name = prompt("为这条进化技能起个简短名称：", goal.slice(0, 20));
+        const name = await openDialog({ title: "进化为永久技能", body: "为这条可复用技能起个简短名称：", input: true, defaultValue: goal.slice(0, 20), confirmText: "保存技能" });
         if (!name) return;
         const r = await api("/api/evolution/crystallize", { method: "POST", body: JSON.stringify({ name, goal, steps: m?.steps || [] }) });
         state.boot.skills = r.skills; state.boot.evolution = r.evolution;
         $("evo-badge").textContent = `Lv.${r.evolution.level} ${r.evolution.rank} · ${r.evolution.xp} XP`;
-        alert(`已沉淀为永久技能「${r.skill.name}」（+45 XP）`);
+        toast(`已沉淀永久技能「${r.skill.name}」（+45 XP）`, "ok");
       };
     });
     list.querySelectorAll("[data-evo-reflect]").forEach((b) => {
       b.onclick = async () => {
         const m = state.messages[Number(b.dataset.evoReflect)];
         const goal = m?.meta?.goal || state.messages[Math.max(0, Number(b.dataset.evoReflect) - 1)]?.content || "";
-        const fb = prompt("告诉艾拉拉下次应怎么做（永久写入避坑经验）：");
+        const fb = await openDialog({ title: "纠偏并记住经验", body: "告诉艾拉拉下次应怎么做（永久写入避坑经验）：", input: true, placeholder: "例如：优先用 winget 静默安装到 D:\\software", confirmText: "记住经验" });
         if (!fb) return;
         const r = await api("/api/evolution/reflect", { method: "POST", body: JSON.stringify({ goal, feedback: fb }) });
         state.boot.lessons = r.lessons; state.boot.evolution = r.evolution;
         $("evo-badge").textContent = `Lv.${r.evolution.level} ${r.evolution.rank} · ${r.evolution.xp} XP`;
-        alert("已记住这条避坑经验（+15 XP）");
+        toast("已记住这条避坑经验（+15 XP）", "ok");
       };
     });
-    const sc = $("messages-scroll");
-    sc.scrollTop = sc.scrollHeight;
+    maybeScrollBottom(true);
+  }
+
+  function connectStream(convId) {
+    if (state.sse) { state.sse.close(); state.sse = null; }
+    const tok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
+    const es = new EventSource(`/api/stream?conv_id=${encodeURIComponent(convId)}${tok}`);
+    es.onmessage = (e) => {
+      const ev = JSON.parse(e.data);
+      if (ev.type === "emergency_stop") {
+        stopTtsAudio(); setRunningUI(false);
+        $("sky-voice-status").textContent = `已触发急停：${ev.reason || ""}`;
+        toast("已紧急中止全部桌面操作", "err");
+        return;
+      }
+      if (ev.conv_id !== state.activeConvId) return;
+      if (ev.type === "status") {
+        setRunningUI(ev.status === "running" || ev.status === "pending_approval");
+        refreshConversations();
+      } else if (ev.type === "step_start") {
+        state.streamSteps.push({ badge: ev.badge, ok: true, pending: true });
+        scheduleStreamPaint();
+      } else if (ev.type === "step_done") {
+        if (state.streamSteps.length && state.streamSteps[state.streamSteps.length - 1].pending) {
+          state.streamSteps[state.streamSteps.length - 1] = ev.step;
+        } else state.streamSteps.push(ev.step);
+        scheduleStreamPaint();
+      } else if (ev.type === "text_delta") {
+        state.streamText += ev.delta || "";
+        scheduleStreamPaint();
+      } else if (ev.type === "approval_needed") {
+        state.pendingApprovals = [ev]; renderApprovals();
+      } else if (ev.type === "approval_resolved") {
+        state.pendingApprovals = []; renderApprovals();
+      } else if (ev.type === "done" || ev.type === "error") {
+        const doneMsg = ev.message;
+        state.streamText = ""; state.streamSteps = [];
+        paintStreamSlot();
+        setRunningUI(false);
+        if (doneMsg && doneMsg.content && state.view === "skydive") {
+          const rb = $("sky-reply-box");
+          rb.classList.remove("hidden"); rb.innerHTML = renderMd(doneMsg.content);
+          if ($("chk-sky-tts").checked) speakText(doneMsg.content);
+        }
+        selectConversation(state.activeConvId, false);
+        refreshConversations();
+      }
+    };
+    state.sse = es;
+  }
+
+  function setRunningUI(running) {
+    $("btn-send").classList.toggle("hidden", running);
+    $("btn-stop").classList.toggle("hidden", !running);
+  }
+
+  async function selectConversation(convId, reconnect = true) {
+    state.activeConvId = convId;
+    state.streamText = ""; state.streamSteps = [];
+    paintStreamSlot();
+    const data = await api(`/api/conversations/${convId}/messages`);
+    state.activeConv = data.conversation || null;
+    state.messages = data.messages || [];
+    state.artifacts = data.artifacts || [];
+    state.pendingApprovals = data.pending_approvals || [];
+    state.telemetry = data.telemetry || null;
+    if (data.conversation) {
+      const aObj = (state.boot?.agents || []).find((x) => x.id === data.conversation.agent_id && isHealthy(x));
+      state.selectedAgentId = aObj ? aObj.id : "elara";
+      setRunningUI(data.conversation.status === "running" || data.conversation.status === "pending_approval");
+    }
+    state.pinnedToBottom = true;
+    renderConversations();
+    renderCommittedMessages();
+    renderApprovals();
+    renderInspectorSession();
+    if (reconnect) connectStream(convId);
+  }
+
+  function renderApprovals() {
+    const box = $("approval-banner");
+    const ap = state.pendingApprovals[0];
+    if (!ap) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    $("approval-body").textContent = `[${ap.tool_name}] ${ap.reason}\n${ap.preview || ""}`;
+    $("ap-allow").onclick = () => resolveApproval(ap.approval_id, "allow");
+    $("ap-allow-all").onclick = () => resolveApproval(ap.approval_id, "allow_all");
+    $("ap-deny").onclick = () => resolveApproval(ap.approval_id, "deny");
+  }
+
+  async function resolveApproval(approvalId, decision) {
+    await api("/api/approvals/resolve", { method: "POST", body: JSON.stringify({ approval_id: approvalId, decision }) });
+    state.pendingApprovals = []; renderApprovals();
   }
 
   async function sendPrompt(text, opts = {}) {
@@ -500,9 +626,12 @@
       });
       await selectConversation(created.conversation.id);
     }
+    state.pinnedToBottom = true;
     state.streamText = ""; state.streamSteps = [];
     state.messages.push({ role: "user", content, steps: [] });
-    renderMessages(); setRunningUI(true);
+    renderCommittedMessages();
+    paintStreamSlot();
+    setRunningUI(true);
     if (opts.showInSkydive) {
       const rb = $("sky-reply-box");
       rb.classList.remove("hidden"); rb.textContent = "正在看屏思考与执行…";
@@ -517,7 +646,7 @@
     refreshConversations();
   }
 
-  // ── Model & Thinking Effort Bottom Sheet (DSH Go model_sheet.dart) ──
+  // ── Model & Thinking Effort Bottom Sheet ──
   function openModelSheet() {
     const curEff = state.boot?.settings?.thinking_effort || "high";
     document.querySelectorAll("#effort-bar .effort-btn").forEach((b) => {
@@ -550,6 +679,7 @@
         state.selectedChannelId = r.active_channel_id;
         updateEngineBadges();
         $("model-sheet").classList.add("hidden");
+        toast(`已切换模型：${m.name}`, "ok");
       };
       dmBox.appendChild(row);
     }
@@ -573,6 +703,7 @@
         state.selectedAgentId = a.id;
         updateEngineBadges();
         $("model-sheet").classList.add("hidden");
+        toast(`当前引擎：${a.name}`);
       };
       sa.appendChild(row);
     }
@@ -594,13 +725,14 @@
         state.boot.active_channel_id = c.id;
         updateEngineBadges();
         $("model-sheet").classList.add("hidden");
+        toast(`已切换渠道：${c.name}`, "ok");
       };
       sc.appendChild(row);
     }
     $("model-sheet").classList.remove("hidden");
   }
 
-  // ── Dedicated Hive View & "拉一个群" Bottom Sheet (DSH Go Screenshots 5 & 6) ──
+  // ── Dedicated Hive View & "拉一个群" Bottom Sheet ──
   function renderHivePage() {
     const ready = (state.boot?.agents || []).filter(isHealthy);
     $("hive-device-meta").textContent = `1 台设备 · ${ready.length} 个就绪 Agent`;
@@ -637,10 +769,10 @@
     const ws = (state.boot?.settings?.default_workspace || "workspace").split(/[\\/]/).filter(Boolean).pop() || "workspace";
     $("hive-ws-pill").textContent = ws;
     $("hive-sheet").classList.remove("hidden");
-    setTimeout(() => $("hive-goal").focus(), 120);
+    setTimeout(() => $("hive-goal").focus(), 100);
   }
 
-  // ── TTS & Skydive Full-Duplex Voice ──
+  // ── TTS & Skydive (Double-Buffered Frames -> Zero Black Flash!) ──
   function stopTtsAudio() {
     if (state.ttsAudio) {
       try { state.ttsAudio.pause(); state.ttsAudio.currentTime = 0; } catch {}
@@ -670,7 +802,7 @@
   function startVoiceListen({ forSkydive = false } = {}) {
     stopTtsAudio();
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { alert("当前浏览器不支持原生语音识别（推荐 Edge / Chrome 或手机 App）。"); return; }
+    if (!SR) { toast("当前浏览器不支持原生语音识别，推荐使用 Edge / Chrome 或手机 App", "err"); return; }
     if (state.recognizer) {
       try { state.recognizer.stop(); } catch {}
       state.recognizer = null; state.skyListening = false;
@@ -722,14 +854,23 @@
   function startSkydivePoll() {
     if (state.skyTimer) clearInterval(state.skyTimer);
     const pull = () => {
-      if (!state.skyWatching || state.view !== "skydive") return;
+      if (!state.skyWatching || state.view !== "skydive" || state.skyLoadingFrame) return;
+      state.skyLoadingFrame = true;
       const tok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
-      const img = $("sky-screen-img");
-      img.onload = () => { img.classList.remove("hidden"); $("sky-screen-placeholder").classList.add("hidden"); };
-      img.src = `/api/skydive/screen.jpg?t=${Date.now()}${tok}`;
+      const nextUrl = `/api/skydive/screen.jpg?t=${Date.now()}${tok}`;
+      const pre = new Image();
+      pre.onload = () => {
+        const img = $("sky-screen-img");
+        img.src = nextUrl;
+        img.classList.remove("hidden");
+        $("sky-screen-placeholder").classList.add("hidden");
+        state.skyLoadingFrame = false;
+      };
+      pre.onerror = () => { state.skyLoadingFrame = false; };
+      pre.src = nextUrl;
     };
     pull();
-    state.skyTimer = setInterval(pull, 1300);
+    state.skyTimer = setInterval(pull, 1400);
   }
 
   // ── Agent Center ──
@@ -758,13 +899,14 @@
       row.querySelector('[data-act="use"]')?.addEventListener("click", async () => {
         await api("/api/channels/activate", { method: "POST", body: JSON.stringify({ id: c.id }) });
         await bootstrap(); renderAgentsPage();
+        toast(`已切换至 ${c.name}`, "ok");
       });
       row.querySelector('[data-act="edit"]')?.addEventListener("click", () => openChannelEditor(c));
       row.querySelector('[data-act="test"]')?.addEventListener("click", async (ev) => {
         ev.target.textContent = "测试中";
         const r = await api("/api/channels/test", { method: "POST", body: JSON.stringify({ id: c.id }) });
         ev.target.textContent = r.ok ? "连通" : "失败";
-        alert(r.message);
+        toast(r.message, r.ok ? "ok" : "err");
       });
       cl.appendChild(row);
     }
@@ -826,10 +968,12 @@
           await api("/api/settings", { method: "POST", body: JSON.stringify({ default_agent: a.id }) });
           state.selectedAgentId = a.id;
           await bootstrap(); renderAgentsPage();
+          toast(`已设为默认引擎：${a.name}`, "ok");
         });
         row.querySelector('[data-act="install"]')?.addEventListener("click", async () => {
           const r = await api("/api/agents/install", { method: "POST", body: JSON.stringify({ agent_id: a.id }) });
-          alert(r.message); renderAgentsPage();
+          toast(r.message, r.ok ? "ok" : "err");
+          renderAgentsPage();
         });
         box.appendChild(row);
       }
@@ -875,16 +1019,12 @@
 
   async function openFeatureSubpage(tool) {
     if (tool === "export") {
-      if (!state.activeConvId) { alert("请先选择一个对话。"); return; }
+      if (!state.activeConvId) { toast("请先选择一个对话"); return; }
       const tok = state.token ? `?token=${encodeURIComponent(state.token)}` : "";
       window.open(`/api/conversations/${state.activeConvId}/export.zip${tok}`, "_blank");
       return;
     }
-    if (tool === "details") {
-      setView("chat");
-      toggleInspector(true);
-      return;
-    }
+    if (tool === "details") { setView("chat"); toggleInspector(true); return; }
     $("features-home").classList.add("hidden");
     $("feature-subpage").classList.remove("hidden");
     const box = $("feature-detail");
@@ -978,7 +1118,7 @@
       });
       $("btn-save-mem").onclick = async () => {
         await api("/api/memory", { method: "POST", body: JSON.stringify({ content: $("evo-mem-area").value }) });
-        alert("长期记忆已保存。");
+        toast("长期记忆已保存", "ok");
       };
       return;
     }
@@ -1013,15 +1153,19 @@
     box.querySelectorAll("[data-fb]").forEach((r) => r.onclick = () => loadFileBrowser(r.dataset.fb));
   }
 
-  // ── Settings Page ──
+  // ── Settings Page (QR cached per token -> zero QR blank flash!) ──
   function renderSettingsPage() {
     const s = state.boot.settings;
     const evo = state.boot.evolution;
     renderAccountUI(state.boot.account);
     $("set-evo-tag").textContent = `Lv.${evo.level} · ${evo.xp} XP`;
     $("set-engine-line").textContent = `本机引擎 · 运行中 · ELARA Omni v${state.boot.version}`;
-    const tok = state.token ? `?token=${encodeURIComponent(state.token)}&t=${Date.now()}` : `?t=${Date.now()}`;
-    $("pair-qr-img").src = `/api/pair-qr.svg${tok}`;
+    const pairTok = state.boot.host.pairing_token || "";
+    if (state.lastQrToken !== pairTok) {
+      state.lastQrToken = pairTok;
+      const tok = state.token ? `?token=${encodeURIComponent(state.token)}&v=${encodeURIComponent(pairTok)}` : `?v=${encodeURIComponent(pairTok)}`;
+      $("pair-qr-img").src = `/api/pair-qr.svg${tok}`;
+    }
     $("pair-url-code").textContent = state.boot.host.pair_url;
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
@@ -1057,30 +1201,37 @@
     }
   }
 
+  // ── Smart Scroll Tracker ──
+  $("messages-scroll").addEventListener("scroll", () => {
+    const sc = $("messages-scroll");
+    const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+    state.pinnedToBottom = dist < 72;
+    $("btn-scroll-bottom").classList.toggle("hidden", dist < 180);
+  }, { passive: true });
+  $("btn-scroll-bottom").onclick = () => {
+    state.pinnedToBottom = true;
+    const sc = $("messages-scroll");
+    sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+  };
+
   // ── Event Bindings ──
   $("btn-sidebar-toggle").onclick = () => {
-    if (isDesktop()) {
-      $("sidebar").classList.toggle("desktop-collapsed");
-    } else {
-      $("sidebar").classList.add("open");
-      $("drawer-backdrop").classList.remove("hidden");
-    }
+    if (isDesktop()) $("sidebar").classList.toggle("desktop-collapsed");
+    else { $("sidebar").classList.add("open"); $("drawer-backdrop").classList.remove("hidden"); }
   };
   $("drawer-backdrop").onclick = closeOverlays;
   $("btn-back").onclick = () => setView("chat");
   $("btn-brand-home").onclick = () => setView("chat");
   $("btn-inspector-toggle").onclick = () => toggleInspector();
 
-  document.querySelectorAll(".sb-nav-btn").forEach((b) => {
-    b.onclick = () => setView(b.dataset.nav);
-  });
+  document.querySelectorAll(".sb-nav-btn").forEach((b) => { b.onclick = () => setView(b.dataset.nav); });
   $("btn-nav-features").onclick = () => setView("features");
   $("btn-nav-settings").onclick = $("btn-nav-host").onclick = () => setView("settings");
   $("btn-set-go-agents").onclick = () => setView("agents");
   $("btn-set-open-models").onclick = openModelSheet;
   $("btn-agent-go-hive").onclick = () => setView("hive");
   $("btn-open-hive-sheet").onclick = openHiveSheet;
-  $("btn-set-pet-card").onclick = () => alert("桌面 3D 艾拉拉已与当前 ELARA Omni 主机实时联动，共享记忆、技能与对话。");
+  $("btn-set-pet-card").onclick = () => toast("桌面 3D 艾拉拉已与 ELARA Omni 实时联动，共享记忆与技能", "ok");
 
   $("btn-model-capsule").onclick = openModelSheet;
   $("btn-pick-engine").onclick = openModelSheet;
@@ -1092,6 +1243,7 @@
       document.querySelectorAll("#effort-bar .effort-btn").forEach((x) => x.classList.remove("active"));
       b.classList.add("active");
       await saveSetting({ thinking_effort: b.dataset.effort });
+      toast(`思考深度：${EFFORT_LABELS[b.dataset.effort]}`);
     };
   });
   $("btn-sheet-refresh-models").onclick = async () => {
@@ -1100,33 +1252,35 @@
     $("btn-sheet-refresh-models").textContent = "刷新模型";
     renderAccountUI(state.boot.account);
     openModelSheet();
+    toast("模型目录已刷新", "ok");
   };
 
   $("btn-top-action").onclick = () => {
     if (state.view === "chat") setView("skydive");
     else if (state.view === "hive") openHiveSheet();
-    else if (state.view === "agents") renderAgentsPage();
-    else if (state.view === "settings") api("/api/account?refresh=1").then((acc) => { state.boot.account = acc; renderSettingsPage(); });
+    else if (state.view === "agents") { renderAgentsPage(); toast("已刷新 Agent 状态"); }
+    else if (state.view === "settings") api("/api/account?refresh=1").then((acc) => { state.boot.account = acc; renderSettingsPage(); toast("已刷新账号与余额", "ok"); });
     else if (state.view === "skydive") syncSkydiveStatus();
     else bootstrap();
   };
 
-  // Official DeepSeek Account OAuth Login & Balance
   $("btn-acc-refresh").onclick = async () => {
     $("acc-balance-line").textContent = "正在刷新余额…";
     state.boot.account = await api("/api/account?refresh=1");
     renderAccountUI(state.boot.account);
+    toast("已刷新账号余额", "ok");
   };
   $("btn-acc-action").onclick = async () => {
     $("btn-acc-action").textContent = "跳转中…";
     const r = await api("/api/account/sign-in", { method: "POST", body: JSON.stringify({ open_browser: true }) });
     if (!r.ok) {
-      alert(r.error || "发起 DeepSeek 登录失败");
+      toast(r.error || "发起 DeepSeek 登录失败", "err");
       $("btn-acc-action").textContent = "一键登录";
       return;
     }
     if (r.authorize_url) window.open(r.authorize_url, "_blank");
     $("acc-balance-line").textContent = "请在浏览器中确认 DeepSeek 授权…";
+    toast("已打开 DeepSeek 官方授权页，请确认登录");
     if (state.oauthPoll) clearInterval(state.oauthPoll);
     let tries = 0;
     state.oauthPoll = setInterval(async () => {
@@ -1136,17 +1290,19 @@
         clearInterval(state.oauthPoll); state.oauthPoll = null;
         state.boot.account = acc;
         renderAccountUI(acc);
+        if (acc.signed_in) toast("DeepSeek 官方账号登录成功！", "ok");
       }
     }, 2500);
   };
   $("btn-acc-signout").onclick = async () => {
-    if (!confirm("确定退出当前 DeepSeek 官方账号？")) return;
+    const ok = await openDialog({ title: "退出 DeepSeek 账号", body: "退出后将清除本机官方登录令牌（保留你手动填写的 API Key）。", confirmText: "退出登录", danger: true });
+    if (!ok) return;
     const r = await api("/api/account/sign-out", { method: "POST" });
     state.boot.account = r.account;
     renderAccountUI(r.account);
+    toast("已退出 DeepSeek 账号");
   };
 
-  // Settings live search
   $("settings-search").oninput = (e) => {
     const q = e.target.value.trim().toLowerCase();
     document.querySelectorAll("[data-setting-group] .group-row").forEach((row) => {
@@ -1168,30 +1324,32 @@
   $("btn-insp-export").onclick = () => openFeatureSubpage("export");
   $("btn-insp-rename").onclick = async () => {
     if (!state.activeConvId) return;
-    const next = prompt("重命名当前对话：", state.activeConv?.title || "");
-    if (!next || !next.trim()) return;
-    const r = await api(`/api/conversations/${state.activeConvId}/rename`, { method: "POST", body: JSON.stringify({ title: next.trim() }) });
+    const next = await openDialog({ title: "重命名对话", input: true, defaultValue: state.activeConv?.title || "", confirmText: "保存" });
+    if (!next) return;
+    const r = await api(`/api/conversations/${state.activeConvId}/rename`, { method: "POST", body: JSON.stringify({ title: next }) });
     state.activeConv = r.conversation;
     renderInspectorSession(); refreshConversations();
+    toast("对话名称已更新", "ok");
   };
   $("insp-row-ws").onclick = async () => {
-    const next = prompt("设置默认工作区路径：", state.boot?.settings?.default_workspace || "");
-    if (next && next.trim()) await saveSetting({ default_workspace: next.trim() });
+    const next = await openDialog({ title: "设置默认工作区", input: true, defaultValue: state.boot?.settings?.default_workspace || "", confirmText: "保存" });
+    if (next) { await saveSetting({ default_workspace: next }); toast("工作区已更新", "ok"); }
   };
   $("insp-row-model").onclick = openModelSheet;
   $("insp-row-effort").onclick = async () => {
     const order = ["off", "low", "medium", "high"];
     const cur = state.boot?.settings?.thinking_effort || "high";
-    await saveSetting({ thinking_effort: order[(order.indexOf(cur) + 1) % order.length] });
+    const nxt = order[(order.indexOf(cur) + 1) % order.length];
+    await saveSetting({ thinking_effort: nxt });
+    toast(`思考深度：${EFFORT_LABELS[nxt]}`);
   };
-  $("insp-perm-sel").onchange = (e) => saveSetting({ permission_mode: e.target.value });
-  $("insp-plan-chk").onchange = (e) => saveSetting({ plan_mode: e.target.checked });
-  $("insp-preset-sel").onchange = (e) => saveSetting({ agent_preset: e.target.value });
+  $("insp-perm-sel").onchange = (e) => { saveSetting({ permission_mode: e.target.value }); toast("权限策略已更新"); };
+  $("insp-plan-chk").onchange = (e) => { saveSetting({ plan_mode: e.target.checked }); toast(e.target.checked ? "已开启计划模式" : "已关闭计划模式"); };
+  $("insp-preset-sel").onchange = (e) => { saveSetting({ agent_preset: e.target.value }); toast("Agent 预设已更新"); };
   $("btn-insp-ft-plugins").onclick = () => $("seg-plugins").click();
   $("btn-insp-ft-agents").onclick = () => setView("agents");
   $("btn-insp-ft-settings").onclick = () => setView("settings");
 
-  // Chat composer & keyboard shortcuts (Ctrl+K search, auto-grow textarea)
   const compInp = $("composer-input");
   compInp.addEventListener("input", () => {
     compInp.style.height = "auto";
@@ -1226,8 +1384,13 @@
   $("btn-toggle-screen").onclick = () => {
     state.attachScreen = !state.attachScreen;
     $("btn-toggle-screen").classList.toggle("on", state.attachScreen);
+    toast(state.attachScreen ? "发送时将附带实时桌面画面" : "已关闭附带看屏");
   };
-  $("btn-toggle-plan").onclick = () => saveSetting({ plan_mode: !state.boot?.settings?.plan_mode });
+  $("btn-toggle-plan").onclick = () => {
+    const nxt = !state.boot?.settings?.plan_mode;
+    saveSetting({ plan_mode: nxt });
+    toast(nxt ? "已开启计划模式" : "已关闭计划模式");
+  };
   $("btn-chat-mic").onclick = () => startVoiceListen({ forSkydive: false });
   $("btn-sky-mic").onclick = () => startVoiceListen({ forSkydive: true });
   $("btn-sky-watch").onclick = async () => {
@@ -1248,7 +1411,6 @@
   };
   $("sky-text-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btn-sky-send").click(); } });
 
-  // Hive mode selector + launch
   document.querySelectorAll(".hive-mode-card").forEach((c) => {
     c.onclick = () => {
       document.querySelectorAll(".hive-mode-card").forEach((x) => x.classList.remove("active"));
@@ -1263,6 +1425,7 @@
     });
     $("hive-goal").value = ""; $("hive-sheet").classList.add("hidden");
     setView("chat"); await selectConversation(r.conversation.id); await refreshConversations();
+    toast("蜂巢多 Agent 协同已启动", "ok");
   };
 
   $("btn-toggle-channels").onclick = () => $("channels-drawer").classList.toggle("hidden");
@@ -1284,12 +1447,14 @@
     });
     $("channel-editor").classList.add("hidden");
     await bootstrap(); renderAgentsPage();
+    toast("模型渠道已保存并设为当前", "ok");
   };
   $("btn-add-custom-agent").onclick = async () => {
     const name = $("ca-name").value.trim(); const binary = $("ca-bin").value.trim();
     if (!name || !binary) return;
     await api("/api/agents/custom", { method: "POST", body: JSON.stringify({ name, binary, args_template: $("ca-args").value.trim() }) });
     $("ca-name").value = ""; $("ca-bin").value = ""; renderAgentsPage();
+    toast(`已添加自定义 Agent：${name}`, "ok");
   };
 
   document.querySelectorAll(".tile-card").forEach((b) => { b.onclick = () => openFeatureSubpage(b.dataset.tool); });
@@ -1303,23 +1468,29 @@
   $("set-cua").onchange = (e) => saveSetting({ computer_control_enabled: e.target.checked });
   $("set-web").onchange = (e) => saveSetting({ web_search_enabled: e.target.checked });
   $("set-ws").onchange = (e) => saveSetting({ default_workspace: e.target.value.trim() });
-  $("set-theme").onchange = (e) => saveSetting({ theme: e.target.value });
+  $("set-theme").onchange = (e) => { saveSetting({ theme: e.target.value }); toast(e.target.value === "midnight" ? "已切换深海石板深色" : "已切换晨雾蓝浅色"); };
   $("set-collapse").onchange = (e) => saveSetting({ collapse_process_on_done: e.target.checked });
-  $("btn-save-ota").onclick = async () => { await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() }); $("update-msg").textContent = "已保存更新源。"; };
+  $("btn-save-ota").onclick = async () => { await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() }); $("update-msg").textContent = "已保存更新源。"; toast("OTA 更新源已保存", "ok"); };
   $("btn-copy-pair").onclick = async () => {
     await navigator.clipboard.writeText(state.boot.host.pair_url);
-    $("btn-copy-pair").textContent = "已复制";
-    setTimeout(() => ($("btn-copy-pair").textContent = "复制直连链接"), 1600);
+    toast("手机直连链接已复制", "ok");
   };
-  $("btn-rotate-token").onclick = async () => { await saveSetting({ rotate_token: true }); await bootstrap(); renderSettingsPage(); };
+  $("btn-rotate-token").onclick = async () => {
+    await saveSetting({ rotate_token: true });
+    state.lastQrToken = "";
+    await bootstrap(); renderSettingsPage();
+    toast("已重置配对码与二维码", "ok");
+  };
   $("btn-check-update").onclick = async () => {
     const r = await api("/api/version/check");
     if (r.has_update && r.apk_url) {
       $("ota-badge").textContent = `v${r.latest_version}`;
       $("ota-badge").className = "tag-pill active";
       $("update-msg").innerHTML = `发现新版本 <b>v${esc(r.latest_version)}</b> · <a href="${esc(r.apk_url)}" target="_blank">点击下载 APK</a>`;
+      toast(`发现新版本 v${r.latest_version}`, "ok");
     } else {
       $("update-msg").textContent = `当前已是最新版本 v${r.current_version}`;
+      toast(`已是最新版本 v${r.current_version}`);
     }
   };
   $("btn-auth-submit").onclick = async () => {

@@ -95,6 +95,19 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             qs = urllib.parse.parse_qs(parsed.query)
 
             # Static UI shell (accessible over LAN so mobile browser loads pairing cleanly).
+            if path.startswith("/vendor/"):
+                vname = path[len("/vendor/") :]
+                if "/" not in vname and "\\" not in vname and ".." not in vname:
+                    vpath = WEB_DIR / "vendor" / vname
+                    if vpath.exists() and vpath.is_file():
+                        vct, _ = mimetypes.guess_type(str(vpath))
+                        self._send_bytes(
+                            vpath.read_bytes(),
+                            f"{vct or 'application/octet-stream'}; charset=utf-8",
+                            extra_headers={"Cache-Control": "public, max-age=604800"},
+                        )
+                        return
+
             if path in (
                 "/",
                 "/index.html",

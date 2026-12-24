@@ -7,7 +7,8 @@
   <title>ELARA Omni · 全能自主进化工作台</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
-  <link rel="stylesheet" href="/styles.css?v=0.4.0" />
+  <link rel="stylesheet" href="/vendor/github-dark.min.css" />
+  <link rel="stylesheet" href="/styles.css?v=0.4.1" />
 </head>
 <body data-theme="mist_blue">
   <div class="ambient-backdrop" aria-hidden="true"></div>
@@ -135,9 +136,13 @@
                 </button>
               </div>
             </div>
-            <div id="messages-list" class="messages-list"></div>
+            <div id="messages-committed" class="messages-list"></div>
+            <div id="stream-slot" class="messages-list" style="margin-top:18px;"></div>
           </div>
         </div>
+        <button id="btn-scroll-bottom" class="scroll-down-btn hidden" title="回到底部">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+        </button>
 
         <div id="approval-banner" class="approval-banner hidden">
           <div class="approval-title">待你确认高风险操作</div>
@@ -793,6 +798,23 @@
     </div>
   </div>
 
+  <!-- ── Sonner-Style Floating Toast Stack ── -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- ── In-App Frosted Dialog (Replaces browser prompt/confirm) ── -->
+  <div id="app-dialog" class="sheet-backdrop hidden">
+    <div class="sheet-panel" style="max-width:420px;">
+      <div class="sheet-handle"></div>
+      <div id="dlg-title" class="sheet-title">提示</div>
+      <div id="dlg-body" class="row-sub" style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);"></div>
+      <input id="dlg-input" class="clean-input hidden" style="margin-bottom:14px;" />
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button id="dlg-cancel" class="act-pill neutral">取消</button>
+        <button id="dlg-ok" class="act-pill primary">确定</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ── Pairing Token Modal ── -->
   <div id="auth-modal" class="sheet-backdrop hidden">
     <div class="sheet-panel">
@@ -804,6 +826,9 @@
     </div>
   </div>
 
-  <script src="/app.js?v=0.4.0"></script>
+  <script src="/vendor/marked.min.js"></script>
+  <script src="/vendor/purify.min.js"></script>
+  <script src="/vendor/highlight.min.js"></script>
+  <script src="/app.js?v=0.4.1"></script>
 </body>
 </html>

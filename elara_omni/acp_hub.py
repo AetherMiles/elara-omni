@@ -364,7 +364,7 @@ class AcpAgentHub:
             logs.append(f"使用 npm ({npm_bin}) 全局安装 {desc.npm_package}…")
             self._set_inst_log(agent_id, "\n".join(logs))
             proc = subprocess.run(
-                [npm_bin, "install", "-g", desc.npm_package],
+                [npm_bin, "install", "-g", "--force", desc.npm_package],
                 capture_output=True,
                 timeout=300,
                 check=False,
