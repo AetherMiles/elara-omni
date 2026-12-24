@@ -95,12 +95,24 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             qs = urllib.parse.parse_qs(parsed.query)
 
             # Static UI shell (accessible over LAN so mobile browser loads pairing cleanly).
-            if path in ("/", "/index.html", "/styles.css", "/app.js", "/manifest.json"):
+            if path in (
+                "/",
+                "/index.html",
+                "/styles.css",
+                "/app.js",
+                "/manifest.json",
+                "/elara-icon.png",
+            ):
                 fname = "index.html" if path == "/" else path.lstrip("/")
                 fpath = WEB_DIR / fname
                 if fpath.exists():
                     ctype, _ = mimetypes.guess_type(str(fpath))
-                    self._send_bytes(fpath.read_bytes(), f"{ctype or 'text/plain'}; charset=utf-8")
+                    final_ct = (
+                        ctype
+                        if (ctype and ctype.startswith("image/"))
+                        else f"{ctype or 'text/plain'}; charset=utf-8"
+                    )
+                    self._send_bytes(fpath.read_bytes(), final_ct)
                     return
 
             if path == "/api/health":
@@ -340,6 +352,51 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
                 return
             body = self._read_json()
+
+            if path == "/api/pet/chat":
+                # Unified bridge for 3D Desktop Pet ELARA -> shared ELARA Omni brain & history!
+                txt = str(body.get("content") or "").strip()
+                if not txt:
+                    self._send_json({"error": "消息不能为空"}, status=400)
+                    return
+                pet_title = "✨ 桌面 3D 艾拉拉"
+                convs = engine.store.list_conversations(query=pet_title, limit=5)
+                pet_conv = next((c for c in convs if c.get("title") == pet_title), None)
+                if pet_conv is None:
+                    pet_conv = engine.store.create_conversation(
+                        title=pet_title,
+                        agent_id="elara",
+                        workspace=engine.settings.get().default_workspace,
+                    )
+                cid = str(pet_conv["id"])
+                sub = engine.bus.subscribe(cid)
+                try:
+                    engine.send_message_async(
+                        cid,
+                        txt,
+                        agent_id="elara",
+                        attach_screen=bool(body.get("attach_screen", False)),
+                    )
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    while True:
+                        try:
+                            ev = sub.get(timeout=45.0)
+                        except queue.Empty:
+                            break
+                        frame = f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode()
+                        self.wfile.write(frame)
+                        self.wfile.flush()
+                        if ev.get("type") in ("done", "error", "emergency_stop"):
+                            break
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    engine.bus.unsubscribe(cid, sub)
+                return
 
             if path == "/api/conversations":
                 conv = engine.store.create_conversation(
