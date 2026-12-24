@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from elara_omni import VERSION
 from elara_omni.config import DATA_DIR, ModelChannel, detect_windows_proxy
 
 CUSTOM_AGENTS_FILE = DATA_DIR / "custom_agents.json"
@@ -140,22 +141,56 @@ def _find_binary(name: str) -> str:
     return ""
 
 
+def _build_cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build subprocess env with freshly-installed Node.js & npm global bin always in PATH."""
+    env = os.environ.copy()
+    prefix_dirs = [
+        r"C:\Program Files\nodejs",
+        str(Path(os.environ.get("APPDATA", "")) / "npm"),
+    ]
+    cur_path = env.get("PATH", "")
+    missing = [
+        d
+        for d in prefix_dirs
+        if d and Path(d).exists() and d.lower() not in cur_path.lower()
+    ]
+    if missing:
+        env["PATH"] = ";".join(missing) + ";" + cur_path
+    proxy = detect_windows_proxy()
+    if proxy:
+        env.setdefault("HTTP_PROXY", proxy)
+        env.setdefault("HTTPS_PROXY", proxy)
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _decode_output(raw: bytes) -> str:
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("gbk", errors="replace")
+
+
 def _read_version(bin_path: str) -> str:
     if not bin_path or bin_path == "builtin":
-        return "built-in"
+        return "0.3.0"
     try:
         proc = subprocess.run(
             [bin_path, "--version"],
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="ignore",
-            timeout=3,
+            timeout=4,
             check=False,
+            env=_build_cli_env(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        line = (proc.stdout or proc.stderr or "").strip().splitlines()
-        return line[0][:32] if line else ""
+        if proc.returncode != 0:
+            return ""
+        txt = _decode_output(proc.stdout or proc.stderr).strip()
+        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+        return lines[0][:28] if lines else ""
     except Exception:  # noqa: BLE001
         return ""
 
@@ -237,7 +272,7 @@ class AcpAgentHub:
             ver = (
                 _read_version(path)
                 if (installed and not desc.builtin)
-                else ("0.2.0" if desc.builtin else "")
+                else (VERSION if desc.builtin else "")
             )
             running = [r for r in active_copy.values() if r.get("agent_id") == desc.id]
             inst = inst_copy.get(desc.id)
@@ -295,11 +330,7 @@ class AcpAgentHub:
 
         def _worker() -> None:
             logs: list[str] = [f"开始安装 {desc.name} ({desc.npm_package})…"]
-            env = os.environ.copy()
-            proxy = detect_windows_proxy()
-            if proxy:
-                env["HTTP_PROXY"] = proxy
-                env["HTTPS_PROXY"] = proxy
+            env = _build_cli_env()
             npm_bin = _find_binary("npm")
             if not npm_bin:
                 logs.append("未检测到 Node.js / npm，正在通过 winget 安装 Node.js LTS…")
@@ -315,15 +346,13 @@ class AcpAgentHub:
                         "--silent",
                     ],
                     capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
                     timeout=300,
                     check=False,
                     env=env,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-                logs.append((p_node.stdout or p_node.stderr or "")[-600:])
+                logs.append(_decode_output(p_node.stdout or p_node.stderr)[-600:])
+                env = _build_cli_env()
                 npm_bin = _find_binary("npm")
                 if not npm_bin:
                     logs.append(
@@ -337,17 +366,14 @@ class AcpAgentHub:
             proc = subprocess.run(
                 [npm_bin, "install", "-g", desc.npm_package],
                 capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=300,
                 check=False,
                 env=env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            logs.append((proc.stdout or "")[-800:])
+            logs.append(_decode_output(proc.stdout)[-800:])
             if proc.stderr:
-                logs.append((proc.stderr or "")[-400:])
+                logs.append(_decode_output(proc.stderr)[-400:])
             ok = proc.returncode == 0
             logs.append(
                 f"{'✅ 安装完成！' if ok else '❌ 安装失败（exit=' + str(proc.returncode) + '）'}"
@@ -396,8 +422,7 @@ class AcpAgentHub:
         cmd = [
             bin_path if i == 0 else part.replace("{prompt}", prompt) for i, part in enumerate(tpl)
         ]
-        env = os.environ.copy()
-        env.update(channel.shared_env_vars())
+        env = _build_cli_env(channel.shared_env_vars())
 
         collected: list[str] = []
         try:
@@ -406,17 +431,15 @@ class AcpAgentHub:
                 cwd=str(cwd if cwd.exists() else Path.home()),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 env=env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             assert proc.stdout is not None
-            for line in proc.stdout:
+            for raw_line in proc.stdout:
                 if abort_event.is_set():
                     proc.terminate()
                     return False, "".join(collected) + "\n⏹ 已中止外部 Agent。"
+                line = _decode_output(raw_line)
                 collected.append(line)
                 on_chunk(line)
             rc = proc.wait(timeout=10)

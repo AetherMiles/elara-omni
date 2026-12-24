@@ -112,7 +112,11 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         if (ctype and ctype.startswith("image/"))
                         else f"{ctype or 'text/plain'}; charset=utf-8"
                     )
-                    self._send_bytes(fpath.read_bytes(), final_ct)
+                    self._send_bytes(
+                        fpath.read_bytes(),
+                        final_ct,
+                        extra_headers={"Cache-Control": "no-store, must-revalidate"},
+                    )
                     return
 
             if path == "/api/health":
