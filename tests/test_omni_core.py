@@ -1,0 +1,152 @@
+"""Automated core regression tests for ELARA Omni Host, Store, DSH Bridge & Plugins."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import threading
+import unittest
+import urllib.request
+import zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+from elara_omni import VERSION
+from elara_omni.config import ChannelStore, SettingsStore
+from elara_omni.dsh_bridge import DshDeepBridge
+from elara_omni.engine import OmniEngine
+from elara_omni.evolution import EvolutionEngine
+from elara_omni.server import _make_handler
+from elara_omni.store import OmniStore
+from elara_omni.tools import ToolContext, build_omni_registry
+
+
+class OmniCoreTests(unittest.TestCase):
+    def test_channel_and_settings_stores(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            cs = ChannelStore(p / "channels.json")
+            ch = cs.upsert(
+                {
+                    "id": "test_ds",
+                    "name": "Test DeepSeek",
+                    "kind": "openai_compat",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-flash",
+                    "api_key": "sk-secret-1234567890",
+                }
+            )
+            pub = ch.public_dict()
+            self.assertTrue(pub["has_key"])
+            self.assertEqual(pub["api_key"], "")
+            self.assertIn("...", pub["api_key_masked"])
+
+            ss = SettingsStore(p / "settings.json")
+            old_tok = ss.get().pairing_token
+            updated = ss.update({"thinking_effort": "low", "plan_mode": True, "rotate_token": True})
+            self.assertEqual(updated.thinking_effort, "low")
+            self.assertTrue(updated.plan_mode)
+            self.assertNotEqual(updated.pairing_token, old_tok)
+
+    def test_store_wal_crud_and_zip_export(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = OmniStore(Path(td) / "omni.sqlite3")
+            conv = st.create_conversation("测试对话", agent_id="elara")
+            cid = conv["id"]
+            st.add_message(cid, "user", "你好")
+            st.add_message(
+                cid,
+                "assistant",
+                "你好！",
+                steps=[{"tool": "web_search", "badge": "search", "ok": True}],
+                meta={"prompt_tokens": 120, "completion_tokens": 40, "elapsed_ms": 500},
+            )
+            msgs = st.list_messages(cid)
+            self.assertEqual(len(msgs), 2)
+            blob = st.export_conversation_zip(cid)
+            with zipfile.ZipFile(io.BytesIO(blob), "r") as zf:
+                self.assertIn("conversation.json", zf.namelist())
+            st.delete_conversation(cid)
+            self.assertIsNone(st.get_conversation(cid))
+
+    def test_dsh_bridge_chat_import_json_and_zip(self) -> None:
+        sample = [
+            {
+                "title": "Python 技巧",
+                "mapping": {
+                    "n1": {
+                        "message": {
+                            "fragments": [{"type": "REQUEST", "content": "怎么用 pathlib"}]
+                        }
+                    },
+                    "n2": {
+                        "message": {
+                            "fragments": [{"type": "RESPONSE", "content": "用 Path().read_text()"}]
+                        }
+                    },
+                },
+            }
+        ]
+        raw_json = json.dumps(sample).encode("utf-8")
+        parsed = DshDeepBridge.parse_deepseek_export(raw_json, "conversations.json")
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["title"], "Python 技巧")
+        self.assertEqual(len(parsed[0]["messages"]), 2)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("conversations.json", raw_json)
+        parsed_zip = DshDeepBridge.parse_deepseek_export(buf.getvalue(), "export.zip")
+        self.assertEqual(len(parsed_zip), 1)
+
+    def test_evolution_engine_and_plugins(self) -> None:
+        reg = build_omni_registry()
+        names = {s.name for s in reg.list_specs()}
+        for expected in (
+            "browser_read_dom",
+            "memory_remember",
+            "memory_recall",
+            "gui_ground_element",
+        ):
+            self.assertIn(expected, names)
+
+        ctx = ToolContext(cwd=Path.cwd(), abort_event=threading.Event(), state={})
+        spec_rem = reg.get("memory_remember")
+        assert spec_rem is not None
+        res = spec_rem.handler(
+            {"fact": "测试偏好：默认安装到 D:\\software", "category": "test"}, ctx
+        )
+        ok, msg = res if isinstance(res, tuple) else (res.ok, res.text)
+        self.assertTrue(ok)
+        self.assertIn("测试偏好", msg)
+
+        evo = EvolutionEngine()
+        stats = evo.stats()
+        self.assertGreaterEqual(stats["level"], 1)
+
+    def test_live_http_endpoints(self) -> None:
+        eng = OmniEngine()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(eng, 0))
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            for p in ("/", "/styles.css", "/app.js", "/vendor/marked.min.js", "/api/health"):
+                r = urllib.request.urlopen(f"http://127.0.0.1:{port}{p}", timeout=5)
+                self.assertEqual(r.status, 200)
+                if p == "/api/health":
+                    obj = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(obj["version"], VERSION)
+            dsh = json.loads(
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/dsh/status", timeout=5).read()
+            )
+            self.assertIn("dsh_bridge", dsh)
+            self.assertIn("schedules", dsh)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

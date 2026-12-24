@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import io
 import json
@@ -9,6 +10,7 @@ import sqlite3
 import threading
 import uuid
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -31,10 +33,21 @@ class OmniStore:
         self._init_db()
         self._ensure_skills()
 
-    def _conn(self) -> sqlite3.Connection:
+    @contextlib.contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
         c = sqlite3.connect(str(self.db_path), timeout=15.0)
         c.row_factory = sqlite3.Row
-        return c
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")
+        c.execute("PRAGMA busy_timeout=5000")
+        try:
+            yield c
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.close()
 
     def _init_db(self) -> None:
         with self._lock, self._conn() as c:
@@ -87,6 +100,8 @@ class OmniStore:
                     started_at TEXT NOT NULL,
                     ended_at TEXT NOT NULL DEFAULT ''
                 );
+                CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conv_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_convs_updated ON conversations(updated_at DESC);
                 """
             )
 

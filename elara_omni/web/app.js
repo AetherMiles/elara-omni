@@ -15,6 +15,8 @@
     pendingApprovals: [],
     telemetry: null,
     sse: null,
+    sseRetryMs: 1500,
+    sseReconnectTimer: null,
     streamText: "",
     streamSteps: [],
     streamRaf: 0,
@@ -364,8 +366,26 @@
           <div class="conv-sub">${esc(c.agent_id)} · ${fmtTime(c.updated_at)}</div>
         </div>
         ${dotCls ? `<span class="state-dot ${dotCls}"></span>` : ""}
+        <button class="conv-del-btn" title="删除对话">✕</button>
       `;
-      div.onclick = () => { setView("chat"); selectConversation(c.id); };
+      div.onclick = (ev) => {
+        if (ev.target.closest(".conv-del-btn")) return;
+        setView("chat");
+        selectConversation(c.id);
+      };
+      div.querySelector(".conv-del-btn").onclick = async (ev) => {
+        ev.stopPropagation();
+        const ok = await openDialog({ title: "删除对话", body: `确定删除「${c.title}」？`, confirmText: "删除", danger: true });
+        if (!ok) return;
+        await api(`/api/conversations/${c.id}`, { method: "DELETE" });
+        state.lastConvSig = "";
+        if (state.activeConvId === c.id) {
+          state.activeConvId = ""; state.activeConv = null; state.messages = [];
+          renderCommittedMessages(); renderInspectorSession();
+        }
+        await refreshConversations();
+        toast("对话已删除");
+      };
       frag.appendChild(div);
     }
     list.replaceChildren(frag);
@@ -524,9 +544,28 @@
   }
 
   function connectStream(convId) {
+    if (state.sseReconnectTimer) { clearTimeout(state.sseReconnectTimer); state.sseReconnectTimer = null; }
     if (state.sse) { state.sse.close(); state.sse = null; }
     const tok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
     const es = new EventSource(`/api/stream?conv_id=${encodeURIComponent(convId)}${tok}`);
+    es.onopen = () => {
+      state.sseRetryMs = 1500;
+      if (state.boot) {
+        $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · v${esc(state.boot.version)}`;
+      }
+    };
+    es.onerror = () => {
+      es.close();
+      if (state.sse === es) state.sse = null;
+      $("host-sub").innerHTML = '<span class="live-dot warn"></span> 重连中…';
+      const wait = state.sseRetryMs;
+      state.sseRetryMs = Math.min(10000, Math.round(state.sseRetryMs * 1.6));
+      state.sseReconnectTimer = setTimeout(() => {
+        if (state.activeConvId === convId) {
+          selectConversation(convId, true).catch(() => connectStream(convId));
+        }
+      }, wait);
+    };
     es.onmessage = (e) => {
       const ev = JSON.parse(e.data);
       if (ev.type === "emergency_stop") {
@@ -1637,6 +1676,30 @@
     $("auth-modal").classList.add("hidden");
     await bootstrap();
   };
+
+  // Mobile Edge Touch Swipe Gestures (passive -> zero scroll overhead!)
+  let touchStartX = 0; let touchStartY = 0;
+  window.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    if (!t) return;
+    touchStartX = t.clientX; touchStartY = t.clientY;
+  }, { passive: true });
+  window.addEventListener("touchend", (e) => {
+    if (isDesktop()) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - touchStartX;
+    const dy = Math.abs(t.clientY - touchStartY);
+    if (dy > 50 || Math.abs(dx) < 64) return;
+    if (dx > 0 && touchStartX < 34 && !$("sidebar").classList.contains("open")) {
+      $("sidebar").classList.add("open");
+      $("drawer-backdrop").classList.remove("hidden");
+    } else if (dx < 0 && $("sidebar").classList.contains("open")) {
+      closeOverlays();
+    } else if (dx > 0 && $("inspector-pane").classList.contains("mobile-open")) {
+      closeOverlays();
+    }
+  }, { passive: true });
 
   if (isWide()) $("btn-inspector-toggle").classList.add("active");
   bootstrap().catch(() => {});

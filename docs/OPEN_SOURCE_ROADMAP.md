@@ -8,7 +8,7 @@
 | **Stage 1（优先）** | **`deepseek-ai/deepseek-harness`（官方 DSH）** | `elara_omni/deepseek_account.py` + `elara_omni/dsh_bridge.py`：官方浏览器 OAuth PKCE 登录、真实余额与实时模型目录、官方 `dsh web` 守护进程一键启停、DSH 同款定时自动化（Schedules）与 DeepSeek 历史导出导入（JSON/ZIP） | ✅ 已上线 (`v0.5.0`) |
 | **Stage 2** | **`browser-use/browser-use` + Playwright** | `plugins/browser_use_bridge.py`：快速 DOM 链接与正文提取（免截图盲点）；后续可装 `pip install browser-use` 升级完整自动填表/多步网页 Agent | 🟡 基础桥接已就绪，待装完整包 |
 | **Stage 3** | **`mem0ai/mem0`** | `plugins/mem0_bridge.py`：自动去重写入与语义检索结构化事实记忆（`memory_remember` / `memory_recall`）；后续可接入本地嵌入向量或 `pip install mem0ai` | 🟡 基础桥接已就绪，待接向量库 |
-| **Stage 4** | **`bytedance/UI-TARS-desktop` / `microsoft/OmniParser`** | 接入 `elara_omni/desktop_cua.py` 视觉定位管线，替代传统 UIA/粗坐标，对复杂非标准窗口（游戏/设计软件/电子表格）实现像素级精准点击 | 🗓 规划中（紧接 Stage 3） |
+| **Stage 4** | **`bytedance/UI-TARS-desktop` / `microsoft/OmniParser`** | `plugins/gui_grounding_bridge.py`：提供 `gui_ground_element` 精准坐标定位（支持环境变量 `OMNIPARSER_URL` / `UI_TARS_URL` 直连本地视觉定位服务，离线回退至 HiDPI + Windows UIA 模糊匹配） | ✅ 桥接插件已上线 (`v0.6.0`) |
 
 ## 快速启用可选增强包
 - 官方 DSH CLI：`Agent → DSH → 安装/重装`（或在终端运行 `npm install -g --force @deepseek-ai/dsh`）

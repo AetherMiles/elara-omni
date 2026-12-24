@@ -233,6 +233,62 @@ def call_channel(
     extra_headers: dict[str, str] | None = None,
     thinking_effort: str = "high",
 ) -> ProviderResponse:
+    """Unified streaming + tool-calling invocation with 1 automatic retry on transient failure."""
+    streamed = False
+
+    def _wrapped_delta(tok: str) -> None:
+        nonlocal streamed
+        streamed = True
+        if on_text_delta:
+            on_text_delta(tok)
+
+    res = _call_channel_once(
+        ch,
+        system_prompt,
+        messages,
+        tools,
+        on_text_delta=_wrapped_delta,
+        extra_headers=extra_headers,
+        thinking_effort=thinking_effort,
+    )
+    if (
+        res.error
+        and not streamed
+        and any(
+            k in res.error
+            for k in (
+                "HTTP 429",
+                "HTTP 502",
+                "HTTP 503",
+                "HTTP 504",
+                "RemoteDisconnected",
+                "timed out",
+            )
+        )
+    ):
+        time.sleep(0.8)
+        res = _call_channel_once(
+            ch,
+            system_prompt,
+            messages,
+            tools,
+            on_text_delta=_wrapped_delta,
+            extra_headers=extra_headers,
+            thinking_effort=thinking_effort,
+        )
+    return res
+
+
+def _call_channel_once(
+    ch: ModelChannel,
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    *,
+    on_text_delta: Callable[[str], None] | None = None,
+    extra_headers: dict[str, str] | None = None,
+    thinking_effort: str = "high",
+) -> ProviderResponse:
     """Unified streaming + tool-calling invocation across OpenAI/DeepSeek, Claude, and Ollama."""
     t0 = time.monotonic()
     tool_list = tools or []
