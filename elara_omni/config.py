@@ -464,6 +464,7 @@ class ChannelStore:
 @dataclass
 class HostSettings:
     default_agent: str = "elara"  # "elara" | "dsh" | "claude" | "codex" | "opencode" | ...
+    billing_route: str = "deepseek_account"  # "deepseek_account" | "api_key" | "local_free"
     default_start_mode: str = "follow_last"  # "follow_last" | "elara"
     permission_mode: str = "confirm_writes"  # "confirm_writes" | "auto_safe" | "read_only"
     thinking_effort: str = "high"  # "off" | "low" | "medium" | "high"

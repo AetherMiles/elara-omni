@@ -49,6 +49,23 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue(updated.plan_mode)
             self.assertNotEqual(updated.pairing_token, old_tok)
 
+    def test_billing_route_resolution(self) -> None:
+        eng = OmniEngine()
+        orig_route = eng.settings.get().billing_route
+        try:
+            eng.settings.update({"billing_route": "local_free"})
+            eff_ch, hdrs, eff_route = eng.resolve_effective_channel(eng.channels.get_active())
+            self.assertEqual(eff_route, "local_free")
+            self.assertEqual(eff_ch.kind, "ollama")
+            self.assertEqual(hdrs, {})
+
+            eng.settings.update({"billing_route": "api_key"})
+            _, hdrs_key, eff_route_key = eng.resolve_effective_channel(eng.channels.get_active())
+            self.assertEqual(eff_route_key, "api_key")
+            self.assertEqual(hdrs_key, {})
+        finally:
+            eng.settings.update({"billing_route": orig_route})
+
     def test_store_wal_crud_and_zip_export(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             st = OmniStore(Path(td) / "omni.sqlite3")

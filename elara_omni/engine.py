@@ -125,11 +125,58 @@ class OmniEngine:
     def account_snapshot(self, *, force: bool = False) -> dict[str, Any]:
         return self.account.snapshot(api_key=self.get_deepseek_api_key(), force=force)
 
+    def resolve_effective_channel(
+        self, ch: ModelChannel
+    ) -> tuple[ModelChannel, dict[str, str], str]:
+        """Resolve effective channel + auth headers honoring user's 3-mode billing_route."""
+        route = str(self.settings.get().billing_route or "deepseek_account").strip()
+        channels = self.channels.list_channels()
+
+        if route == "local_free":
+            ollama_ch = ch if ch.kind == "ollama" else next(
+                (c for c in channels if c.kind == "ollama"), None
+            )
+            if ollama_ch is not None:
+                return ollama_ch, {}, "local_free"
+            return (
+                ModelChannel(
+                    id="local_ollama",
+                    name="本地 Ollama（免费离线）",
+                    kind="ollama",
+                    base_url="http://127.0.0.1:11434",
+                    model="qwen2.5:14b",
+                    supports_vision=False,
+                ),
+                {},
+                "local_free",
+            )
+
+        if route == "deepseek_account":
+            ds_ch = (
+                ch
+                if "deepseek.com" in (ch.base_url or "").lower()
+                else next(
+                    (c for c in channels if "deepseek.com" in (c.base_url or "").lower()),
+                    ch,
+                )
+            )
+            if self.account.is_signed_in() and "deepseek.com" in (ds_ch.base_url or "").lower():
+                oauth_ch = dataclasses.replace(ds_ch, api_key="")
+                return oauth_ch, self.account.inference_headers(), "deepseek_account"
+            # Not signed in yet: fall back cleanly to API key if present so user is warned nicely
+            return ds_ch, {}, "deepseek_account"
+
+        # route == "api_key": strictly use API Key channel, never OAuth token
+        key_ch = ch
+        if key_ch.kind == "ollama" or not key_ch.api_key.strip():
+            alt = next((c for c in channels if c.kind != "ollama" and c.api_key.strip()), None)
+            if alt is not None:
+                key_ch = alt
+        return key_ch, {}, "api_key"
+
     def extra_headers_for_channel(self, ch: ModelChannel) -> dict[str, str]:
-        if "deepseek.com" in (ch.base_url or "").lower() and self.account.is_signed_in():
-            if not ch.api_key.strip():
-                return self.account.inference_headers()
-        return {}
+        _, hdrs, _ = self.resolve_effective_channel(ch)
+        return hdrs
 
     def get_telemetry(self, conv_id: str) -> dict[str, Any]:
         msgs = self.store.list_messages(conv_id, limit=120) if conv_id else []
@@ -424,19 +471,24 @@ class OmniEngine:
                         conv_id, {"type": "text_delta", "conv_id": conv_id, "delta": chunk}
                     )
 
+                eff_ch, _eff_hdrs, eff_route = self.resolve_effective_channel(ch)
                 extra_a: list[str] = []
-                if agent_id == "dsh" and self.account.is_signed_in() and not ch.api_key.strip():
-                    self.account.sync_to_dsh_credentials(api_keys=ch.shared_env_vars())
-                    p_yml = self.account.dsh_account_patch_path(ch.model or "deepseek-flash")
+                if (
+                    agent_id == "dsh"
+                    and eff_route == "deepseek_account"
+                    and self.account.is_signed_in()
+                ):
+                    self.account.sync_to_dsh_credentials(api_keys={})
+                    p_yml = self.account.dsh_account_patch_path(eff_ch.model or "deepseek-flash")
                     extra_a = ["--patch", str(p_yml)]
-                elif agent_id == "dsh" and ch.api_key.strip():
-                    self.account.sync_to_dsh_credentials(api_keys=ch.shared_env_vars())
+                elif agent_id == "dsh" and eff_ch.api_key.strip():
+                    self.account.sync_to_dsh_credentials(api_keys=eff_ch.shared_env_vars())
 
                 ok, out = self.hub.run_external_agent(
                     agent_id,
                     user_text,
                     Path(workspace),
-                    ch,
+                    eff_ch,
                     on_chunk=_on_chunk,
                     abort_event=abort_ev,
                     extra_args=extra_a,
@@ -580,12 +632,19 @@ class OmniEngine:
         user_goal: str = "",
         attach_screen: bool = False,
     ) -> tuple[str, list[dict[str, Any]]]:
-        extra_hdrs = self.extra_headers_for_channel(ch)
+        ch, extra_hdrs, eff_route = self.resolve_effective_channel(ch)
         if ch.kind != "ollama" and not ch.api_key.strip() and not extra_hdrs:
-            msg = (
-                f"当前模型渠道「{ch.name}」尚未认证。请前往「设置 → 登录 DeepSeek 账号」"
-                "或「Agent → 模型渠道」填入 API Key，也可切换到本地 Ollama。"
-            )
+            if eff_route == "deepseek_account":
+                msg = (
+                    "当前处于「DeepSeek 官方账号额度」模式但尚未登录。"
+                    "请点击「统一 API 与模型中心 → 一键登录 DeepSeek 账号」，"
+                    "或切换到「API Key 通道」/「本地免费 Ollama」。"
+                )
+            else:
+                msg = (
+                    f"当前模型渠道「{ch.name}」尚未填入 API Key。请前往「统一 API 与模型中心」"
+                    "填入 API Key，或切换为「DeepSeek 官方账号额度」/「本地免费 Ollama」。"
+                )
             self.store.update_task(task_id, status="error", output=msg)
             return msg, []
 

@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.8.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.9.0" />
 </head>
 <body data-theme="mist_blue">
   <div class="app-shell">
@@ -296,9 +296,34 @@
         <div class="scroll-view">
           <div class="page-wrap">
             <h1 class="page-title">统一 API 与模型中心</h1>
-            <p class="page-subtitle">Key 只填一次，自动同步给 ELARA Omni、官方 DSH、桌面 3D 艾拉拉与所有外部 Agent</p>
+            <p class="page-subtitle">一键切换「官方账号额度（免 Key）/ API Key / 本地免费 Ollama」，所有 Agent 统一共享</p>
 
-            <div class="section-eyebrow">方式一：DeepSeek 官方账号一键直连（免填 Key）</div>
+            <div class="section-eyebrow">计费与模型路由模式（随时一键切换）</div>
+            <div id="hub-route-grid" class="route-mode-grid">
+              <button type="button" class="route-card active" data-route="deepseek_account">
+                <div class="route-card-top">
+                  <span class="route-title">DeepSeek 官方账号额度</span>
+                  <span id="route-acc-badge" class="tag-pill active">免 API Key</span>
+                </div>
+                <div id="route-acc-desc" class="route-sub">直接用官方登录账号额度（优先消耗赠金，余额实时同步）</div>
+              </button>
+              <button type="button" class="route-card" data-route="api_key">
+                <div class="route-card-top">
+                  <span class="route-title">自定义 API Key / 中转</span>
+                  <span class="tag-pill">多厂商</span>
+                </div>
+                <div class="route-sub">按需调用 DeepSeek / Claude / OpenAI / 第三方中转密钥</div>
+              </button>
+              <button type="button" class="route-card" data-route="local_free">
+                <div class="route-card-top">
+                  <span class="route-title">本地 Ollama 免费模式</span>
+                  <span class="tag-pill ok">¥0 离线</span>
+                </div>
+                <div class="route-sub">完全走本机显卡与本地模型，零 API 费用、断网可用</div>
+              </button>
+            </div>
+
+            <div class="section-eyebrow">方式一：DeepSeek 官方账号一键直连（免填 Key · 优先用账号赠金与余额）</div>
             <div class="group-card">
               <div class="group-row" style="padding:14px 16px;">
                 <div id="hub-acc-avatar" class="account-avatar">DS</div>
@@ -585,6 +610,30 @@
                   <div class="tile-title">图像与视频</div>
                   <div class="tile-sub">ComfyUI 8188 联动</div>
                 </button>
+              </div>
+
+              <div class="section-eyebrow">Developer Hub 研发与创作生态直达</div>
+              <div class="tile-grid">
+                <a class="tile-card tile-link" href="http://127.0.0.1:8000/projects/" target="_blank" rel="noopener">
+                  <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
+                  <div class="tile-title">项目管理</div>
+                  <div class="tile-sub">任务、里程碑与资料</div>
+                </a>
+                <a class="tile-card tile-link" href="http://127.0.0.1:8000/studio/image/" target="_blank" rel="noopener">
+                  <span class="ico-badge round ico-purple"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></span>
+                  <div class="tile-title">AI 快速生图</div>
+                  <div class="tile-sub">极光旧梦 / Krea2 / Qwen</div>
+                </a>
+                <a class="tile-card tile-link" href="http://127.0.0.1:8000/studio/director/" target="_blank" rel="noopener">
+                  <span class="ico-badge round ico-rose"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m10 9 5 3-5 3V9Z"/></svg></span>
+                  <div class="tile-title">AI 视频编导</div>
+                  <div class="tile-sub">分镜剧本与漫剧成片</div>
+                </a>
+                <a class="tile-card tile-link" href="http://127.0.0.1:8000/learning/studio/" target="_blank" rel="noopener">
+                  <span class="ico-badge round ico-green"><svg viewBox="0 0 24 24"><path d="M3 5h7l2 2 2-2h7v13h-7l-2 2-2-2H3zM12 7v13"/></svg></span>
+                  <div class="tile-title">学习中心</div>
+                  <div class="tile-sub">154 节交互课与专题</div>
+                </a>
               </div>
             </div>
 
@@ -880,6 +929,13 @@
         </div>
       </div>
 
+      <div class="section-eyebrow" style="padding-top:2px;">额度与路由模式</div>
+      <div id="sheet-route-bar" class="effort-row">
+        <button class="effort-btn active" data-route="deepseek_account">官方账号额度</button>
+        <button class="effort-btn" data-route="api_key">API Key</button>
+        <button class="effort-btn" data-route="local_free">本地免费 ¥0</button>
+      </div>
+
       <div class="section-eyebrow" style="padding-top:2px;">思考深度</div>
       <div id="effort-bar" class="effort-row">
         <button class="effort-btn" data-effort="off">关</button>
@@ -994,6 +1050,6 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
-  <script src="/app.js?v=0.8.0"></script>
+  <script src="/app.js?v=0.9.0"></script>
 </body>
 </html>

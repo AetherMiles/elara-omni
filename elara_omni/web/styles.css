@@ -1848,3 +1848,67 @@ body[data-theme="midnight"] .ios-slider { background: rgba(255, 255, 255, 0.18);
   .scroll-view { padding: 2px 14px calc(26px + var(--safe-b)); }
   .starter-grid { grid-template-columns: 1fr; }
 }
+
+/* ── 3-Mode Billing & Route Selector Cards + Tile Links + Micro-Motion ─── */
+.route-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.route-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 13px 14px;
+  border-radius: 18px;
+  border: 1px solid var(--rule-hair);
+  background: var(--glass-card);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+  transition: transform 140ms var(--ease-std), border-color 160ms, box-shadow 180ms, background 160ms;
+}
+.route-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(76, 99, 182, 0.45);
+}
+.route-card:active { transform: scale(0.98); }
+.route-card.active {
+  border-color: var(--accent);
+  background: linear-gradient(155deg, var(--glass-card) 0%, var(--accent-soft) 100%);
+  box-shadow: 0 10px 24px -12px rgba(76, 99, 182, 0.38), inset 0 0 0 1px rgba(76, 99, 182, 0.25);
+}
+.route-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.route-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.route-sub {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+.tile-link {
+  text-decoration: none;
+  color: inherit;
+}
+@keyframes elaraFadeLift {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.msg {
+  animation: elaraFadeLift 180ms var(--ease-std);
+}
+@media (max-width: 720px) {
+  .route-mode-grid { grid-template-columns: 1fr; }
+}

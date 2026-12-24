@@ -327,20 +327,71 @@
     if (name === "settings") renderSettingsPage();
   }
 
+  const ROUTE_LABELS = {
+    deepseek_account: "账号额度",
+    api_key: "API Key",
+    local_free: "本地 ¥0",
+  };
+
+  function updateRouteUI() {
+    const route = state.boot?.settings?.billing_route || "deepseek_account";
+    const acc = state.boot?.account || {};
+    const bal = acc.balance || {};
+    const hasBal = bal.status === "ok" && typeof bal.total === "number";
+    document.querySelectorAll("#hub-route-grid .route-card").forEach((el) => {
+      el.classList.toggle("active", el.dataset.route === route);
+    });
+    document.querySelectorAll("#sheet-route-bar .effort-btn").forEach((el) => {
+      el.classList.toggle("active", el.dataset.route === route);
+    });
+    if ($("route-acc-badge")) {
+      $("route-acc-badge").textContent = acc.signed_in
+        ? (hasBal ? `${bal.symbol || "¥"}${Number(bal.total).toFixed(2)}` : "已登录")
+        : "免 API Key";
+    }
+    if ($("route-acc-desc")) {
+      $("route-acc-desc").textContent = acc.signed_in && hasBal
+        ? `免 API Key 直连官方平台 · 赠金 ${bal.symbol}${Number(bal.granted || 0).toFixed(2)} + 充值 ${bal.symbol}${Number(bal.topped_up || 0).toFixed(2)}`
+        : "直接用官方登录账号额度（优先消耗赠金，余额实时同步）";
+    }
+  }
+
+  async function setBillingRoute(route) {
+    if (!route) return;
+    await saveSetting({ billing_route: route });
+    updateRouteUI();
+    updateEngineBadges();
+    const names = {
+      deepseek_account: "DeepSeek 官方账号额度（免 API Key）",
+      api_key: "自定义 API Key / 中转通道",
+      local_free: "本地 Ollama 免费模式（¥0 离线）",
+    };
+    toast(`已切换至：${names[route] || route}`, "ok");
+  }
+
   function updateEngineBadges() {
     const s = state.boot?.settings || {};
+    const route = s.billing_route || "deepseek_account";
     const a = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId) || { name: "ELARA Omni" };
-    const c = (state.boot?.channels || []).find((x) => x.id === state.selectedChannelId) || (state.boot?.channels || [])[0];
+    const chs = state.boot?.channels || [];
+    let c = chs.find((x) => x.id === state.selectedChannelId) || chs[0];
+    if (route === "local_free") {
+      c = chs.find((x) => x.kind === "ollama") || c;
+    }
     const eff = EFFORT_LABELS[s.thinking_effort || "high"] || "高";
     const mName = c ? shortModel(c.model) : "V4.1 Flash";
+    const rTag = ROUTE_LABELS[route] || "账号额度";
     $("chip-engine-lbl").textContent = a.name;
-    $("header-pill-text").textContent = `${mName} · ${eff}`;
+    $("header-pill-text").textContent = route === "local_free"
+      ? `${mName} · 本地 ¥0`
+      : `${mName} · ${eff} · ${rTag}`;
     if ($("active-ch-tag") && c) $("active-ch-tag").textContent = mName;
-    if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = mName;
+    if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${mName} (${rTag})`;
     if ($("insp-model-val")) $("insp-model-val").textContent = mName;
     if ($("insp-effort-val")) $("insp-effort-val").textContent = eff;
     $("btn-toggle-plan").classList.toggle("on", Boolean(s.plan_mode));
     if ($("insp-plan-chk")) $("insp-plan-chk").checked = Boolean(s.plan_mode);
+    updateRouteUI();
   }
 
   function renderAccountUI(acc) {
@@ -844,6 +895,7 @@
 
   // ── Model & Thinking Effort Bottom Sheet ──
   function openModelSheet() {
+    updateRouteUI();
     const curEff = state.boot?.settings?.thinking_effort || "high";
     document.querySelectorAll("#effort-bar .effort-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.effort === curEff);
@@ -1146,6 +1198,7 @@
   // ── Unified API & Model Hub (Single Source of Truth) ──
   function renderApiHubPage() {
     renderAccountUI(state.boot?.account);
+    updateRouteUI();
     const wrap = $("hub-channels-wrap");
     wrap.innerHTML = "";
     for (const c of state.boot?.channels || []) {
@@ -1255,7 +1308,12 @@
     const low = q.trim().toLowerCase();
     const actions = [
       { title: "新建对话", sub: "开启一段全新对话", run: () => $("btn-new-chat").click() },
-      { title: "统一 API 与模型中心", sub: "集中管理 DeepSeek / Claude / OpenAI / Ollama 密钥", run: () => setView("apihub") },
+      { title: "统一 API 与模型中心", sub: "切换官方账号额度 / API Key / 本地免费 Ollama", run: () => setView("apihub") },
+      { title: "切换为本地 Ollama 免费模式（¥0）", sub: "完全免费离线，不消耗任何额度", run: () => setBillingRoute("local_free") },
+      { title: "切换为 DeepSeek 官方账号额度", sub: "免 API Key，优先消耗官方赠金", run: () => setBillingRoute("deepseek_account") },
+      { title: "Developer Hub · 项目管理", sub: "打开研发项目、任务与里程碑 (:8000)", run: () => window.open("http://127.0.0.1:8000/projects/", "_blank") },
+      { title: "Developer Hub · AI 快速生图", sub: "打开极光旧梦 / Krea2 / Qwen 生图工坊", run: () => window.open("http://127.0.0.1:8000/studio/image/", "_blank") },
+      { title: "Developer Hub · AI 视频编导", sub: "打开分镜剧本与漫剧视频编导", run: () => window.open("http://127.0.0.1:8000/studio/director/", "_blank") },
       { title: "Skydive 实时语音看屏", sub: "远程指点电脑 + 流式逐句语音", run: () => setView("skydive") },
       { title: "蜂巢 · 拉一个群", sub: "多 Agent 分工或各想各的", run: () => { setView("hive"); openHiveSheet(); } },
       { title: "Agent 中心 & 官方 DSH 桥接", sub: "管理本机 CLI 与 DSH 守护进程", run: () => setView("agents") },
@@ -1858,12 +1916,28 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCmdPalette();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n" && !e.shiftKey) {
+      e.preventDefault();
+      $("btn-new-chat").click();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+      e.preventDefault();
+      openDialog({
+        title: "快捷键指南",
+        body: "Ctrl+K 快捷命令面板 · Ctrl+N 新建对话 · Enter 发送 / Shift+Enter 换行 · Esc 关闭浮层 · 全局 Alt+Space 呼出桌面 CLI",
+        confirmText: "知道了",
+      });
     }
     if (e.key === "Escape") {
       closePopover();
       $("cmd-palette").classList.add("hidden");
       $("sky-fs-modal").classList.add("hidden");
     }
+  });
+  document.querySelectorAll("#hub-route-grid .route-card").forEach((b) => {
+    b.onclick = () => setBillingRoute(b.dataset.route);
+  });
+  document.querySelectorAll("#sheet-route-bar .effort-btn").forEach((b) => {
+    b.onclick = () => setBillingRoute(b.dataset.route);
   });
   $("cmd-palette").onclick = (e) => { if (e.target === $("cmd-palette")) $("cmd-palette").classList.add("hidden"); };
   $("cmd-input").oninput = (e) => renderCmdResults(e.target.value);
