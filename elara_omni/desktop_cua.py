@@ -6,8 +6,10 @@ clipboard, mouse, keyboard, and captures 64-bit safe screenshots for multimodal 
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import ctypes.wintypes as wt
+import io
 import os
 import shutil
 import subprocess
@@ -358,42 +360,68 @@ def _capture_uia_elements(max_elements: int = 40) -> tuple[str, list[UiElem], li
     return title, els, open_wins
 
 
-def capture_screen_frame(*, max_width: int = 1280) -> ScreenFrame:
-    """Capture desktop JPEG via PowerShell .NET Drawing (zero extra pip deps, 100% thread-safe)."""
+if sys.platform == "win32":
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def capture_screen_frame(*, max_width: int = 1600) -> ScreenFrame:
+    """Capture full physical HiDPI screen JPEG via PIL.ImageGrab (fast) with DPI-aware fallback."""
     t0 = time.monotonic()
     sw = int(ctypes.windll.user32.GetSystemMetrics(0)) if sys.platform == "win32" else 1920
     sh = int(ctypes.windll.user32.GetSystemMetrics(1)) if sys.platform == "win32" else 1080
     title, els, open_wins = _capture_uia_elements(40)
     jpeg_b64 = ""
     if sys.platform == "win32":
-        ps = (
-            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
-            "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
-            "$bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); "
-            "$g = [System.Drawing.Graphics]::FromImage($bmp); "
-            "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
-            f"$nw = [Math]::Min({max_width}, $b.Width); "
-            "$nh = [int]($b.Height * ($nw / [double]$b.Width)); "
-            "$dst = New-Object System.Drawing.Bitmap($nw, $nh); "
-            "$gd = [System.Drawing.Graphics]::FromImage($dst); "
-            "$gd.DrawImage($bmp, 0, 0, $nw, $nh); "
-            "$ms = New-Object System.IO.MemoryStream; "
-            "$dst.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); "
-            "[Convert]::ToBase64String($ms.ToArray())"
-        )
         try:
-            proc = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                capture_output=True,
-                text=True,
-                timeout=6,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            if proc.returncode == 0 and len(proc.stdout.strip()) > 1000:
-                jpeg_b64 = proc.stdout.strip()
+            from PIL import Image, ImageGrab
+
+            img = ImageGrab.grab(all_screens=False)
+            sw, sh = img.size
+            if sw > max_width:
+                nh = max(1, int(sh * (max_width / float(sw))))
+                img = img.resize((max_width, nh), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=84, optimize=True)
+            jpeg_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         except Exception:  # noqa: BLE001
-            pass
+            ps = (
+                "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; "
+                "public class Dpi { [DllImport(\"user32.dll\")] "
+                "public static extern bool SetProcessDPIAware(); }'; "
+                "[Dpi]::SetProcessDPIAware() | Out-Null; "
+                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+                "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+                "$bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); "
+                "$g = [System.Drawing.Graphics]::FromImage($bmp); "
+                "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+                f"$nw = [Math]::Min({max_width}, $b.Width); "
+                "$nh = [int]($b.Height * ($nw / [double]$b.Width)); "
+                "$dst = New-Object System.Drawing.Bitmap($nw, $nh); "
+                "$gd = [System.Drawing.Graphics]::FromImage($dst); "
+                "$gd.DrawImage($bmp, 0, 0, $nw, $nh); "
+                "$ms = New-Object System.IO.MemoryStream; "
+                "$dst.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); "
+                "[Convert]::ToBase64String($ms.ToArray())"
+            )
+            try:
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                    capture_output=True,
+                    text=True,
+                    timeout=6,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if proc.returncode == 0 and len(proc.stdout.strip()) > 1000:
+                    jpeg_b64 = proc.stdout.strip()
+            except Exception:  # noqa: BLE001
+                pass
     return ScreenFrame(
         screen_w=sw,
         screen_h=sh,

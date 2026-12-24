@@ -864,6 +864,9 @@
         img.src = nextUrl;
         img.classList.remove("hidden");
         $("sky-screen-placeholder").classList.add("hidden");
+        if (!$("sky-fs-modal").classList.contains("hidden")) {
+          $("sky-fs-img").src = nextUrl;
+        }
         state.skyLoadingFrame = false;
       };
       pre.onerror = () => { state.skyLoadingFrame = false; };
@@ -873,10 +876,35 @@
     state.skyTimer = setInterval(pull, 1400);
   }
 
-  // ── Agent Center ──
+  // ── Agent Center & Official DSH Deep Bridge ──
+  function renderDshBridgeCard(st) {
+    const d = st || state.boot?.dsh_bridge || {};
+    const tag = $("dsh-daemon-tag");
+    const btn = $("btn-dsh-toggle");
+    const openLink = $("btn-dsh-open");
+    if (d.daemon_running) {
+      tag.textContent = "运行中 :8766";
+      tag.className = "tag-pill ok";
+      btn.textContent = "停止";
+      btn.className = "act-pill danger";
+      openLink.href = d.daemon_url || "http://127.0.0.1:8766";
+      openLink.classList.remove("hidden");
+    } else {
+      tag.textContent = d.healthy ? `已就绪 ${d.version}` : "待安装 CLI";
+      tag.className = `tag-pill ${d.healthy ? "active" : ""}`;
+      btn.textContent = "启动";
+      btn.className = "act-pill soft";
+      openLink.classList.add("hidden");
+    }
+    $("dsh-sched-sub").textContent = `当前 ${d.active_schedule_count || 0} / ${d.schedule_count || 0} 条定时任务运行中`;
+  }
+
   async function renderAgentsPage() {
-    const data = await api("/api/agents");
+    const [data, dshRes] = await Promise.all([api("/api/agents"), api("/api/dsh/status")]);
     state.boot.agents = data.agents;
+    state.boot.dsh_bridge = dshRes.dsh_bridge;
+    state.boot.schedules = dshRes.schedules;
+    renderDshBridgeCard(dshRes.dsh_bridge);
     $("hive-active-count").textContent = `${(data.active_runs || []).length} 运行中`;
 
     const cl = $("channels-list");
@@ -1120,6 +1148,68 @@
         await api("/api/memory", { method: "POST", body: JSON.stringify({ content: $("evo-mem-area").value }) });
         toast("长期记忆已保存", "ok");
       };
+      return;
+    }
+    if (tool === "schedules") {
+      const dsh = await api("/api/dsh/status");
+      state.boot.schedules = dsh.schedules || [];
+      const rows = state.boot.schedules.map((sc) => `
+        <div class="group-row no-ico">
+          <div class="row-body">
+            <div class="row-title">${esc(sc.name)} <span class="tag-pill ${sc.enabled ? "ok" : ""}">${sc.kind === "daily" ? `每天 ${esc(sc.time_hhmm)}` : `每 ${sc.interval_minutes} 分钟`}</span></div>
+            <div class="row-sub">${esc(sc.prompt)} · 已跑 ${sc.run_count || 0} 次${sc.last_run_at ? ` · 上次 ${esc(sc.last_run_at)}` : ""}</div>
+          </div>
+          <div class="row-tail">
+            <button class="act-pill soft" data-sch-run="${sc.id}">立即跑</button>
+            <label class="ios-switch"><input type="checkbox" data-sch-tog="${sc.id}" ${sc.enabled ? "checked" : ""} /><span class="ios-slider"></span></label>
+            <button class="act-pill neutral" data-sch-del="${sc.id}">删</button>
+          </div>
+        </div>`).join("");
+      box.innerHTML = `
+        <div class="row-title" style="margin-bottom:8px;">定时自动化（DSH Schedules）</div>
+        <div style="display:grid;grid-template-columns:1fr 110px 100px;gap:8px;margin-bottom:8px;">
+          <input id="sch-name" class="clean-input" placeholder="任务名称（如 每日 AI 简报）" />
+          <select id="sch-kind" class="clean-input"><option value="daily">每天定时</option><option value="interval">每隔分钟</option></select>
+          <input id="sch-time" class="clean-input" value="09:00" placeholder="09:00 / 60" />
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input id="sch-prompt" class="clean-input" placeholder="定时让 ELARA 自动执行的指令…" />
+          <button id="btn-add-sch" class="act-pill primary">添加</button>
+        </div>
+        ${rows || '<div class="row-sub">暂无定时任务，添加后后台自动运行并将结果写入对话。</div>'}
+      `;
+      $("btn-add-sch").onclick = async () => {
+        const prompt = $("sch-prompt").value.trim();
+        if (!prompt) { toast("请填写定时执行的指令", "err"); return; }
+        const kind = $("sch-kind").value;
+        const tv = $("sch-time").value.trim();
+        await api("/api/schedules", {
+          method: "POST",
+          body: JSON.stringify({
+            name: $("sch-name").value.trim(),
+            prompt,
+            kind,
+            time_hhmm: kind === "daily" ? (tv || "09:00") : "09:00",
+            interval_minutes: kind === "interval" ? (parseInt(tv, 10) || 60) : 60,
+          }),
+        });
+        toast("定时任务已创建", "ok");
+        openFeatureSubpage("schedules");
+      };
+      box.querySelectorAll("[data-sch-run]").forEach((b) => b.onclick = async () => {
+        await api("/api/schedules/run", { method: "POST", body: JSON.stringify({ id: b.dataset.schRun }) });
+        toast("已触发执行，结果将写入新对话", "ok");
+        openFeatureSubpage("schedules");
+      });
+      box.querySelectorAll("[data-sch-tog]").forEach((inp) => inp.onchange = async () => {
+        await api("/api/schedules/toggle", { method: "POST", body: JSON.stringify({ id: inp.dataset.schTog, enabled: inp.checked }) });
+        toast(inp.checked ? "已启用定时任务" : "已暂停定时任务");
+      });
+      box.querySelectorAll("[data-sch-del]").forEach((b) => b.onclick = async () => {
+        await api(`/api/schedules/${b.dataset.schDel}`, { method: "DELETE" });
+        toast("已删除定时任务");
+        openFeatureSubpage("schedules");
+      });
       return;
     }
     if (tool === "media") {
@@ -1399,6 +1489,54 @@
     $("btn-sky-watch").textContent = state.skyWatching ? "停止实时看屏" : "开启实时看屏";
     if (state.skyWatching) startSkydivePoll();
     else if (state.skyTimer) { clearInterval(state.skyTimer); state.skyTimer = null; }
+  };
+  const openSkyFs = () => {
+    const src = $("sky-screen-img").src;
+    if (!src || $("sky-screen-img").classList.contains("hidden")) {
+      toast("请先点击「开启实时看屏」获取桌面画面"); return;
+    }
+    $("sky-fs-img").src = src;
+    $("sky-fs-modal").classList.remove("hidden");
+  };
+  $("btn-sky-fs").onclick = openSkyFs;
+  $("sky-screen-img").onclick = openSkyFs;
+  $("btn-sky-fs-close").onclick = () => $("sky-fs-modal").classList.add("hidden");
+  $("sky-fs-modal").onclick = (e) => { if (e.target === $("sky-fs-modal")) $("sky-fs-modal").classList.add("hidden"); };
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") $("sky-fs-modal").classList.add("hidden");
+  });
+
+  // Official DSH Deep Bridge handlers
+  $("btn-dsh-toggle").onclick = async () => {
+    const running = Boolean(state.boot?.dsh_bridge?.daemon_running);
+    const r = await api(running ? "/api/dsh/stop" : "/api/dsh/start", { method: "POST" });
+    state.boot.dsh_bridge = r.dsh_bridge;
+    renderDshBridgeCard(r.dsh_bridge);
+    toast(r.message, r.ok ? "ok" : "err");
+  };
+  $("btn-dsh-go-schedules").onclick = () => { setView("features"); openFeatureSubpage("schedules"); };
+  $("btn-dsh-import-trigger").onclick = () => $("dsh-import-file").click();
+  $("dsh-import-file").onchange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    const r = await api("/api/dsh/import-chat", {
+      method: "POST",
+      body: JSON.stringify({ filename: file.name, content_b64: btoa(bin) }),
+    });
+    if (r.ok) {
+      toast(`成功导入 ${r.imported_conversations} 条对话（${r.imported_messages} 条消息）`, "ok");
+      state.lastConvSig = "";
+      await refreshConversations();
+    } else {
+      toast(`导入失败：${r.error || "格式不支持"}`, "err");
+    }
   };
   $("btn-sky-estop").onclick = async () => {
     stopTtsAudio();

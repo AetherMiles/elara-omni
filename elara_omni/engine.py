@@ -15,6 +15,7 @@ from typing import Any
 from elara_omni.acp_hub import AcpAgentHub
 from elara_omni.config import ChannelStore, ModelChannel, SettingsStore
 from elara_omni.deepseek_account import DeepSeekAccountManager
+from elara_omni.dsh_bridge import DshDeepBridge
 from elara_omni.evolution import EvolutionEngine
 from elara_omni.providers import call_channel
 from elara_omni.skydive import SkydiveController
@@ -80,6 +81,40 @@ class OmniEngine:
         self._tool_states: dict[str, dict[str, Any]] = {}
         self._telemetry: dict[str, dict[str, Any]] = {}
         self.skydive = SkydiveController(on_emergency_stop=self.emergency_stop_all)
+        self.dsh_bridge = DshDeepBridge(on_trigger_schedule=self._run_scheduled_task)
+
+    def _run_scheduled_task(self, task: dict[str, Any]) -> None:
+        title = f"定时 · {str(task.get('name') or '任务')[:22]}"
+        conv = self.store.create_conversation(
+            title=title,
+            agent_id=str(task.get("agent_id") or "elara"),
+            workspace=self.settings.get().default_workspace,
+        )
+        self.send_message_async(
+            conv["id"],
+            str(task.get("prompt") or ""),
+            agent_id=str(task.get("agent_id") or "elara"),
+        )
+
+    def import_deepseek_history(self, raw_bytes: bytes, filename: str = "") -> dict[str, Any]:
+        parsed = self.dsh_bridge.parse_deepseek_export(raw_bytes, filename)
+        ws = self.settings.get().default_workspace
+        imported_convs = 0
+        imported_msgs = 0
+        for item in parsed[:50]:
+            conv = self.store.create_conversation(
+                title=f"导入 · {item['title'][:26]}",
+                agent_id="elara",
+                workspace=ws,
+            )
+            imported_convs += 1
+            for role, txt in item["messages"]:
+                self.store.add_message(conv["id"], role, txt)
+                imported_msgs += 1
+        return {
+            "imported_conversations": imported_convs,
+            "imported_messages": imported_msgs,
+        }
 
     def get_deepseek_api_key(self) -> str:
         for c in self.channels.list_channels():
@@ -167,7 +202,14 @@ class OmniEngine:
             {
                 "id": "skydive",
                 "name": "Skydive 全双工语音看屏",
-                "desc": "桌面实时看屏、自然音色朗读与语音打断",
+                "desc": "全屏 HiDPI 实时看屏、自然音色朗读与语音打断",
+                "enabled": True,
+                "kind": "builtin",
+            },
+            {
+                "id": "dsh_bridge",
+                "name": "官方 DSH 深度桥接",
+                "desc": "官方 DSH 守护进程联动、定时自动化与 DeepSeek 对话导入",
                 "enabled": True,
                 "kind": "builtin",
             },

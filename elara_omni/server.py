@@ -205,6 +205,8 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "plugins": engine.registry.loaded_plugins,
                         "plugins_overview": engine.list_plugins_overview(),
                         "account": engine.account_snapshot(force=False),
+                        "dsh_bridge": engine.dsh_bridge.dsh_status(),
+                        "schedules": engine.dsh_bridge.list_schedules(),
                         "tool_count": len(engine.registry.list_specs()),
                         "mcp_servers": engine.mcp.list_servers(),
                         "pending_approvals": engine.list_pending_approvals(),
@@ -219,6 +221,15 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if path == "/api/plugins":
                 self._send_json({"plugins": engine.list_plugins_overview()})
+                return
+
+            if path == "/api/dsh/status":
+                self._send_json(
+                    {
+                        "dsh_bridge": engine.dsh_bridge.dsh_status(),
+                        "schedules": engine.dsh_bridge.list_schedules(),
+                    }
+                )
                 return
 
             if path == "/api/conversations":
@@ -451,6 +462,66 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     pass
                 finally:
                     engine.bus.unsubscribe(cid, sub)
+                return
+
+            if path == "/api/dsh/start":
+                dsh_ok, dsh_msg = engine.dsh_bridge.start_dsh_daemon(engine.channels.get_active())
+                self._send_json(
+                    {
+                        "ok": dsh_ok,
+                        "message": dsh_msg,
+                        "dsh_bridge": engine.dsh_bridge.dsh_status(),
+                    }
+                )
+                return
+
+            if path == "/api/dsh/stop":
+                dsh_ok, dsh_msg = engine.dsh_bridge.stop_dsh_daemon()
+                self._send_json(
+                    {
+                        "ok": dsh_ok,
+                        "message": dsh_msg,
+                        "dsh_bridge": engine.dsh_bridge.dsh_status(),
+                    }
+                )
+                return
+
+            if path == "/api/dsh/import-chat":
+                import base64
+
+                b64 = str(body.get("content_b64") or "")
+                raw_txt = str(body.get("content_text") or "")
+                fname = str(body.get("filename") or "conversations.json")
+                try:
+                    raw_b = base64.b64decode(b64) if b64 else raw_txt.encode("utf-8")
+                    res_imp = engine.import_deepseek_history(raw_b, fname)
+                    self._send_json({"ok": True, **res_imp})
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/schedules":
+                item = engine.dsh_bridge.add_schedule(
+                    name=str(body.get("name") or ""),
+                    prompt=str(body.get("prompt") or ""),
+                    kind=str(body.get("kind") or "daily"),
+                    time_hhmm=str(body.get("time_hhmm") or "09:00"),
+                    interval_minutes=int(body.get("interval_minutes") or 60),
+                    agent_id=str(body.get("agent_id") or "elara"),
+                )
+                self._send_json({"schedule": item, "schedules": engine.dsh_bridge.list_schedules()})
+                return
+
+            if path == "/api/schedules/toggle":
+                lst = engine.dsh_bridge.toggle_schedule(
+                    str(body.get("id") or ""), bool(body.get("enabled", True))
+                )
+                self._send_json({"schedules": lst})
+                return
+
+            if path == "/api/schedules/run":
+                ran = engine.dsh_bridge.trigger_now(str(body.get("id") or ""))
+                self._send_json({"ok": ran, "schedules": engine.dsh_bridge.list_schedules()})
                 return
 
             if path == "/api/account/sign-in":
@@ -758,6 +829,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if path.startswith("/api/skills/"):
                 engine.store.delete_skill(path.split("/")[3])
                 self._send_json({"skills": engine.store.list_skills()})
+                return
+            if path.startswith("/api/schedules/"):
+                lst = engine.dsh_bridge.delete_schedule(path.split("/")[3])
+                self._send_json({"schedules": lst})
                 return
             if path.startswith("/api/lessons/"):
                 engine.evolution.delete_lesson(path.split("/")[3])
