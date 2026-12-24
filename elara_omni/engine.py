@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from elara_omni.acp_hub import AcpAgentHub
+from elara_omni.capabilities import CapabilityLab, profile
 from elara_omni.config import ChannelStore, ModelChannel, SettingsStore
 from elara_omni.deepseek_account import DeepSeekAccountManager
 from elara_omni.dsh_bridge import DshDeepBridge
@@ -72,6 +73,7 @@ class OmniEngine:
         self.registry = build_omni_registry()
         self.mcp = McpManager()
         self.hub = AcpAgentHub()
+        self.lab = CapabilityLab(self)
         self.bus = EventBus()
 
         self._lock = threading.Lock()
@@ -293,6 +295,7 @@ class OmniEngine:
             for item in list(self._pending_approvals.values()):
                 item["decision"] = "deny"
                 item["event"].set()
+        self.lab.cancel()
         for cid in conv_ids:
             self.store.update_conversation(cid, status="idle")
         self.bus.publish("__global__", {"type": "emergency_stop", "reason": reason})
@@ -521,7 +524,11 @@ class OmniEngine:
                         "summary": final_text[:240],
                     }
                 )
-                self.store.update_task(task_id, status="done" if ok else "error", output=final_text)
+                self.store.update_task(
+                    task_id,
+                    status="stopped" if abort_ev.is_set() else "done" if ok else "error",
+                    output=final_text,
+                )
             else:
                 final_text, steps_log = self._run_builtin_elara(
                     conv_id,
@@ -557,7 +564,8 @@ class OmniEngine:
                 agent_id=agent_id,
                 goal=user_text,
                 steps=steps_log,
-                ok=not final_text.startswith("❌"),
+                ok=not abort_ev.is_set()
+                and (ok if agent_id != "elara" else not final_text.startswith("❌")),
                 elapsed_ms=int((time.monotonic() - t_start) * 1000),
             )
             self.store.update_conversation(conv_id, status="idle", unread=1)
@@ -665,7 +673,7 @@ class OmniEngine:
                     "填入 API Key，或切换为「DeepSeek 官方账号额度」/「本地免费 Ollama」。"
                 )
             self.store.update_task(task_id, status="error", output=msg)
-            return msg, []
+            return "❌ " + msg, []
 
         raw_msgs = self.store.list_messages(conv_id, limit=24)
         history: list[dict[str, Any]] = [
@@ -697,7 +705,9 @@ class OmniEngine:
                     history[-1]["images"] = [b64]
         sys_prompt = self._build_general_system_prompt(workspace, ch, user_goal=user_goal)
         schemas = self.registry.schemas()
+        policy_key = profile(ch, eff_route)
         ctx = ToolContext(
+            assisted=self.store.runtime_state(policy_key)["active"] == "assisted",
             cwd=Path(workspace) if workspace and Path(workspace).exists() else Path.home(),
             abort_event=abort_ev,
             state=state,
@@ -708,6 +718,32 @@ class OmniEngine:
         steps_log: list[dict[str, Any]] = []
         final_text = ""
         tot_p, tot_c, tot_hit, tot_ms = 0, 0, 0, 0
+        file_events: list[tuple[str, str, bool]] = []
+
+        def finish_files() -> bool:
+            if not file_events or abort_ev.is_set():
+                return True
+            failed = set()
+            recovered = 0
+            for tool, path, ok in file_events:
+                event = ("read" if tool == "read_file" else "change", path)
+                if not ok:
+                    failed.add(event)
+                elif event in failed:
+                    failed.remove(event)
+                    recovered += 1
+            self.store.runtime_state(
+                policy_key,
+                event={
+                    "strategy": "assisted" if ctx.assisted else "standard",
+                    "steps": True,
+                    "errors": len(failed) + recovered,
+                    "recovered": recovered,
+                    "assists": ctx.auto_reads,
+                    "verified": len({p for t, p, ok in file_events if ok and t != "read_file"}),
+                },
+            )
+            return not any(kind == "change" for kind, _ in failed)
 
         for _turn in range(1, MAX_TURNS + 1):
             if abort_ev.is_set():
@@ -744,6 +780,7 @@ class OmniEngine:
                 "elapsed_ms": tot_ms,
             }
             if resp.error:
+                finish_files()
                 self.store.update_task(task_id, status="error", output=resp.error)
                 return f"❌ {resp.error}", steps_log
             if resp.text:
@@ -754,7 +791,17 @@ class OmniEngine:
                 amsg["tool_calls"] = [dataclasses.asdict(tc) for tc in resp.tool_calls]
             history.append(amsg)
 
+            if abort_ev.is_set():
+                self.store.update_task(task_id, status="stopped", output=final_text)
+                return final_text + "\n已停止", steps_log
             if not resp.tool_calls:
+                if not finish_files():
+                    warning = "❌ 仍有未成功的文件操作，请核查执行记录。"
+                    self.store.update_task(task_id, status="error", output=warning)
+                    return warning + "\n" + final_text, steps_log
+                if not resp.text.strip():
+                    self.store.update_task(task_id, status="error", output="缺少最终答复")
+                    return "❌ 缺少最终答复，请检查模型与工具结果", steps_log
                 self.store.update_task(task_id, status="done", output=final_text)
                 return final_text, steps_log
 
@@ -800,6 +847,8 @@ class OmniEngine:
                     else ToolOutcome(bool(raw_out[0]), str(raw_out[1]))
                 )
                 ms = int((time.monotonic() - t0) * 1000)
+                if tc.name in {"read_file", "edit_file", "write_file"}:
+                    file_events.append((tc.name, str(tc.arguments.get("path", "")), out.ok))
                 if out.artifact_path:
                     art = self.store.record_artifact(conv_id, out.artifact_path)
                     self.bus.publish(
@@ -823,7 +872,11 @@ class OmniEngine:
 
             def _is_safe(name: str) -> bool:
                 sp = self.registry.get(name)
-                return sp is not None and sp.risk == "safe"
+                return (
+                    sp is not None
+                    and sp.risk == "safe"
+                    and name in {"list_dir", "read_file", "web_search", "fetch_url"}
+                )
 
             all_safe = len(resp.tool_calls) > 1 and all(_is_safe(tc.name) for tc in resp.tool_calls)
             if all_safe:
@@ -836,8 +889,12 @@ class OmniEngine:
                         break
                     history.append(_exec_one(tc))
 
-        self.store.update_task(task_id, status="done", output=final_text)
-        return final_text, steps_log
+        finish_files()
+        msg = "已停止" if abort_ev.is_set() else "已达工具轮次上限，请核对未完成步骤"
+        self.store.update_task(
+            task_id, status="stopped" if abort_ev.is_set() else "error", output=msg
+        )
+        return "❌ " + msg, steps_log
 
     # ── Hive (蜂巢) Multi-Agent Collaborative Execution ──
 
@@ -851,7 +908,10 @@ class OmniEngine:
         dual: bool = False,
         source: str = "",
         recipe_id: str = "",
+        file_tools: bool = False,
     ) -> dict[str, Any]:
         from elara_omni.hive import start_mission
 
-        return start_mission(self, goal, agent_ids, workspace, mode, roles, dual, source, recipe_id)
+        return start_mission(
+            self, goal, agent_ids, workspace, mode, roles, dual, source, recipe_id, file_tools
+        )

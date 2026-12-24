@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import html as html_lib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import threading
@@ -109,6 +111,10 @@ class ToolContext:
     state: dict[str, Any] = field(default_factory=dict)
     allow_computer_control: bool = True
     allow_web_search: bool = True
+    seen_files: dict[Path, str] = field(default_factory=dict)
+    read_windows: dict[Path, tuple[int, int]] = field(default_factory=dict)
+    assisted: bool = False
+    auto_reads: int = 0
 
 
 @dataclass
@@ -273,23 +279,73 @@ def _tool_read_file(args: dict[str, Any], ctx: ToolContext) -> tuple[bool, str]:
     p = _resolve(str(args.get("path") or ""), ctx.cwd)
     if not p.exists() or not p.is_file():
         return False, f"文件不存在：{p}"
-    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    data = p.read_bytes()
+    ctx.seen_files[p.resolve()] = hashlib.sha256(data).hexdigest()
+    lines = data.decode("utf8", errors="replace").splitlines()
     s = max(1, int(args.get("start_line") or 1))
     e = min(len(lines), int(args.get("end_line") or (s + 139)))
+    ctx.read_windows[p.resolve()] = (s, e)
     body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s, e + 1))
     return True, f"文件 {p}（共 {len(lines)} 行，{s}-{e}）：\n{_clip(body)}"
+
+
+def _file_conflict(p: Path, ctx: ToolContext, reason: str) -> ToolOutcome:
+    # Never expand the path scope of a regular chat's previous read.
+    if (
+        ctx.assisted
+        and p.resolve() in ctx.read_windows
+        and p.is_file()
+        and p.stat().st_size <= 4096
+        and not ctx.abort_event.is_set()
+    ):
+        start, end = ctx.read_windows[p.resolve()]
+        ok, result = _tool_read_file({"path": str(p), "start_line": start, "end_line": end}, ctx)
+        if ok:
+            ctx.auto_reads += 1
+            reason += "\n重新读取的文件片段：\n" + result
+    return ToolOutcome(False, reason)
+
+
+def _checked_write(
+    p: Path, ctx: ToolContext, before: bytes | None, after: bytes, success: str
+) -> ToolOutcome:
+    key = p.resolve()
+    if key in ctx.seen_files and (
+        before is None or hashlib.sha256(before).hexdigest() != ctx.seen_files[key]
+    ):
+        return _file_conflict(p, ctx, "上次读取后文件已变化，本次没有写入。")
+    if ctx.abort_event.is_set():
+        return ToolOutcome(False, "已停止")
+    if before is None:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("xb") as stream:
+            stream.write(after)
+    else:
+        with p.open("r+b") as stream:
+            if stream.read() != before:
+                return _file_conflict(p, ctx, "提交前文件变化，请重新读取")
+            if after.startswith(before):
+                stream.write(after[len(before) :])
+            else:
+                stream.seek(0)
+                stream.write(after)
+            stream.truncate()
+    if p.read_bytes() != after:
+        return ToolOutcome(False, "写后回读不一致，请核对文件")
+    ctx.seen_files[key] = hashlib.sha256(after).hexdigest()
+    return ToolOutcome(True, success + "（回读一致）", artifact_path=str(p))
 
 
 def _tool_write_file(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
     p = _resolve(str(args.get("path") or ""), ctx.cwd)
     content = str(args.get("content") or "")
-    p.parent.mkdir(parents=True, exist_ok=True)
-    if args.get("append") and p.exists():
-        with p.open("a", encoding="utf-8") as fh:
-            fh.write(content)
-        return ToolOutcome(True, f"已追加 {len(content)} 字到 {p}", artifact_path=str(p))
-    p.write_text(content, encoding="utf-8")
-    return ToolOutcome(True, f"已写入 {len(content)} 字到 {p}", artifact_path=str(p))
+    before = p.read_bytes() if p.exists() else None
+    append = bool(args.get("append")) and before is not None
+    prefix = (before or b"") if append else b""
+    data = content.replace("\r\n", "\n").replace("\n", os.linesep).encode("utf8")
+    return _checked_write(
+        p, ctx, before, prefix + data, f"已{'追加' if append else '写入'} {len(content)} 字到 {p}"
+    )
 
 
 def _tool_edit_file(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
@@ -298,10 +354,17 @@ def _tool_edit_file(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
     new_t = str(args.get("new_text") or "")
     if not p.exists() or not old_t:
         return ToolOutcome(False, f"文件不存在或 old_text 为空：{p}")
-    raw = p.read_text(encoding="utf-8", errors="replace")
+    before = p.read_bytes()
+    try:
+        raw = before.decode("utf8")
+    except UnicodeError:
+        return ToolOutcome(False, "文件不是 UTF-8，请先确认编码")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    old_t = old_t.replace("\r\n", "\n").replace("\n", newline)
+    new_t = new_t.replace("\r\n", "\n").replace("\n", newline)
     cnt = raw.count(old_t)
     if cnt == 0:
-        return ToolOutcome(False, f"未在 {p} 中找到精确匹配的 old_text。")
+        return _file_conflict(p, ctx, f"未在 {p} 中找到精确匹配的 old_text。")
     if cnt > 1 and not args.get("replace_all"):
         return ToolOutcome(False, f"匹配到 {cnt} 处，请增加上下文或传 replace_all=true。")
     updated = raw.replace(old_t, new_t) if args.get("replace_all") else raw.replace(old_t, new_t, 1)
@@ -317,8 +380,7 @@ def _tool_edit_file(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
             )
         )[:28]
     )
-    p.write_text(updated, encoding="utf-8")
-    return ToolOutcome(True, f"已修改 {p}：\n{diff}", artifact_path=str(p))
+    return _checked_write(p, ctx, before, updated.encode("utf8"), f"已修改 {p}：\n{diff}")
 
 
 def _tool_list_dir(args: dict[str, Any], ctx: ToolContext) -> tuple[bool, str]:

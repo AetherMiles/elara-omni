@@ -323,7 +323,7 @@
     if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "apihub") renderApiHubPage();
-    if (name === "agents") renderAgentsPage();
+    if (name === "agents") renderAgentsPage(); else capabilityLab.pause();
     if (name === "features") { showFeaturesHome(); renderFeaturesHeader(); }
     if (name === "settings") renderSettingsPage();
   }
@@ -993,6 +993,7 @@
     openConversation(id) { setView("chat"); selectConversation(id); },
     manage() { setView("agents"); },
   });
+  const capabilityLab=window.createCapabilityLab({$,api,esc,toast,openDialog,state});
   const station=window.createStation({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast});
   function openHiveSheet() { hive.sheet(); }
 
@@ -1340,6 +1341,7 @@
   async function renderAgentsPage() {
     const [data, dshRes] = await Promise.all([api("/api/agents"), api("/api/dsh/status")]);
     state.boot.agents = data.agents;
+    if (state.view==="agents") capabilityLab.show(data.agents);
     state.boot.dsh_bridge = dshRes.dsh_bridge;
     state.boot.schedules = dshRes.schedules;
     renderDshBridgeCard(dshRes.dsh_bridge);

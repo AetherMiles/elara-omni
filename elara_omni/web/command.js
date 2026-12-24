@@ -77,7 +77,9 @@ window.createCommandRoom = function({$,esc,api,toast,state}){
     $("cr-method").textContent=job.recipe?"本轮使用 · "+job.recipe.name+" v"+job.recipe.version:"";
   }
   function info(m){
-    return (m.task?'<p>'+esc(m.task)+'</p>':"")+(m.after?.length?'<p>接收任务 '+m.after.join("、")+' 的交付</p>':"")+
+    const stats=m.runtime;
+    const result=stats?'<p>工具 '+stats.steps.length+' 次 · 回读 '+stats.verified+' 份 · '+(stats.strategy==="assisted"?"辅助复读":"标准执行")+'</p><p>'+stats.steps.map(s=>esc(s.tool)+(s.ok?" ✓":" ×")).join("　")+'</p>':"";
+    return result+(m.task?'<p>'+esc(m.task)+'</p>':"")+(m.after?.length?'<p>接收任务 '+m.after.join("、")+' 的交付</p>':"")+
       (m.room?'<div class="cr-folder">独立目录<code>'+esc(m.room)+'</code>'+
         (m.changes?.length?"文件变更 · "+(m.change_count??"待核实")+"<br>"+m.changes.map(esc).join("<br>"):"未检测到可列出的源文件变更")+'</div>':"");
   }

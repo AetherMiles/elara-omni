@@ -53,6 +53,13 @@ class OmniStore:
         with self._lock, self._conn() as c:
             c.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS agent_trials (
+                    agent_id TEXT NOT NULL, created_at TEXT NOT NULL, report TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS trials_by_agent ON agent_trials(agent_id);
+                CREATE TABLE IF NOT EXISTS runtime_state (
+                    profile TEXT PRIMARY KEY, state TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS hive_recipes (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, method TEXT NOT NULL,
                     version INTEGER NOT NULL, origin TEXT NOT NULL, score INTEGER,
@@ -190,6 +197,101 @@ class OmniStore:
         vals.append(conv_id)
         with self._lock, self._conn() as c:
             c.execute(f"UPDATE conversations SET {', '.join(fields)} WHERE id=?", vals)
+
+    def record_trial(self, data: dict[str, Any]) -> None:
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT INTO agent_trials(agent_id,created_at,report) VALUES(?,?,?)",
+                (data["agent_id"], _now(), json.dumps(data, ensure_ascii=False)),
+            )
+            c.execute(
+                """DELETE FROM agent_trials WHERE agent_id=? AND rowid NOT IN
+              (SELECT rowid FROM agent_trials WHERE agent_id=? ORDER BY rowid DESC LIMIT 40)""",
+                (data["agent_id"], data["agent_id"]),
+            )
+
+    def ability_history(self) -> dict[str, Any]:
+        from elara_omni.capabilities import failure_hint
+
+        result: dict[str, Any] = {}
+
+        def agent(aid: str) -> dict[str, Any]:
+            return result.setdefault(aid, dict(chat={}, hive={}, trials=[], hints={}))
+
+        with self._lock, self._conn() as c:
+            for r in c.execute("""SELECT agent_id,status,
+                    CASE WHEN status='error' THEN substr(output,1,12000) END AS detail
+                    FROM background_tasks ORDER BY rowid DESC LIMIT 300"""):
+                record = agent(r["agent_id"])
+                counts = record["chat"]
+                counts[r["status"]] = counts.get(r["status"], 0) + 1
+                if r["status"] == "error":
+                    hint = failure_hint(r["detail"] or "")
+                    record["hints"][hint] = record["hints"].get(hint, 0) + 1
+            for row in c.execute("""SELECT json_extract(m.value,'$.agent_id') AS aid,
+                    json_extract(m.value,'$.status') AS state, count(*) AS n
+                    FROM (SELECT snapshot FROM hive_runs ORDER BY rowid DESC LIMIT 100) h,
+                    json_each(h.snapshot,'$.members') m GROUP BY aid,state"""):
+                agent(row["aid"])["hive"][row["state"]] = row["n"]
+            for r in c.execute("SELECT * FROM agent_trials ORDER BY rowid DESC"):
+                trials = agent(r["agent_id"])["trials"]
+                if len(trials) < 10:
+                    trials.append({**json.loads(r["report"]), "date": r["created_at"]})
+        return result
+
+    def runtime_state(
+        self, key: str, *, setting: str = "", event: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Advance a bounded controller only on observed tool failures, per model and route."""
+        with self._lock, self._conn() as c:
+            if setting or event:
+                c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT state FROM runtime_state WHERE profile=?", (key,)).fetchone()
+            state = json.loads(row["state"]) if row else {}
+            if setting:
+                if setting not in {"auto", "standard", "assisted", "reset"}:
+                    raise ValueError("未知策略")
+                if setting == "reset":
+                    state = {}
+                else:
+                    state["mode"] = setting
+            mode = state.setdefault("mode", "auto")
+            state.setdefault("enabled", False)
+            state.setdefault("recent", [])
+            state.setdefault("changes", [])
+            if event and event.get("steps"):
+                sample = {
+                    k: event[k] for k in ("strategy", "errors", "recovered", "assists", "verified")
+                }
+                sample["at"] = _now()
+                state["recent"] = (state["recent"] + [sample])[-12:]
+                if mode == "auto" and (event["strategy"] == "assisted") == state["enabled"]:
+                    window = (state.get("window", []) + [sample])[-6:]
+                    errors = sum(1 for i in window if i["errors"])
+                    unresolved = sum(1 for i in window if i["errors"] > i["recovered"])
+                    why = ""
+                    if not state["enabled"] and unresolved >= 2:
+                        why = "近期两次任务有未纠正的工具错误，开启辅助复读"
+                    elif (
+                        state["enabled"] and errors >= 3 and not any(i["recovered"] for i in window)
+                    ):
+                        why = "三次出错均未恢复，退回标准执行"
+                    elif state["enabled"] and len(window) == 6 and not errors:
+                        why = "连续六次无错误，恢复标准执行"
+                    if why:
+                        state["enabled"] = not state["enabled"]
+                        state["changes"] = ([{"at": _now(), "reason": why}] + state["changes"])[:8]
+                        window = []
+                    state["window"] = window
+            state["active"] = (
+                ("assisted" if state["enabled"] else "standard") if mode == "auto" else mode
+            )
+            if setting or event:
+                c.execute(
+                    "INSERT OR REPLACE INTO runtime_state(profile,state) VALUES(?,?)",
+                    (key, json.dumps(state, ensure_ascii=False)),
+                )
+        return state
 
     def hive_recipes(self) -> list[dict[str, Any]]:
         with self._lock, self._conn() as c:

@@ -116,6 +116,8 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/hive.js",
                 "/command.js",
                 "/station.css",
+                "/lab.js",
+                "/lab.css",
                 "/hive.css",
                 "/manifest.json",
                 "/elara-icon.png",
@@ -184,6 +186,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "lessons": engine.evolution.list_lessons(),
                     }
                 )
+                return
+
+            if path == "/api/agents/capabilities":
+                self._send_json(engine.lab.snapshot())
                 return
 
             if path == "/api/hive/dashboard":
@@ -789,6 +795,24 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json({"error": str(exc)}, status=400)
                 return
 
+            if path in {"/api/agents/evaluate", "/api/agents/evaluate/stop", "/api/agents/policy"}:
+                try:
+                    if path.endswith("/stop"):
+                        jid = str(body.get("id") or "")
+                        if not jid:
+                            raise ValueError("缺少任务编号")
+                        engine.lab.cancel(jid)
+                        self._send_json({"ok": True})
+                    elif path.endswith("/policy"):
+                        self._send_json({"policy": engine.lab.policy(str(body.get("mode") or ""))})
+                    else:
+                        if body.get("confirmed") is not True:
+                            raise ValueError("请确认运行合成任务，可能消耗模型额度")
+                        self._send_json({"id": engine.lab.start(body.get("agent_ids", []))})
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
             if path == "/api/hive/run":
                 goal = str(body.get("goal") or "").strip()
                 try:
@@ -801,6 +825,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         dual=body.get("dual") is True,
                         source=str(body.get("source") or ""),
                         recipe_id=str(body.get("recipe_id") or ""),
+                        file_tools=body.get("file_tools") is True,
                     )
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=400)

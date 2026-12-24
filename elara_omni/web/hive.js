@@ -259,6 +259,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("hive-goal").value=job?.goal||"";
     if(job && member?.task) $("hive-goal").value+="\n单独执行："+member.task+
       (member.after||[]).map(j=>"\n前置交付："+job.members[j-1].output.slice(0,1800)).join("");
+    $("hv-files").checked=false;
     cr.load(job);
     $("hv-dual").checked=ids?.length===2 && ids.every(id=>id==="elara");
     state.hiveMode=member?"divide":job?.mode||"divide";
@@ -292,7 +293,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("btn-run-hive").disabled=true;
     try{
       const data=await api("/api/hive/run",{method:"POST",body:JSON.stringify({
-        goal,agent_ids,roles,recipe_id:cr.choice(),source:$("hv-source").value.trim(),dual:$("hv-dual").checked,mode:state.hiveMode,workspace})});
+        goal,agent_ids,roles,file_tools:$("hv-files").checked&&agent_ids.includes("elara"),recipe_id:cr.choice(),source:$("hv-source").value.trim(),dual:$("hv-dual").checked,mode:state.hiveMode,workspace})});
       if(!data.conversation?.id) return toast(data.error||"派活失败");
       $("hive-sheet").classList.add("hidden");
       select(data.conversation.id);

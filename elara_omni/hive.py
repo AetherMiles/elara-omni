@@ -8,7 +8,8 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from elara_omni import control, workrooms
+from elara_omni import control, file_runtime, workrooms
+from elara_omni.capabilities import profile
 from elara_omni.providers import call_channel
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ def start_mission(
     dual: bool = False,
     source: str = "",
     recipe_id: str = "",
+    file_tools: bool = False,
 ) -> dict[str, Any]:
     goal = goal.strip()
     if not goal or len(goal) > 12000 or mode not in ROLES:
@@ -83,6 +85,7 @@ def start_mission(
         source=str(src) if src else "",
         candidates=ids,
         recipe=recipe,
+        file_tools=file_tools,
         phase="planning" if mode == "command" else "preparing",
         note="总指挥正在拆解目标、选择成员…" if mode == "command" else "正在准备独立工作区…",
     )
@@ -182,7 +185,23 @@ def start_mission(
                     assignment = goal + "\n本步骤：" + m.get("task", m["role"]) + packet
                     if recipe:
                         assignment += "\n用户确认的方法：" + recipe["method"]
-                    if desc.builtin:
+                    if desc.builtin and file_tools:
+                        key = profile(ch, route)
+                        assisted = engine.store.runtime_state(key)["active"] == "assisted"
+                        ok, output, stats = file_runtime.run(
+                            room,
+                            stop,
+                            ch,
+                            headers,
+                            prompt,
+                            assignment,
+                            assisted,
+                            lambda progress: update(m, runtime=progress),
+                        )
+                        update(m, runtime=stats)
+                        if not stop.is_set():
+                            engine.store.runtime_state(key, event=stats)
+                    elif desc.builtin:
                         response = call_channel(
                             ch,
                             prompt,
@@ -235,6 +254,7 @@ def start_mission(
                         "status": m["status"],
                         "output": m["output"][:5500],
                         "changes": m.get("changes", [])[:20],
+                        "file_checks": m.get("runtime", {}),
                     }
                     for m in members
                 ]

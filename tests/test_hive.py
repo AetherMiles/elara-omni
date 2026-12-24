@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 from elara_omni import control
 from elara_omni.acp_hub import AcpAgentHub
 from elara_omni.engine import OmniEngine
-from elara_omni.providers import ProviderResponse
+from elara_omni.providers import ProviderResponse, ToolCall
 from elara_omni.store import OmniStore
 
 
@@ -286,3 +286,17 @@ class HiveTests(unittest.TestCase):
             False,
         )
         self.assertFalse(audit["passed"])
+
+    def test_opted_in_elara_file_loop(self):
+        response = ProviderResponse(
+            tool_calls=[ToolCall("id", "write_file", {"path": "answer.txt", "content": "verified"})]
+        )
+        with patch(
+            "elara_omni.file_runtime.call_channel",
+            side_effect=[response, ProviderResponse(text="已交付")],
+        ):
+            m = self.finish(self.engine.run_hive_async("交付", ["elara"], file_tools=True)["id"])
+        self.call.assert_not_called()
+        self.assertEqual(m["status"], "done")
+        self.assertEqual(m["members"][0]["runtime"]["verified"], 1)
+        self.assertEqual(m["members"][0]["changes"], ["新增 answer.txt"])
