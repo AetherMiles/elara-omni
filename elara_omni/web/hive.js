@@ -1,0 +1,304 @@
+// One board per page. Snapshots are read-only and scoped to a conversation.
+window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDialog, openConversation, manage, refresh}) {
+  const cr=window.createCommandRoom({$,state,esc,api,toast});
+  const ready = () => (state.boot?.agents || []).filter(isHealthy);
+  let defaults={}, busy=[];
+  const labels = {blocked:"受阻",busy:"忙碌",ready:"就绪", queued:"排队", running:"执行中", done:"完成", failed:"失败",
+    stopped:"已停止", interrupted:"已中断", partial:"部分完成"};
+  const colors = ["#5476dc","#e78350","#219b90","#9369ce","#d2648b","#3286b0"];
+  const status = m => '<span class="hv-state s-'+m.status+'">'+labels[m.status]+'</span>';
+  const button = (action,text) => '<button data-hv="'+action+'">'+esc(text)+'</button>';
+  const clock = m => m.started && (m.ended || m.status==="running")
+    ? '<time data-start="'+m.started+'" data-end="'+(m.ended || "")+'"></time>' : "";
+  let mission=null, recent=[], selected="", revision="", generation=0, failures=0, lobby=false;
+  let timer, ticker, controller, mode="lobby", focus=0, nextVisit=0, members=[], stopping="", workspace="";
+  const view = $("view-hive");
+  const active = () => state.view==="hive" && !document.hidden;
+  const list = () => [...$("hv-people").querySelectorAll("details")];
+
+  function station(i, m) {
+    const hats = [
+      '<path d="M80 45L78 20Q79 14 98 32M119 32Q138 14 139 20L136 46" fill="currentColor"/>',
+      '<path d="M108 37V17" stroke="#405273" stroke-width="4"/><circle cx="108" cy="14" r="6" fill="currentColor"/>',
+      '<path d="M108 35Q87 29 92 15Q110 15 108 35Q109 13 127 12Q129 28 108 35" fill="#5cad85"/>'
+    ];
+    return '<svg aria-hidden="true" viewBox="0 0 210 150">'+
+      '<ellipse cx="105" cy="136" rx="96" ry="9" fill="#455984" opacity=".12"/>'+
+      '<rect x="73" y="57" width="71" height="49" rx="18" fill="#556486"/>'+
+      '<path d="M29 104v30m151-30v30M45 104v22m119-22v22" stroke="#64758a" stroke-width="7" stroke-linecap="round"/>'+
+      '<rect x="85" y="72" width="46" height="36" rx="17" fill="currentColor"/>'+
+      '<g class="hv-head">'+hats[i%3]+
+      '<rect x="72" y="43" width="72" height="20" rx="7" fill="currentColor"/>'+
+      '<rect x="77" y="29" width="62" height="48" rx="21" fill="#d6e3f6"/>'+
+      '<rect x="77" y="26" width="62" height="47" rx="21" fill="#fcfdff"/>'+
+      '<rect x="82" y="33" width="52" height="35" rx="16" fill="#213452"/>'+
+      '<path d="M89 44q5-8 21-7" stroke="#617496" stroke-width="3" fill="none" stroke-linecap="round"/>'+
+      '<g class="hv-eyes" stroke="#86f4ee" stroke-linecap="round" stroke-width="5"><path d="M98 49v5m20-5v5"/></g>'+
+      '<path d="M105 56q3 4 6 0" stroke="white" stroke-width="1.6" fill="none"/>'+
+      '<path d="M90 59h3m30 0h3" stroke="#f39e99" stroke-linecap="round" stroke-width="3"/></g>'+
+      '<rect x="12" y="100" width="186" height="12" rx="4" fill="#c48c66"/>'+
+      '<path d="M13 99l13-12h158l13 12q3 6-4 6H17q-7 0-4-6" fill="#ffdba9"/>'+
+      '<path d="M108 95h30m-86 2h21" stroke="#627799" stroke-width="5" stroke-linecap="round"/>'+
+      '<g class="hv-paws" fill="white"><ellipse cx="99" cy="91" rx="9" ry="6"/><ellipse cx="130" cy="91" rx="9" ry="6"/></g>'+
+      '<path d="M62 80v15" stroke="#475874" stroke-width="7"/>'+
+      '<g transform="rotate(-5 58 73)"><rect x="31" y="56" width="58" height="36" rx="4" fill="#30405e"/>'+
+      '<rect x="34" y="59" width="52" height="29" rx="2" fill="#e8f4ff"/>'+
+      '<path d="M40 66h19m-19 6h35m-35 6h24" stroke="currentColor" stroke-width="3"/></g>'+
+      '<path d="M168 85q-20-4-16-17 14 1 16 17-7-21 3-25 9 11-3 25 7-18 17-15 2 11-17 15" fill="#449979"/>'+
+      '<path d="M157 82h22l-3 15h-16" fill="#fffaf4"/><path d="M157 83h22" stroke="#d0b9a3" stroke-width="3"/>'+
+      '</svg>';
+  }
+
+  function visit(i, follow=false) {
+    focus=i;
+    [...$("hv-floor").children].forEach((b,j)=>b.setAttribute("aria-pressed",j===i));
+    list().forEach((d,j)=>{
+      d.classList.toggle("picked",j===i);
+      if (follow || j===i) d.open=j===i;
+    });
+    nextVisit=Date.now()+5500;
+    syncExpand();
+  }
+  function syncExpand(){
+    $("hv-expand").textContent=list().every(d=>d.open)?"收起全部":"展开全部";
+  }
+  function tick(){
+    view.querySelectorAll("time[data-start]").forEach(t=>{
+      const sec=Math.max(0,Math.floor((Number(t.dataset.end)||Date.now()/1000)-Number(t.dataset.start)));
+      t.textContent=Math.floor(sec/60)+" 分 "+sec%60+" 秒";
+    });
+    if (mode==="patrol" && members.length>1 && Date.now()>=nextVisit) visit((focus+1)%members.length,true);
+  }
+  function changeMode(value){
+    mode=value;
+    for(const v of ["lobby","list","patrol"]) $("hv-"+v).setAttribute("aria-pressed",v===mode);
+    view.classList.toggle("compact",mode==="list");
+    if(mode==="patrol") visit(focus,true);
+  }
+  function render(reset=false){
+    const job=lobby?null:mission;
+    const opened=list().map(d=>d.open);
+    const prevScroll=list().map(d=>d.querySelector("pre")?.scrollTop||0);
+    const lastButton=document.activeElement?.dataset.hv;
+    members=job?job.members:ready().map(a=>({...a,status:busy.includes(a.id)?"busy":"ready",role:a.subtitle||"可接收新任务"}));
+    if(reset || focus>=members.length) focus=0;
+    const done=members.filter(m=>m.status==="done").length;
+    $("hive-device-meta").textContent=job? (job.mode==="command"?"总指挥":job.mode==="divide"?"分工协作":"独立提案")+" · "+done+" / "+members.length+" 位完成":
+      "本机 · "+members.length+" 位就绪 · 点击工位单独派活";
+    cr.board(job,members,status);
+    $("hv-team").hidden=!job;
+    $("hv-manage").hidden=!!job;
+    $("hv-patrol").disabled=members.length<2;
+    if(members.length<2 && mode==="patrol") changeMode("lobby");
+    $("hv-job").innerHTML=job?'<div class="hv-row">'+status(job)+clock(job)+button("chat","打开对话")+
+      (job.status==="running"?(stopping===job.id?"正在停止…":button("stop","停止任务")):button("reflect","记下经验")+button("again","再次派活"))+
+      '</div><div class="hv-goal">'+esc(job.goal)+'</div><progress aria-label="已完成成员" value="'+done+'" max="'+Math.max(1,members.length)+'"></progress>'+
+      (job.note?'<p>'+esc(job.note)+'</p>':""):"";
+    $("hv-floor").style.setProperty("--cols",Math.max(1,Math.min(members.length,3)));
+    $("hv-floor").innerHTML=members.map((m,i)=>{
+      const same=members.slice(0,i).filter(x=>(x.agent_id||x.id)===(m.agent_id||m.id)).length;
+      const avatar=(cr.identity(m.agent_id||m.id)+same)%colors.length;
+      const bubble=({blocked:"前置任务未完成",ready: ["等待派活","准备就绪","随时加入"][i%3],busy:"正在执行其他任务",running:m.role.length>22?m.role.slice(0,22)+"…":m.role,queued:"等待工位",done:"已交付 · 查看结果",failed:"需要检查",stopped:"已停止",interrupted:"等待重新派活"})[m.status];
+      return '<button data-hv="seat-'+i+'" class="hv-seat '+m.status+'" style="--suit:'+colors[avatar%colors.length]+'" aria-pressed="'+(focus===i)+'">'+
+        '<span class="hv-speech">'+esc(bubble)+'</span>'+station(avatar,m)+
+        '<span class="hv-plaque"><b>'+esc(m.name)+'</b>'+status(m)+'</span></button>';
+    }).join("");
+    $("hv-title").textContent=job?"子任务 · "+members.length:"成员 · "+members.length;
+    $("hv-people").innerHTML=members.map((m,i)=>'<details class="'+(focus===i?"picked":"")+'" '+((reset?focus===i:opened[i]??i===0)?"open":"")+'>'+
+      '<summary><b>'+String(i+1).padStart(2,"0")+'　'+esc(m.name)+'</b>'+status(m)+'</summary>'+
+      '<p>'+esc(m.role)+'</p>'+cr.info(m)+clock(m)+(m.output?'<pre tabindex="0">'+esc(m.output)+'</pre>':"")+
+      (m.status==="running"||m.status==="queued"||m.status==="busy"?"":button("assign-"+i,job?"单独重新派活":"单独派活"))+'</details>').join("");
+    list().forEach((d,i)=>{
+      d.ontoggle=syncExpand;
+      if(!reset && d.querySelector("pre")) d.querySelector("pre").scrollTop=prevScroll[i]||0;
+    });
+    $("hv-result").innerHTML=job?.summary?'<details open><summary>综合结论</summary><pre>'+esc(job.summary)+'</pre></details>':"";
+    if(lastButton && !reset) [...view.querySelectorAll("[data-hv]")].find(b=>b.dataset.hv===lastButton)?.focus({preventScroll:true});
+    syncExpand();
+    tick();
+  }
+  function history(){
+    const older=(state.boot?.conversations||[]).filter(c=>c.title?.startsWith("蜂巢 · ")&&!recent.some(r=>r.id===c.id));
+    $("hive-history-card").innerHTML=[...recent,...older].map(c=>
+      '<button class="hv-record" data-hv="'+(recent.includes(c)?"job-":"old-")+esc(c.id)+'" aria-pressed="'+(!lobby&&mission?.id===c.id)+'">'+
+      '<b>'+esc(c.title.slice(5))+'</b><small>'+esc((c.created_at||c.updated_at||"").slice(5,16).replace("T"," "))+'</small>'+
+      (recent.includes(c)?status(c):"对话 ›")+'</button>').join("")||'<p>派出第一项任务后，可以在这里回看每位成员的结果。</p>';
+  }
+  function pause(){
+    generation++;
+    clearTimeout(timer); clearInterval(ticker); controller?.abort();
+  }
+  async function poll(token){
+    if(!active() || token!==generation) return;
+    controller=new AbortController();
+    const request=controller;
+    const timeout=setTimeout(()=>request.abort(),12000);
+    try{
+      const data=await api("/api/hive/dashboard?"+new URLSearchParams({id:selected,revision}),{signal:request.signal});
+      if(token!==generation) return;
+      if(!Array.isArray(data.recent)) throw Error();
+      defaults=data.roles||{};
+      const busyChanged=JSON.stringify(busy)!==JSON.stringify(data.active);
+      busy=data.active||[];
+      if(busyChanged && (lobby||!mission)) render();
+      const changed=JSON.stringify(recent)!==JSON.stringify(data.recent);
+      if(changed && recent.some(a=>a.status==="running")) refresh().catch(()=>{});
+      recent=data.recent;
+      if("mission" in data){
+        const reset=mission?.id!==data.mission?.id||!mission?.members.length;
+        mission=data.mission;
+        selected=mission?.id||"";
+        revision=data.revision;
+        if(reset || (mission && !lobby) || failures) render(reset);
+      }
+      if(changed || data.mission || !recent.length) history();
+      failures=0;
+      $("hv-alert").hidden=true;
+    }catch(e){
+      if(token!==generation) return;
+      failures++;
+      $("hv-alert").textContent="暂时无法同步，保留上次记录。正在尝试重新连接…";
+      $("hv-alert").hidden=false;
+    }finally{
+      clearTimeout(timeout);
+      if(active() && token===generation) timer=setTimeout(()=>poll(token),failures?Math.min(30000,2000*2**failures):mission?.status==="running"?1800:8000);
+    }
+  }
+  function resume(){
+    pause();
+    if(!active()) return;
+    nextVisit=Date.now()+5500;
+    ticker=setInterval(tick,1000);
+    poll(generation);
+  }
+  function select(id){
+    selected=id; lobby=false; revision=""; stopping="";
+    view.querySelector(".scroll-view").scrollTop=0;
+    resume();
+  }
+  document.addEventListener("visibilitychange",()=>active()?resume():pause());
+  $("hv-refresh").onclick=async()=>{
+    resume();
+    try{
+      const snapshot=await api("/api/agents");
+      if(active() && state.boot && snapshot.agents){
+        state.boot.agents=snapshot.agents;
+        if(lobby||!mission) render();
+      }
+    }catch{toast("未能刷新本机成员");}
+  };
+  $("hv-team").onclick=()=>{lobby=true;render(true);history();};
+  for(const v of ["lobby","patrol","list"]) $("hv-"+v).onclick=()=>changeMode(v);
+  $("hv-expand").onclick=()=>{
+    if(mode==="patrol") changeMode("lobby");
+    const open=list().some(d=>!d.open);
+    list().forEach(d=>d.open=open);
+  };
+  view.addEventListener("click",async e=>{
+    const b=e.target.closest("[data-hv]");
+    if(!b) return;
+    const action=b.dataset.hv, i=Number(action.split("-")[1]);
+    if(action.startsWith("seat-")){
+      visit(i,mode==="patrol");
+      list()[i].scrollIntoView({block:"nearest"});
+    }else if(action==="manage") manage();
+    else if(action==="chat") openConversation(mission.id);
+    else if(action.startsWith("old-")) openConversation(action.slice(4));
+    else if(action.startsWith("job-")) select(action.slice(4));
+    else if(action==="reflect"){
+      const goal=mission.goal;
+      const feedback=await openDialog({title:"记下协作经验",body:"保存到本机经验库，供后续任务引用。最多 240 字，请勿填写密钥。",input:true,placeholder:"例如，验收时分别检查手机端和桌面端",confirmText:"保存"});
+      if(!feedback?.trim()) return;
+      if(feedback.trim().length>240) return toast("经验请控制在 240 字以内");
+      try{
+        const r=await api("/api/evolution/reflect",{method:"POST",body:JSON.stringify({goal,feedback})});
+        if(!r.lesson) throw Error();
+        state.boot.lessons=r.lessons;
+        state.boot.evolution=r.evolution;
+        $("evo-badge").textContent="Lv."+r.evolution.level+" "+r.evolution.rank+" · "+r.evolution.xp+" XP";
+        toast("已保存，可在派任务时引用","ok");
+      }catch{toast("保存失败，请检查连接");}
+    }
+    else if(action==="again") sheet(mission);
+    else if(action.startsWith("assign-")) sheet(lobby||!mission?null:mission,members[i]);
+    else if(action==="stop" && confirm("停止本次协作？已发出的模型请求可能仍会计费。")){
+      const id=mission.id;
+      b.disabled=true;
+      try{
+        const r=await api("/api/conversations/"+id+"/stop",{method:"POST",body:"{}"});
+        if(!r.ok) throw Error();
+        if(mission?.id===id){stopping=id;render();resume();}
+      }catch{b.disabled=false;toast("未能停止，请检查连接");}
+    }
+  });
+
+  const picked=()=>[...$("hive-checks").querySelectorAll(".active")].map(b=>b.dataset.hiveId);
+  let drafts={};
+  function roleFields(){
+    for(const el of $("hv-roles").querySelectorAll("input")) drafts[el.dataset.id]=el.value;
+    const ids=picked();
+    const auto=state.hiveMode==="command";
+    $("hv-roles").hidden=auto;
+    $("cr-cost").textContent=auto?"总指挥从候选中选人，运行 2 至 6 个子任务。另有规划和验收调用，计划无效时最多重试一次。":"每个工位执行一次。独立提案至少两人成功时，会额外调用模型汇总。";
+    const single=!auto && ids.length===1 && ids[0]==="elara";
+    $("hv-dual-wrap").hidden=!single;
+    if(!single) $("hv-dual").checked=false;
+    if($("hv-dual").checked) ids.push("elara:2");
+    const roles=defaults[state.hiveMode]||[];
+    $("hv-roles").innerHTML=ids.map((id,i)=>'<label>'+esc(ready().find(a=>a.id===id)?.name||"ELARA · 第二角色")+
+      '<input class="clean-input" maxlength="120" data-id="'+esc(id)+'" placeholder="'+esc(ids.length===1?"独立完成整个目标":roles[i%roles.length]||"留空自动分配职责")+'" value="'+esc(drafts[id])+'"></label>').join("");
+    $("btn-run-hive").disabled=!ids.length;
+    $("btn-run-hive").textContent=ids.length?"开始协作 · "+ids.length+(auto?" 位候选":" 个工位"):"请先选择成员";
+  }
+  function sheet(job=null,member=null){
+    const team=member?[member]:job?.mode==="command"?job.candidates.map(agent_id=>({agent_id})):job?.members;
+    const ids=team?.map(m=>m.agent_id||m.id);
+    if(ids?.some(id=>!ready().some(a=>a.id===id))) return toast("有成员未就绪，请先在 Agent 中心检查");
+    workspace=job?.workspace||state.boot?.settings?.default_workspace||"";
+    $("hive-ws-pill").textContent=workspace||"默认工作区";
+    $("hive-goal").value=job?.goal||"";
+    if(job && member?.task) $("hive-goal").value+="\n单独执行："+member.task+
+      (member.after||[]).map(j=>"\n前置交付："+job.members[j-1].output.slice(0,1800)).join("");
+    cr.load(job);
+    $("hv-dual").checked=ids?.length===2 && ids.every(id=>id==="elara");
+    state.hiveMode=member?"divide":job?.mode||"divide";
+    document.querySelectorAll(".hive-mode-card").forEach(c=>c.classList.toggle("active",c.dataset.hiveMode===state.hiveMode));
+    $("hive-checks").innerHTML="";
+    $("hv-roles").innerHTML="";
+    drafts=Object.create(null);
+    if(job) team.forEach((m,i)=>drafts[$("hv-dual").checked && i?"elara:2":m.agent_id]=m.role);
+    for(const a of ready()){
+      const b=document.createElement("button");
+      b.className="eng-pill"+((ids?ids.includes(a.id):a.builtin)?" active":"");
+      b.dataset.hiveId=a.id;
+      b.textContent=a.name;
+      b.onclick=()=>{b.classList.toggle("active");roleFields();};
+      $("hive-checks").appendChild(b);
+    }
+    roleFields();
+    $("hive-sheet").classList.remove("hidden");
+    $("hive-goal").focus();
+  }
+  $("hv-dual").onchange=roleFields;
+  document.querySelectorAll(".hive-mode-card").forEach(b=>b.addEventListener("click",()=>queueMicrotask(roleFields)));
+  let pending=false;
+  $("btn-run-hive").onclick=async()=>{
+    const goal=$("hive-goal").value.trim(), agent_ids=picked();
+    if(!goal) return toast("请填写目标");
+    if(goal.length>12000) return toast("目标及引用材料合计不能超过 12000 字，请缩短后重试");
+    if(pending || !agent_ids.length) return;
+    const roles=Object.fromEntries([...$("hv-roles").querySelectorAll("input")].map(e=>[e.dataset.id,e.value.trim()]));
+    pending=true;
+    $("btn-run-hive").disabled=true;
+    try{
+      const data=await api("/api/hive/run",{method:"POST",body:JSON.stringify({
+        goal,agent_ids,roles,recipe_id:cr.choice(),source:$("hv-source").value.trim(),dual:$("hv-dual").checked,mode:state.hiveMode,workspace})});
+      if(!data.conversation?.id) return toast(data.error||"派活失败");
+      $("hive-sheet").classList.add("hidden");
+      select(data.conversation.id);
+      refresh().catch(()=>{});
+    }catch{toast("未收到确认，请先查看协作记录，避免重复派活");}
+    finally{pending=false;roleFields();}
+  };
+  return {show(){render(!members.length);history();resume();},pause,sheet,select};
+};

@@ -1,7 +1,7 @@
 (() => {
   const state = {
     boot: null,
-    view: "chat",
+    view: "home",
     filterStatus: "all",
     filterAgent: "",
     activeConvId: "",
@@ -295,7 +295,7 @@
 
   function setView(name) {
     state.view = name;
-    for (const v of ["chat", "hive", "skydive", "apihub", "agents", "features", "settings"]) {
+    for (const v of ["home","chat", "hive", "skydive", "apihub", "agents", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
     document.querySelectorAll(".sb-nav-btn").forEach((b) => {
@@ -313,13 +313,14 @@
       $("btn-top-action").title = "Skydive 语音看屏";
     } else if (name === "hive") {
       $("top-act-ico").innerHTML = ICO_PLUS;
-      $("btn-top-action").title = "拉一个群";
+      $("btn-top-action").title = "派发任务";
     } else {
       $("top-act-ico").innerHTML = ICO_REFRESH;
       $("btn-top-action").title = "刷新";
     }
     closeOverlays();
-    if (name === "hive") renderHivePage();
+    if(name==="home") station.home(); else station.stats();
+    if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "apihub") renderApiHubPage();
     if (name === "agents") renderAgentsPage();
@@ -472,7 +473,8 @@
     renderInspectorSession();
     enhanceSelects();
 
-    if (!state.activeConvId && state.boot.conversations.length) {
+    if (state.view==="home") setView("home");
+    if (state.view==="chat" && !state.activeConvId && state.boot.conversations.length) {
       await selectConversation(state.boot.conversations[0].id);
     }
   }
@@ -828,6 +830,7 @@
     paintStreamSlot();
     const data = await api(`/api/conversations/${convId}/messages`);
     state.activeConv = data.conversation || null;
+    station.stats();
     state.messages = data.messages || [];
     state.artifacts = data.artifacts || [];
     state.pendingApprovals = data.pending_approvals || [];
@@ -883,13 +886,18 @@
       const rb = $("sky-reply-box");
       rb.classList.remove("hidden"); rb.textContent = "正在看屏思考与执行…";
     }
-    await api(`/api/conversations/${state.activeConvId}/send`, {
+    const sent = await api(`/api/conversations/${state.activeConvId}/send`, {
       method: "POST",
       body: JSON.stringify({
         content, agent_id: state.selectedAgentId, channel_id: state.selectedChannelId,
         attach_screen: Boolean(opts.attachScreen || state.attachScreen),
       }),
     });
+    if (sent.error) {
+      if (!inp.value) inp.value = content;
+      toast(sent.error);
+      await selectConversation(state.activeConvId, false);
+    }
     refreshConversations();
   }
 
@@ -980,45 +988,13 @@
     $("model-sheet").classList.remove("hidden");
   }
 
-  // ── Dedicated Hive View & "拉一个群" Bottom Sheet ──
-  function renderHivePage() {
-    const ready = (state.boot?.agents || []).filter(isHealthy);
-    $("hive-device-meta").textContent = `1 台设备 · ${ready.length} 个就绪 Agent`;
-    const wrap = $("hive-hex-wrap");
-    wrap.innerHTML = `
-      <div class="hex-node-ring"><div class="hex-node"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div></div>
-      ${ready.map((a) => `<div class="hex-node-ring"><div class="hex-node" title="${esc(a.name)}">${agentAvatarHtml(a, 34)}</div></div>`).join("")}
-    `;
-    const hist = (state.boot?.conversations || []).filter((c) => (c.title || "").includes("蜂巢"));
-    const hc = $("hive-history-card");
-    hc.innerHTML = hist.length
-      ? hist.map((c) => `
-          <div class="group-row no-ico clickable" data-open-conv="${c.id}">
-            <div class="row-body"><div class="row-title">${esc(c.title)}</div><div class="row-sub">${fmtTime(c.updated_at)}</div></div>
-            <span class="chev">›</span>
-          </div>`).join("")
-      : '<div class="group-row no-ico"><div class="row-sub">还没有一起做过事，点上方「拉一个群」开启多 Agent 协作。</div></div>';
-    hc.querySelectorAll("[data-open-conv]").forEach((el) => {
-      el.onclick = () => { setView("chat"); selectConversation(el.dataset.openConv); };
-    });
-  }
-
-  function openHiveSheet() {
-    const hc = $("hive-checks");
-    hc.innerHTML = "";
-    for (const a of (state.boot?.agents || []).filter(isHealthy)) {
-      const b = document.createElement("button");
-      b.className = "eng-pill active";
-      b.dataset.hiveId = a.id;
-      b.textContent = a.name;
-      b.onclick = () => b.classList.toggle("active");
-      hc.appendChild(b);
-    }
-    const ws = (state.boot?.settings?.default_workspace || "workspace").split(/[\\/]/).filter(Boolean).pop() || "workspace";
-    $("hive-ws-pill").textContent = ws;
-    $("hive-sheet").classList.remove("hidden");
-    setTimeout(() => $("hive-goal").focus(), 100);
-  }
+  const hive = window.createHiveView({
+    $, api, esc, state, isHealthy, toast, openDialog, refresh: refreshConversations,
+    openConversation(id) { setView("chat"); selectConversation(id); },
+    manage() { setView("agents"); },
+  });
+  const station=window.createStation({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast});
+  function openHiveSheet() { hive.sheet(); }
 
   // ── TTS (Pipecat-Style Streamed Sentence Queue) & Skydive v2 ──
   function setSkyOrbState(mode, label) {
@@ -1199,6 +1175,7 @@
   function renderApiHubPage() {
     renderAccountUI(state.boot?.account);
     updateRouteUI();
+    station.stats();queueMicrotask(station.filter);
     const wrap = $("hub-channels-wrap");
     wrap.innerHTML = "";
     for (const c of state.boot?.channels || []) {
@@ -1315,7 +1292,7 @@
       { title: "Developer Hub · AI 快速生图", sub: "打开极光旧梦 / Krea2 / Qwen 生图工坊", run: () => window.open("http://127.0.0.1:8000/studio/image/", "_blank") },
       { title: "Developer Hub · AI 视频编导", sub: "打开分镜剧本与漫剧视频编导", run: () => window.open("http://127.0.0.1:8000/studio/director/", "_blank") },
       { title: "Skydive 实时语音看屏", sub: "远程指点电脑 + 流式逐句语音", run: () => setView("skydive") },
-      { title: "蜂巢 · 拉一个群", sub: "多 Agent 分工或各想各的", run: () => { setView("hive"); openHiveSheet(); } },
+      { title: "蜂巢 · 派发任务", sub: "多 Agent 分工或各想各的", run: () => { setView("hive"); openHiveSheet(); } },
       { title: "Agent 中心 & 官方 DSH 桥接", sub: "管理本机 CLI 与 DSH 守护进程", run: () => setView("agents") },
       { title: "定时自动化（DSH Schedules）", sub: "管理每天或间隔自动运行的任务", run: () => { setView("features"); openFeatureSubpage("schedules"); } },
       { title: "切换深浅主题", sub: "在晨雾蓝与深海石板间切换", run: () => saveSetting({ theme: state.boot?.settings?.theme === "midnight" ? "mist_blue" : "midnight" }) },
@@ -1775,10 +1752,10 @@
   };
   $("drawer-backdrop").onclick = closeOverlays;
   $("btn-back").onclick = () => setView("chat");
-  $("btn-brand-home").onclick = () => setView("chat");
+  $("btn-brand-home").onclick = () => setView("home");
   $("btn-inspector-toggle").onclick = () => toggleInspector();
 
-  document.querySelectorAll(".sb-nav-btn").forEach((b) => { b.onclick = () => setView(b.dataset.nav); });
+  document.querySelectorAll(".sb-nav-btn").forEach((b) => { b.onclick = () => {setView(b.dataset.nav); if(b.dataset.nav==="chat" && !state.activeConvId && state.boot?.conversations?.length) selectConversation(state.boot.conversations[0].id);}; });
   $("btn-nav-features").onclick = () => setView("features");
   $("btn-nav-settings").onclick = $("btn-nav-host").onclick = () => setView("settings");
   $("btn-set-go-agents").onclick = () => setView("agents");
@@ -1811,6 +1788,7 @@
 
   $("btn-top-action").onclick = () => {
     if (state.view === "chat") setView("skydive");
+    else if (state.view === "home") bootstrap();
     else if (state.view === "hive") openHiveSheet();
     else if (state.view === "agents") { renderAgentsPage(); toast("已刷新 Agent 状态"); }
     else if (state.view === "settings") api("/api/account?refresh=1").then((acc) => { state.boot.account = acc; renderSettingsPage(); toast("已刷新账号与余额", "ok"); });
@@ -2116,17 +2094,6 @@
       c.classList.add("active"); state.hiveMode = c.dataset.hiveMode;
     };
   });
-  $("btn-run-hive").onclick = async () => {
-    const goal = $("hive-goal").value.trim(); if (!goal) return;
-    const ids = Array.from(document.querySelectorAll("#hive-checks .eng-pill.active")).map((b) => b.dataset.hiveId);
-    const r = await api("/api/hive/run", {
-      method: "POST", body: JSON.stringify({ goal, agent_ids: ids, mode: state.hiveMode }),
-    });
-    $("hive-goal").value = ""; $("hive-sheet").classList.add("hidden");
-    setView("chat"); await selectConversation(r.conversation.id); await refreshConversations();
-    toast("蜂巢多 Agent 协同已启动", "ok");
-  };
-
   $("btn-toggle-channels").onclick = () => setView("apihub");
   $("btn-toggle-custom").onclick = () => $("custom-drawer").classList.toggle("hidden");
   $("btn-new-ch").onclick = () => {

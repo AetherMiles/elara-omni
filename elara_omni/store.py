@@ -53,6 +53,18 @@ class OmniStore:
         with self._lock, self._conn() as c:
             c.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS hive_recipes (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, method TEXT NOT NULL,
+                    version INTEGER NOT NULL, origin TEXT NOT NULL, score INTEGER,
+                    uses INTEGER NOT NULL DEFAULT 0, passed INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL, UNIQUE(name, version)
+                );
+                CREATE TABLE IF NOT EXISTS hive_runs (
+                    conv_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1
+                );
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -179,8 +191,127 @@ class OmniStore:
         with self._lock, self._conn() as c:
             c.execute(f"UPDATE conversations SET {', '.join(fields)} WHERE id=?", vals)
 
+    def hive_recipes(self) -> list[dict[str, Any]]:
+        with self._lock, self._conn() as c:
+            return [
+                dict(r)
+                for r in c.execute("""SELECT * FROM hive_recipes ORDER BY rowid DESC LIMIT 100""")
+            ]
+
+    def save_recipe(self, cid: str, name: str, method: str) -> dict[str, Any]:
+        name = name.strip()
+        method = method.strip()
+        if not name or len(name) > 40 or not method or len(method) > 1200:
+            raise ValueError("请填写 1 至 40 字的技能名及 1 至 1200 字的步骤")
+        with self._lock, self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT snapshot FROM hive_runs WHERE conv_id=?", (cid,)).fetchone()
+            if not row:
+                raise ValueError("协作记录不存在")
+            mission = json.loads(row["snapshot"])
+            if mission["status"] not in ("done", "partial"):
+                raise ValueError("请先完成任务并检查交付")
+            last = c.execute(
+                "SELECT * FROM hive_recipes WHERE name=? ORDER BY version DESC LIMIT 1", (name,)
+            ).fetchone()
+            if last and last["method"] == method:
+                return dict(last)
+            version = last["version"] + 1 if last else 1
+            rid = uuid.uuid4().hex
+            c.execute(
+                """INSERT INTO hive_recipes(id,name,method,version,origin,score,created_at)
+                VALUES(?,?,?,?,?,?,?)""",
+                (rid, name, method, version, cid, mission.get("audit", {}).get("score"), _now()),
+            )
+            return dict(c.execute("SELECT * FROM hive_recipes WHERE id=?", (rid,)).fetchone())
+
+    def delete_recipe(self, rid: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("DELETE FROM hive_recipes WHERE id=?", (rid,))
+
+    def get_recipe(self, rid: str) -> dict[str, Any]:
+        with self._lock, self._conn() as c:
+            row = c.execute("SELECT * FROM hive_recipes WHERE id=?", (rid,)).fetchone()
+            if not row:
+                raise ValueError("技能已删除，请重新选择")
+            return dict(row)
+
+    def record_recipe(self, rid: str, passed: bool) -> None:
+        with self._lock, self._conn() as c:
+            c.execute(
+                "UPDATE hive_recipes SET uses=uses+1, passed=passed+? WHERE id=?",
+                (int(passed), rid),
+            )
+
+    def save_hive(self, mission: dict[str, Any]) -> None:
+        """Persist only state transitions. A deleted conversation must stay deleted."""
+        with self._lock, self._conn() as c:
+            cid = mission["id"]
+            c.execute(
+                """INSERT INTO hive_runs (conv_id, status, snapshot)
+                   SELECT id, ?, ? FROM conversations WHERE id=?
+                   ON CONFLICT(conv_id) DO UPDATE SET
+                   status=excluded.status, snapshot=excluded.snapshot, revision=revision+1""",
+                (mission["status"], json.dumps(mission, ensure_ascii=False), cid),
+            )
+            c.execute(
+                "UPDATE conversations SET status=?, unread=?, updated_at=? WHERE id=?",
+                (
+                    "running" if mission["status"] == "running" else "idle",
+                    int(mission["status"] != "running"),
+                    _now(),
+                    cid,
+                ),
+            )
+
+    def hive_dashboard(self, selected: str = "", revision: str = "") -> dict[str, Any]:
+        with self._lock, self._conn() as c:
+            recent = [
+                dict(row)
+                for row in c.execute(
+                    """SELECT conv_id AS id, title, h.status, created_at FROM hive_runs h
+                   JOIN conversations ON conversations.id=h.conv_id
+                   ORDER BY h.status='running' DESC, h.rowid DESC LIMIT 30"""
+                )
+            ]
+            if not selected and recent:
+                selected = recent[0]["id"]
+            row = c.execute(
+                "SELECT revision, snapshot FROM hive_runs WHERE conv_id=?", (selected,)
+            ).fetchone()
+            key = f"{selected}:{row['revision']}" if row else ""
+            result: dict[str, Any] = {"recent": recent, "revision": key}
+            if not row or revision != key:
+                result["mission"] = json.loads(row["snapshot"]) if row else None
+            return result
+
+    def recover_hives(self) -> None:
+        """Only invoked by the host after binding its listening socket. Never replay prompts."""
+        with self._lock, self._conn() as c:
+            for row in c.execute(
+                "SELECT snapshot FROM hive_runs WHERE status='running'"
+            ).fetchall():
+                mission = json.loads(row["snapshot"])
+                mission.update(
+                    phase="finished",
+                    status="interrupted",
+                    note="主机重启，未完成的成员可单独重新派活。",
+                )
+                for member in mission["members"]:
+                    if member["status"] in ("queued", "running"):
+                        member["status"] = "interrupted"
+                c.execute(
+                    "UPDATE hive_runs SET status='interrupted', snapshot=?, "
+                    "revision=revision+1 WHERE conv_id=?",
+                    (json.dumps(mission, ensure_ascii=False), mission["id"]),
+                )
+                c.execute(
+                    "UPDATE conversations SET status='idle', unread=1 WHERE id=?", (mission["id"],)
+                )
+
     def delete_conversation(self, conv_id: str) -> None:
         with self._lock, self._conn() as c:
+            c.execute("DELETE FROM hive_runs WHERE conv_id=?", (conv_id,))
             c.execute("DELETE FROM messages WHERE conv_id=?", (conv_id,))
             c.execute("DELETE FROM artifacts WHERE conv_id=?", (conv_id,))
             c.execute("DELETE FROM conversations WHERE id=?", (conv_id,))

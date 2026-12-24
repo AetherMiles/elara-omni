@@ -5,11 +5,6 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version (e.g. 0.9.1)"
-        required: false
-        default: "0.9.1"
 
 permissions:
   contents: write
@@ -39,6 +34,17 @@ jobs:
           npx cap add android
           python3 - <<'PY'
           from pathlib import Path
+          import json, re
+          version = json.loads(Path("package.json").read_text())["version"]
+          major, minor, patch = map(int, version.split("."))
+          code = major*1000000 + minor*1000 + patch
+          gradle = Path("android/app/build.gradle")
+          text = gradle.read_text()
+          text, c = re.subn(r"versionCode\s+\d+", f"versionCode {code}", text)
+          text, n = re.subn(r'versionName\s+"[^"]+"', f'versionName "{version}"', text)
+          assert c == n == 1
+          gradle.write_text(text)
+
           p = Path("android/app/src/main/AndroidManifest.xml")
           txt = p.read_text(encoding="utf-8")
           if 'usesCleartextTraffic' not in txt:
@@ -62,15 +68,17 @@ jobs:
       - name: Prepare Release Artifacts & OTA latest.json
         id: meta
         run: |
-          VER="${{ github.event.inputs.version }}"
-          if [ -z "$VER" ]; then
-            VER="${GITHUB_REF_NAME#v}"
+          VER=$(node -p "require('./mobile_app/package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$VER" ]]; then
+            echo "Tag and Android version disagree"
+            exit 1
           fi
           mkdir -p release_out
           APK_NAME="ELARA-Omni-v${VER}.apk"
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
+          (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：官方账号额度/API/本地免费三模式切换 + Skydive 实时语音看屏 + UI-TARS 视觉定位 + 多 Agent 蜂巢'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：总指挥、独立工作区、任务树、模型验收和版本化协作技能'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact
@@ -88,3 +96,4 @@ jobs:
           files: |
             release_out/*.apk
             release_out/latest.json
+            release_out/SHA256SUMS

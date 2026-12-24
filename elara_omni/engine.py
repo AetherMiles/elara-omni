@@ -133,8 +133,10 @@ class OmniEngine:
         channels = self.channels.list_channels()
 
         if route == "local_free":
-            ollama_ch = ch if ch.kind == "ollama" else next(
-                (c for c in channels if c.kind == "ollama"), None
+            ollama_ch = (
+                ch
+                if ch.kind == "ollama"
+                else next((c for c in channels if c.kind == "ollama"), None)
             )
             if ollama_ch is not None:
                 return ollama_ch, {}, "local_free"
@@ -389,6 +391,17 @@ class OmniEngine:
         self.store.update_conversation(conv_id, status="idle")
         self.bus.publish(conv_id, {"type": "status", "conv_id": conv_id, "status": "idle"})
 
+    def external_args(self, agent_id: str, channel: ModelChannel, route: str) -> list[str]:
+        """Use the same DSH account selection for chat and Hive workers."""
+        extra_a: list[str] = []
+        if agent_id == "dsh" and route == "deepseek_account" and self.account.is_signed_in():
+            self.account.sync_to_dsh_credentials(api_keys={})
+            p_yml = self.account.dsh_account_patch_path(channel.model or "deepseek-flash")
+            extra_a = ["--patch", str(p_yml)]
+        elif agent_id == "dsh" and channel.api_key.strip():
+            self.account.sync_to_dsh_credentials(api_keys=channel.shared_env_vars())
+        return extra_a
+
     def send_message_async(
         self,
         conv_id: str,
@@ -402,35 +415,52 @@ class OmniEngine:
         if not conv:
             raise ValueError(f"对话不存在：{conv_id}")
         s = self.settings.get()
-        chosen_agent = agent_id or conv.get("agent_id") or s.default_agent or "elara"
-        if conv.get("title") in ("新对话", "") and user_text.strip():
-            self.store.update_conversation(
-                conv_id, title=user_text.strip()[:32], agent_id=chosen_agent
-            )
-        elif chosen_agent != conv.get("agent_id"):
-            self.store.update_conversation(conv_id, agent_id=chosen_agent)
-
-        user_msg = self.store.add_message(conv_id, "user", user_text.strip())
-        self.store.update_conversation(conv_id, status="running", unread=0)
-        self.bus.publish(conv_id, {"type": "user_message", "conv_id": conv_id, "message": user_msg})
-        self.bus.publish(conv_id, {"type": "status", "conv_id": conv_id, "status": "running"})
-
-        abort_ev = threading.Event()
         with self._lock:
+            if conv_id in self._aborts:
+                raise ValueError("该对话仍有任务在执行，请等待结束后再发送")
+            abort_ev = threading.Event()
             self._aborts[conv_id] = abort_ev
+        try:
+            chosen_agent = agent_id or conv.get("agent_id") or s.default_agent or "elara"
+            if conv.get("title") in ("新对话", "") and user_text.strip():
+                self.store.update_conversation(
+                    conv_id, title=user_text.strip()[:32], agent_id=chosen_agent
+                )
+            elif chosen_agent != conv.get("agent_id"):
+                self.store.update_conversation(conv_id, agent_id=chosen_agent)
 
-        ch = (
-            next((c for c in self.channels.list_channels() if c.id == channel_id), None)
-            if channel_id
-            else None
-        ) or self.channels.get_active()
-        workspace = conv.get("workspace") or s.default_workspace
+            user_msg = self.store.add_message(conv_id, "user", user_text.strip())
+            self.store.update_conversation(conv_id, status="running", unread=0)
+            self.bus.publish(
+                conv_id, {"type": "user_message", "conv_id": conv_id, "message": user_msg}
+            )
+            self.bus.publish(conv_id, {"type": "status", "conv_id": conv_id, "status": "running"})
 
-        threading.Thread(
-            target=self._run_conversation_worker,
-            args=(conv_id, user_text.strip(), chosen_agent, ch, workspace, abort_ev, attach_screen),
-            daemon=True,
-        ).start()
+            ch = (
+                next((c for c in self.channels.list_channels() if c.id == channel_id), None)
+                if channel_id
+                else None
+            ) or self.channels.get_active()
+            workspace = conv.get("workspace") or s.default_workspace
+
+            threading.Thread(
+                target=self._run_conversation_worker,
+                args=(
+                    conv_id,
+                    user_text.strip(),
+                    chosen_agent,
+                    ch,
+                    workspace,
+                    abort_ev,
+                    attach_screen,
+                ),
+                daemon=True,
+            ).start()
+        except Exception:
+            with self._lock:
+                self._aborts.pop(conv_id, None)
+            self.store.update_conversation(conv_id, status="idle")
+            raise
         return user_msg
 
     def _run_conversation_worker(
@@ -472,18 +502,7 @@ class OmniEngine:
                     )
 
                 eff_ch, _eff_hdrs, eff_route = self.resolve_effective_channel(ch)
-                extra_a: list[str] = []
-                if (
-                    agent_id == "dsh"
-                    and eff_route == "deepseek_account"
-                    and self.account.is_signed_in()
-                ):
-                    self.account.sync_to_dsh_credentials(api_keys={})
-                    p_yml = self.account.dsh_account_patch_path(eff_ch.model or "deepseek-flash")
-                    extra_a = ["--patch", str(p_yml)]
-                elif agent_id == "dsh" and eff_ch.api_key.strip():
-                    self.account.sync_to_dsh_credentials(api_keys=eff_ch.shared_env_vars())
-
+                extra_a = self.external_args(agent_id, eff_ch, eff_route)
                 ok, out = self.hub.run_external_agent(
                     agent_id,
                     user_text,
@@ -828,106 +847,11 @@ class OmniEngine:
         agent_ids: list[str],
         workspace: str = "",
         mode: str = "divide",
+        roles: dict[str, str] | None = None,
+        dual: bool = False,
+        source: str = "",
+        recipe_id: str = "",
     ) -> dict[str, Any]:
-        """Spawn a multi-agent Hive mission (`divide` = 分工做, `parallel` = 各想各的)."""
-        picked = [a for a in agent_ids if a] or ["elara"]
-        mode_lbl = "分工做" if mode == "divide" else "各想各的"
-        conv = self.store.create_conversation(
-            title=f"蜂巢 · {goal[:22]}",
-            agent_id="elara",
-            workspace=workspace or self.settings.get().default_workspace,
-        )
-        cid = conv["id"]
-        self.store.add_message(
-            cid,
-            "user",
-            f"[蜂巢模式：{mode_lbl} · 成员：{', '.join(picked)}]\n{goal}",
-        )
-        self.store.update_conversation(cid, status="running")
+        from elara_omni.hive import start_mission
 
-        def _worker() -> None:
-            ch = self.channels.get_active()
-            extra_hdrs = self.extra_headers_for_channel(ch)
-            ws = Path(conv.get("workspace") or Path.home())
-            abort_ev = threading.Event()
-            results: list[tuple[str, str]] = []
-
-            if mode == "divide":
-                sub_roles = (
-                    "任务拆解与核心架构",
-                    "具体实现与步骤清单",
-                    "风险核查与体验精修",
-                )
-            else:
-                sub_roles = (
-                    "独立方案 A（稳健工程视角）",
-                    "独立方案 B（极简效率视角）",
-                    "独立方案 C（创新体验视角）",
-                )
-
-            def _run_member(aid: str, idx: int) -> tuple[str, str]:
-                desc = self.hub.get_descriptor(aid)
-                name = desc.name if desc else aid
-                self.bus.publish(
-                    cid,
-                    {
-                        "type": "step_start",
-                        "conv_id": cid,
-                        "badge": f"● 蜂巢 [{name}]（{mode_lbl}）处理中…",
-                    },
-                )
-                if aid != "elara" and desc and not desc.builtin:
-                    ok, out = self.hub.run_external_agent(
-                        aid, goal, ws, ch, on_chunk=lambda _c: None, abort_event=abort_ev
-                    )
-                    return name, (out if ok else f"（未就绪/失败：{out[:140]}）")
-                role = sub_roles[idx % len(sub_roles)]
-                prompt_sys = (
-                    f"你是 ELARA 蜂巢成员「{role}」（协作模式：{mode_lbl}）。"
-                    "请聚焦你的职责，输出简洁、直接可执行的中文结论。"
-                )
-                res = call_channel(
-                    ch,
-                    prompt_sys,
-                    [{"role": "user", "content": goal}],
-                    [],
-                    extra_headers=extra_hdrs,
-                )
-                return f"{name} · {role}", (res.text or res.error)
-
-            members = picked if len(picked) > 1 else ["elara", "elara"]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(members))) as pool:
-                futs = [pool.submit(_run_member, aid, i) for i, aid in enumerate(members)]
-                for f in futs:
-                    results.append(f.result())
-
-            combined = "\n\n".join(f"### {nm}\n{txt}" for nm, txt in results)
-            if mode == "parallel" and len(results) >= 2:
-                synth = call_channel(
-                    ch,
-                    "你是蜂巢主持人，请综合多位成员的独立方案，提炼出一条最优综合结论。",
-                    [{"role": "user", "content": f"原目标：{goal}\n\n{combined}"}],
-                    [],
-                    extra_headers=extra_hdrs,
-                )
-                if synth.text:
-                    combined = f"### 综合结论\n{synth.text}\n\n---\n\n{combined}"
-
-            self.store.add_message(
-                cid,
-                "assistant",
-                combined,
-                steps=[
-                    {
-                        "tool": "hive",
-                        "badge": f"● 蜂巢（{mode_lbl}）{len(results)} 成员完成",
-                        "ok": True,
-                        "summary": "",
-                    }
-                ],
-            )
-            self.store.update_conversation(cid, status="idle", unread=1)
-            self.bus.publish(cid, {"type": "done", "conv_id": cid, "status": "idle"})
-
-        threading.Thread(target=_worker, daemon=True).start()
-        return conv
+        return start_mission(self, goal, agent_ids, workspace, mode, roles, dual, source, recipe_id)

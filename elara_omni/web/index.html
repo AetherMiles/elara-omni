@@ -9,6 +9,8 @@
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
   <link rel="stylesheet" href="/styles.css?v=0.9.0" />
+  <link rel="stylesheet" href="/hive.css?v=10" />
+  <link rel="stylesheet" href="/station.css?v=10" />
 </head>
 <body data-theme="mist_blue">
   <div class="app-shell">
@@ -29,7 +31,8 @@
 
       <!-- Linear / DSH Go Single-Column Clean Nav -->
       <nav class="sb-nav">
-        <button class="sb-nav-btn active" data-nav="chat">
+        <button class="sb-nav-btn active" data-nav="home"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>工作台</button>
+        <button class="sb-nav-btn" data-nav="chat">
           <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>对话
         </button>
         <button class="sb-nav-btn" data-nav="hive">
@@ -117,13 +120,37 @@
       </header>
 
       <!-- ══ VIEW 1: CHAT ══ -->
-      <section id="view-chat" class="view-pane">
+      <section id="view-home" class="view-pane hidden">
+        <div class="scroll-view"><div class="page-wrap">
+          <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
+          <div class="st-sky">
+            <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
+            <small>ELARA　/　OMNI　 ·　 0.10</small>
+            <h2>今天想和团队做什么？</h2>
+            <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
+            <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
+            <button id="st-send">组建团队 ↗</button></div>
+          </div>
+          <div class="st-metrics">
+            <button id="st-team"><span>就绪成员</span><b id="st-count">—</b><small id="st-agents"></small></button>
+            <button id="st-work"><span>蜂巢运行中</span><b id="st-live">—</b><small>进入可视化总部 ↗</small></button>
+            <button id="st-billing"><span>模型路由</span><b id="st-model">—</b><small id="st-model-id"></small></button>
+            <button id="st-approval"><span>待我审批</span><b id="st-approvals">—</b><small>查看请求 ↗</small></button>
+          </div>
+          <div class="st-columns">
+            <article><header class="st-head"><h3>最近对话</h3><button id="st-chat">＋ 新对话</button></header><div id="st-activity"></div></article>
+            <article><header class="st-head"><h3>团队任务</h3><button id="st-skills-link"><span id="st-skills">—</span> 个技能版本 ↗</button></header><div id="st-feed"></div></article>
+          </div>
+        </div></div>
+      </section>
+      <section id="view-chat" class="view-pane hidden">
+        <div class="st-toolbar"><b id="st-title">新对话</b><button id="st-route"></button><button id="st-transfer" title="带入输入框中的草稿">转给蜂巢 ↗</button></div>
         <div id="messages-scroll" class="messages-scroll">
           <div class="chat-column">
             <div id="empty-hero" class="empty-hero">
               <img src="/elara-icon.png" class="hero-logo" alt="ELARA" />
-              <h1>你好，我是 ELARA Omni</h1>
-              <p>日常问答 · 联网核验 · 电脑视觉操控 · 多 Agent 蜂巢协作 · 自主进化</p>
+              <h1>从一个问题开始</h1>
+              <p>直接发送给当前助手，或将草稿转给蜂巢分工。</p>
               <div class="starter-grid">
                 <button class="starter-card" data-prompt="打开 Edge 浏览器并帮我查一下今天最新的 AI 技术动态">
                   <div class="starter-title">打开软件 &amp; 联网检索</div>
@@ -191,26 +218,45 @@
         </div>
       </section>
 
-      <!-- ══ VIEW 2: HIVE (蜂巢 — Exact DSH Go Screenshots 5 & 6) ══ -->
+      <!-- ══ VIEW 2: HIVE ══ -->
       <section id="view-hive" class="view-pane hidden">
         <div class="scroll-view">
           <div class="page-wrap">
-            <h1 class="page-title">蜂巢</h1>
-            <p id="hive-device-meta" class="page-subtitle">1 台设备 · 1 个就绪 Agent</p>
-
-            <div class="group-card">
-              <div class="hive-canvas">
-                <div id="hive-hex-wrap" class="hive-hex-wrap"></div>
-                <span class="tag-pill" style="margin-bottom:18px;">本机</span>
-                <div style="font-size:17px;font-weight:700;margin-bottom:6px;">多 Agent 蜂巢协同</div>
-                <div class="row-sub" style="max-width:320px;margin-bottom:18px;">
-                  拉几个 Agent 进一个群，说说想做成什么，选择「分工做」或「各想各的」，它们自己协同交付。
-                </div>
-                <button id="btn-open-hive-sheet" class="act-pill primary" style="height:38px;padding:0 22px;">拉一个群</button>
+            <header class="hv-row">
+              <div><h1 class="page-title">蜂巢总部</h1><p id="hive-device-meta"></p></div>
+              <button id="btn-open-hive-sheet" class="act-pill primary">＋ 派任务</button>
+            </header>
+            <div id="hv-alert" role="status" hidden></div>
+            <div class="hv-row hv-tools">
+              <div class="hv-switch">
+                <button id="hv-lobby" aria-pressed="true">全景</button>
+                <button id="hv-patrol" aria-pressed="false">巡查</button>
+                <button id="hv-list" aria-pressed="false">列表</button>
               </div>
+              <button id="hv-manage" data-hv="manage">＋ 添加成员</button>
+              <button id="hv-team">就绪团队</button>
+              <button id="hv-refresh">↻ 刷新</button>
             </div>
-
-            <div class="section-eyebrow">最近蜂巢协同</div>
+            <div id="hv-job"></div>
+            <div id="cr-room"></div>
+            <section id="cr-panel" hidden>
+              <header class="hv-row"><h2>任务树</h2><button id="cr-save">＋ 提炼技能</button></header>
+              <p id="cr-method"></p>
+              <div id="cr-tree" aria-label="任务依赖关系"></div>
+              <div id="cr-audit"></div>
+            </section>
+            <div class="hv-layout">
+              <div class="hv-room">
+                <div class="hv-window" aria-hidden="true"><i></i><i></i><i></i></div>
+                <div id="hv-floor"></div>
+              </div>
+              <aside class="hv-panel">
+                <div class="hv-row"><h2 id="hv-title">成员详情</h2><button id="hv-expand">展开全部</button></div>
+                <div id="hv-people"></div>
+              </aside>
+            </div>
+            <div id="hv-result"></div>
+            <h2 class="hv-section">协作记录</h2>
             <div id="hive-history-card" class="group-card"></div>
           </div>
         </div>
@@ -295,10 +341,10 @@
       <section id="view-apihub" class="view-pane hidden">
         <div class="scroll-view">
           <div class="page-wrap">
-            <h1 class="page-title">统一 API 与模型中心</h1>
-            <p class="page-subtitle">一键切换「官方账号额度（免 Key）/ API Key / 本地免费 Ollama」，所有 Agent 统一共享</p>
+            <h1 class="page-title">模型中心</h1><b id="st-channel"></b>
+            <p class="page-subtitle">选择主机模型路由。外部工具还可能使用各自的登录和额度。</p>
 
-            <div class="section-eyebrow">计费与模型路由模式（随时一键切换）</div>
+            <div class="section-eyebrow">模型路由</div>
             <div id="hub-route-grid" class="route-mode-grid">
               <button type="button" class="route-card active" data-route="deepseek_account">
                 <div class="route-card-top">
@@ -323,7 +369,7 @@
               </button>
             </div>
 
-            <div class="section-eyebrow">方式一：DeepSeek 官方账号一键直连（免填 Key · 优先用账号赠金与余额）</div>
+            <div class="section-eyebrow">官方账户</div>
             <div class="group-card">
               <div class="group-row" style="padding:14px 16px;">
                 <div id="hub-acc-avatar" class="account-avatar">DS</div>
@@ -338,9 +384,10 @@
             </div>
 
             <div class="section-eyebrow" style="display:flex;justify-content:space-between;align-items:center;">
-              <span>方式二：统一 API 密钥库（支持全主流厂商与本地 Ollama）</span>
+              <span>模型渠道</span>
               <button id="btn-hub-add-ch" class="act-pill soft" style="height:26px;font-size:12px;">+ 自定义渠道</button>
             </div>
+            <div class="st-toolbar"><input class="clean-input" type="search" placeholder="搜索渠道、模型或服务地址" id="st-search"><span id="st-found"></span></div>
             <div id="hub-channels-wrap"></div>
 
             <div id="hub-custom-card" class="group-card pad hidden">
@@ -955,15 +1002,29 @@
     </div>
   </div>
 
-  <!-- ── Hive "拉一个群" Bottom Sheet (Exact DSH Go Screenshot 5!) ── -->
+  <!-- ── Hive "派发任务" Bottom Sheet (Exact DSH Go Screenshot 5!) ── -->
+  <dialog id="cr-dialog">
+    <h2>提炼协作技能</h2><p>仅保存你确认的通用步骤。同名方法修改后生成新版本，旧版仍可选择。</p>
+    <input class="clean-input" id="cr-name" placeholder="技能名" maxlength="40">
+    <textarea class="clean-input" id="cr-instructions" rows="7" maxlength="1200" placeholder="去掉敏感信息，写下可复用的方法"></textarea>
+    <p id="cr-warning" role="alert"></p>
+    <button id="cr-close" class="act-pill neutral">取消</button>
+    <button id="cr-confirm" class="act-pill primary">确认保存</button>
+  </dialog>
   <div id="hive-sheet" class="sheet-backdrop hidden">
     <div class="sheet-panel">
       <div class="sheet-handle"></div>
-      <div class="sheet-title">拉一个群</div>
-      <textarea id="hive-goal" class="clean-input" rows="3" placeholder="想做成什么？"></textarea>
-
-      <div class="section-eyebrow">怎么做</div>
+      <div class="sheet-title">派发任务</div>
+      <textarea id="hive-goal" maxlength="12000" class="clean-input" rows="3" placeholder="想做成什么？"></textarea>
+      <details id="hv-lessons"><summary>技能与经验 · <span id="cr-chosen"></span></summary>
+        <input type="search" id="cr-query" class="clean-input" placeholder="筛选方法、版本或经验">
+        <div id="cr-options"></div></details>
+      <div class="section-eyebrow">协作方式</div>
       <div class="hive-mode-grid">
+        <button class="hive-mode-card" data-hive-mode="command">
+          <svg width="72" height="32" viewBox="0 0 72 32"><path d="M36 6V17M12 27V17H60V27M36 17V27" stroke="#6889d3" stroke-width="2" fill="none"/><g fill="#5f82cf"><circle cx="36" cy="6" r="6"/><circle cx="12" cy="27" r="5"/><circle cx="36" cy="27" r="5"/><circle cx="60" cy="27" r="5"/></g></svg>
+          <h4>总指挥</h4><p>选人、拆解与验收</p>
+        </button>
         <button class="hive-mode-card active" data-hive-mode="divide">
           <svg width="72" height="32" viewBox="0 0 72 32" fill="none">
             <polygon points="12,6 20,10 20,22 12,26 4,22 4,10" stroke="#4C63B6" stroke-width="1.6" fill="#E4EAFC"/>
@@ -987,14 +1048,18 @@
         </button>
       </div>
 
-      <div class="section-eyebrow" style="padding-top:4px;">叫上谁</div>
+      <div class="section-eyebrow" style="padding-top:4px;">候选成员 · 只授权勾选的工具</div>
       <div id="hive-checks" class="h-scroll-row" style="margin-bottom:12px;"></div>
 
-      <div class="section-eyebrow" style="padding-top:4px;">在哪个文件夹</div>
-      <div id="hive-ws-pill" class="tag-pill" style="margin-bottom:16px;height:28px;padding:0 12px;">workspace</div>
-
+      <label id="hv-dual-wrap" hidden><input id="hv-dual" type="checkbox"> ELARA 分饰两个角色，分别调用模型</label>
+      <div id="hv-roles"></div>
+      <p id="cr-cost" class="hv-tip"></p>
+      <label class="section-eyebrow" for="hv-source">独立工作区 · 可选导入</label>
+      <input id="hv-source" class="clean-input" placeholder="留空创建空目录，或输入具体项目绝对路径">
+      <p class="hv-tip">每个工位单独复制常见源码和文档，最多 64 MB 或 2500 个文件。请先移除敏感内容。总指挥会收到文件名。内置模型只处理文字，外部 CLI 可读写副本。独立目录不提供系统级沙箱。</p>
+      <div id="hive-ws-pill" hidden></div>
       <button id="btn-run-hive" class="act-pill primary" style="width:100%;height:42px;font-size:15px;">开始</button>
-      <div class="section-foot" style="text-align:center;">ELARA 先看怎么分，其他 Agent 协同认领，完成后自动汇总。</div>
+      <div class="section-foot" style="text-align:center;">生成的文件保留在本机，不自动写回源目录。</div>
     </div>
   </div>
 
@@ -1050,6 +1115,8 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
-  <script src="/app.js?v=0.9.0"></script>
+  <script src="/command.js?v=10"></script>
+  <script src="/hive.js?v=10"></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>

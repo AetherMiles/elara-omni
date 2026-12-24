@@ -55,7 +55,7 @@
     <div class="hero">
       <img src="elara-icon.png" style="width:74px;height:74px;border-radius:50%;object-fit:cover;border:3px solid rgba(79,70,229,0.4);box-shadow:0 10px 24px rgba(79,70,229,0.28);margin-bottom:8px;" alt="ELARA" />
       <h1>艾拉拉 · ELARA Omni</h1>
-      <div class="sub">手机遥控主机 · 多 Agent 蜂巢 · Skydive 实时看屏</div>
+      <div class="sub">移动工作台 · 总指挥调度 · 蜂巢任务树</div>
     </div>
 
     <div id="ota-card" class="card hidden">
@@ -80,20 +80,21 @@
     <div class="card">
       <div class="row">
         <div class="title">🖥 已保存主机</div>
-        <span id="app-ver" class="desc">App v0.9.1</span>
+        <span id="app-ver" class="desc">App v0.10.0</span>
       </div>
       <div id="hosts-list"></div>
     </div>
   </div>
 
   <script>
-    const APP_VERSION = "0.9.1";
+    const APP_VERSION = "0.10.0";
     const $ = (id) => document.getElementById(id);
     const loadHosts = () => { try { return JSON.parse(localStorage.getItem("elara_hosts") || "[]"); } catch { return []; } };
     const saveHosts = (list) => localStorage.setItem("elara_hosts", JSON.stringify(list));
 
     function parseHostUrl(raw) {
       const u = new URL(raw.trim());
+      if(!["http:","https:"].includes(u.protocol)) throw Error("Invalid host");
       const token = u.searchParams.get("token") || "";
       const origin = `${u.protocol}//${u.host}`;
       return { origin, token, fullUrl: token ? `${origin}/?token=${encodeURIComponent(token)}` : origin };
@@ -104,7 +105,8 @@
         const res = await fetch(`${origin}/api/version/check`, { headers: token ? { "X-Elara-Token": token } : {} });
         if (!res.ok) return;
         const data = await res.json();
-        if (data.has_update && data.apk_url) {
+        const parts = v => String(v).split(".").slice(0,3).reduce((sum,n)=>sum*1000+Number(n),0);
+        if (parts(data.latest_version)>parts(APP_VERSION) && data.apk_url?.startsWith("https://")) {
           $("ota-card").classList.remove("hidden");
           $("ota-ver").textContent = `v${data.latest_version}`;
           $("ota-notes").textContent = data.notes || "包含最新功能与修复";
@@ -143,7 +145,9 @@
       for (const h of hosts) {
         const div = document.createElement("div");
         div.className = "host-item";
-        div.innerHTML = `<div style="min-width:0;"><div class="title">${h.name}</div><div class="desc">${h.origin}</div></div><button class="btn-ghost">进入</button>`;
+        div.innerHTML = `<div style="min-width:0;"><div class="title"></div><div class="desc"></div></div><button class="btn-ghost">进入</button>`;
+        div.querySelector(".title").textContent=h.name;
+        div.querySelector(".desc").textContent=h.origin;
         div.querySelector("button").onclick = () => connectTo(h.fullUrl, h.name);
         box.appendChild(div);
       }

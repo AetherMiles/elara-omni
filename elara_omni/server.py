@@ -113,6 +113,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/index.html",
                 "/styles.css",
                 "/app.js",
+                "/hive.js",
+                "/command.js",
+                "/station.css",
+                "/hive.css",
                 "/manifest.json",
                 "/elara-icon.png",
             ):
@@ -171,6 +175,26 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if not self._check_auth(parsed):
                 self._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
+                return
+
+            if path == "/api/hive/recipes":
+                self._send_json(
+                    {
+                        "recipes": engine.store.hive_recipes(),
+                        "lessons": engine.evolution.list_lessons(),
+                    }
+                )
+                return
+
+            if path == "/api/hive/dashboard":
+                from elara_omni.hive import ROLES
+
+                data = engine.store.hive_dashboard(
+                    qs.get("id", [""])[0], qs.get("revision", [""])[0]
+                )
+                data["roles"] = ROLES
+                data["active"] = [a["agent_id"] for a in engine.hub.active_runs_snapshot()]
+                self._send_json(data)
                 return
 
             if path == "/api/bootstrap":
@@ -598,13 +622,17 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 if not txt:
                     self._send_json({"error": "消息不能为空"}, status=400)
                     return
-                msg = engine.send_message_async(
-                    cid,
-                    txt,
-                    agent_id=str(body.get("agent_id") or "") or None,
-                    channel_id=str(body.get("channel_id") or "") or None,
-                    attach_screen=bool(body.get("attach_screen", False)),
-                )
+                try:
+                    msg = engine.send_message_async(
+                        cid,
+                        txt,
+                        agent_id=str(body.get("agent_id") or "") or None,
+                        channel_id=str(body.get("channel_id") or "") or None,
+                        attach_screen=bool(body.get("attach_screen", False)),
+                    )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=409)
+                    return
                 self._send_json({"message": msg})
                 return
 
@@ -749,18 +777,34 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json({"agent": asdict(desc), "agents": engine.hub.list_agents_status()})
                 return
 
+            if path == "/api/hive/recipes":
+                try:
+                    saved_recipe = engine.store.save_recipe(
+                        str(body.get("id") or ""),
+                        str(body.get("name") or ""),
+                        str(body.get("method") or ""),
+                    )
+                    self._send_json({"recipe": saved_recipe})
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
             if path == "/api/hive/run":
                 goal = str(body.get("goal") or "").strip()
-                agents = [str(a) for a in (body.get("agent_ids") or ["elara"])]
-                if not goal:
-                    self._send_json({"error": "请输入蜂巢协作目标"}, status=400)
+                try:
+                    conv = engine.run_hive_async(
+                        goal,
+                        body.get("agent_ids", ["elara"]),
+                        workspace=str(body.get("workspace") or ""),
+                        mode=str(body.get("mode") or "divide"),
+                        roles=body.get("roles"),
+                        dual=body.get("dual") is True,
+                        source=str(body.get("source") or ""),
+                        recipe_id=str(body.get("recipe_id") or ""),
+                    )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
                     return
-                conv = engine.run_hive_async(
-                    goal,
-                    agents,
-                    workspace=str(body.get("workspace") or ""),
-                    mode=str(body.get("mode") or "divide"),
-                )
                 self._send_json({"conversation": conv})
                 return
 
@@ -861,6 +905,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 engine.store.delete_plan(path.split("/")[3])
                 self._send_json({"plans": engine.store.list_plans()})
                 return
+            if path.startswith("/api/hive/recipes/"):
+                engine.store.delete_recipe(path.split("/")[-1])
+                self._send_json({"ok": True})
+                return
             if path.startswith("/api/skills/"):
                 engine.store.delete_skill(path.split("/")[3])
                 self._send_json({"skills": engine.store.list_skills()})
@@ -891,6 +939,7 @@ def main() -> int:
 
     engine = OmniEngine()
     httpd = ThreadingHTTPServer((args.host, args.port), _make_handler(engine, args.port))
+    engine.store.recover_hives()
     lan = get_lan_ip()
     tok = engine.settings.get().pairing_token
     print(f"[ELARA Omni v{VERSION}] Host running:")

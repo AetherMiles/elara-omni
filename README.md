@@ -1,6 +1,8 @@
-# ELARA Omni (v0.9.1)
+# ELARA Omni (v0.10.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
+
+进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
 
 ## 五大核心能力
 1. **三模式计费与模型路由 + 统一 API 中心**：
@@ -15,7 +17,7 @@
 4. **3 层自主进化引擎 + 顶流零闪烁交互**：轨迹记忆、避坑反思经验、一键技能结晶（Lv/XP）、`memory.md` + `mem0` 结构化事实记忆；晨雾蓝 / 深海石板双主题（与桌面工作台双向换肤同步）、零闪烁 rAF 流式排版、全站 Radix 悬浮下拉菜单、Sonner 轻提示与 `Ctrl+K` / `Ctrl+N` / `Ctrl+/` 快捷键。
 5. **手机扫码直连 + Android APK 自动构建与 OTA 推送更新**：
    - 本地零依赖生成离线配对二维码，同 Wi-Fi 或 Tailscale 手机扫码秒连；
-   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.9.1.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.9.1) 与 `latest.json` 应用内 OTA 更新清单。
+   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.10.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.10.0) 与 `latest.json` 应用内 OTA 更新清单。
 
 ## 快速启动
 ```powershell

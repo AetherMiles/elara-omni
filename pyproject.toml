@@ -1,6 +1,6 @@
 [project]
 name = "elara-omni"
-version = "0.1.0"
+version = "0.10.0"
 description = "ELARA Omni — Cross-Platform Self-Evolving Multi-Agent ACP Hub, Visual CUA & Remote Mobile Host"
 readme = "README.md"
 requires-python = ">=3.12"

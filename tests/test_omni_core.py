@@ -93,9 +93,7 @@ class OmniCoreTests(unittest.TestCase):
                 "title": "Python 技巧",
                 "mapping": {
                     "n1": {
-                        "message": {
-                            "fragments": [{"type": "REQUEST", "content": "怎么用 pathlib"}]
-                        }
+                        "message": {"fragments": [{"type": "REQUEST", "content": "怎么用 pathlib"}]}
                     },
                     "n2": {
                         "message": {
@@ -149,9 +147,25 @@ class OmniCoreTests(unittest.TestCase):
         t = threading.Thread(target=httpd.serve_forever, daemon=True)
         t.start()
         try:
-            for p in ("/", "/styles.css", "/app.js", "/vendor/marked.min.js", "/api/health"):
+            for p in (
+                "/",
+                "/styles.css",
+                "/app.js",
+                "/hive.js",
+                "/hive.css",
+                "/command.js",
+                "/station.css",
+                "/api/hive/recipes",
+                "/api/hive/dashboard",
+                "/vendor/marked.min.js",
+                "/api/health",
+            ):
                 r = urllib.request.urlopen(f"http://127.0.0.1:{port}{p}", timeout=5)
                 self.assertEqual(r.status, 200)
+                if p == "/api/hive/dashboard":
+                    board = json.loads(r.read().decode("utf-8"))
+                    self.assertIn("recent", board)
+                    self.assertIn("divide", board["roles"])
                 if p == "/api/health":
                     obj = json.loads(r.read().decode("utf-8"))
                     self.assertEqual(obj["version"], VERSION)

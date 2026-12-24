@@ -150,9 +150,7 @@ def _build_cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     ]
     cur_path = env.get("PATH", "")
     missing = [
-        d
-        for d in prefix_dirs
-        if d and Path(d).exists() and d.lower() not in cur_path.lower()
+        d for d in prefix_dirs if d and Path(d).exists() and d.lower() not in cur_path.lower()
     ]
     if missing:
         env["PATH"] = ";".join(missing) + ";" + cur_path
@@ -431,6 +429,14 @@ class AcpAgentHub:
             else:
                 cmd.append(part.replace("{prompt}", prompt))
         env = _build_cli_env(channel.shared_env_vars())
+        for key in (
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+        ):
+            env.pop(key, None)
 
         collected: list[str] = []
         try:
@@ -443,16 +449,39 @@ class AcpAgentHub:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             assert proc.stdout is not None
-            for raw_line in proc.stdout:
+            finished = threading.Event()
+
+            def cancel_silent_process() -> None:
+                # readline may block indefinitely when a CLI waits for interactive input.
+                while not finished.wait(0.2):
+                    if abort_event.is_set():
+                        if proc.poll() is None:
+                            proc.terminate()
+                        return
+
+            watcher = threading.Thread(target=cancel_silent_process, daemon=True)
+            watcher.start()
+            try:
+                with proc.stdout:
+                    for raw_line in proc.stdout:
+                        if abort_event.is_set():
+                            break
+                        line = _decode_output(raw_line)
+                        if line.lstrip().startswith(
+                            ("[llm-deepseek-account]", "[deepseek-account]")
+                        ):
+                            continue
+                        collected.append(line)
+                        on_chunk(line)
+                rc = proc.wait(timeout=10)
                 if abort_event.is_set():
-                    proc.terminate()
                     return False, "".join(collected) + "\n⏹ 已中止外部 Agent。"
-                line = _decode_output(raw_line)
-                if line.lstrip().startswith(("[llm-deepseek-account]", "[deepseek-account]")):
-                    continue
-                collected.append(line)
-                on_chunk(line)
-            rc = proc.wait(timeout=10)
-            return rc == 0, "".join(collected).strip()
+                return rc == 0, "".join(collected).strip()
+            finally:
+                finished.set()
+                watcher.join(timeout=1)
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
         except Exception as exc:  # noqa: BLE001
             return False, f"启动 {desc.name} 失败：{exc}"
