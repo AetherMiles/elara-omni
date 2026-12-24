@@ -1,0 +1,13 @@
+{
+  "appId": "ai.elara.omni",
+  "appName": "ELARA Omni",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true,
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

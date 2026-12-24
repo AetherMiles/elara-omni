@@ -1,0 +1,87 @@
+name: Build Android APK & OTA Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.3.0)"
+        required: false
+        default: "0.3.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install Capacitor & generate Android project
+        working-directory: mobile_app
+        run: |
+          npm install
+          npx cap add android
+          # Allow LAN / Tailscale HTTP Host connections & microphone permission
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          sed -i 's/<manifest/<manifest xmlns:tools="http:\/\/schemas.android.com\/tools"/' "$MANIFEST"
+          grep -q "RECORD_AUDIO" "$MANIFEST" || sed -i '/INTERNET/a \    <uses-permission android:name="android.permission.RECORD_AUDIO" />' "$MANIFEST"
+          npx cap sync android
+
+      - name: Assemble Android APK
+        working-directory: mobile_app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare Release Artifacts & OTA latest.json
+        id: meta
+        run: |
+          VER="${{ github.event.inputs.version }}"
+          if [ -z "$VER" ]; then
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          mkdir -p release_out
+          APK_NAME="ELARA-Omni-v${VER}.apk"
+          cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
+          cat > release_out/latest.json <<EOF
+          {
+            "version": "${VER}",
+            "apk_url": "${APK_URL}",
+            "notes": "ELARA Omni v${VER}：Skydive 实时语音看屏 + 多 Agent ACP 蜂巢 + 3层自主进化 + 手机远程操控"
+          }
+          EOF
+          echo "ver=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: elara-omni-apk
+          path: release_out/*
+
+      - name: Publish GitHub Release (OTA Push Source)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.ver }}
+          name: ELARA Omni v${{ steps.meta.outputs.ver }}
+          files: |
+            release_out/*.apk
+            release_out/latest.json

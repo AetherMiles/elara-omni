@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from elara_omni.acp_hub import AcpAgentHub
-from elara_omni.config import MEMORY_FILE, ChannelStore, ModelChannel, SettingsStore
+from elara_omni.config import ChannelStore, ModelChannel, SettingsStore
+from elara_omni.evolution import EvolutionEngine
 from elara_omni.providers import call_channel
+from elara_omni.skydive import SkydiveController
 from elara_omni.store import OmniStore
 from elara_omni.tools import (
     McpManager,
@@ -63,6 +65,7 @@ class OmniEngine:
         self.channels = ChannelStore()
         self.settings = SettingsStore()
         self.store = OmniStore()
+        self.evolution = EvolutionEngine()
         self.registry = build_omni_registry()
         self.mcp = McpManager()
         self.hub = AcpAgentHub()
@@ -73,8 +76,23 @@ class OmniEngine:
         self._pending_approvals: dict[str, dict[str, Any]] = {}
         self._session_auto: set[str] = set()
         self._tool_states: dict[str, dict[str, Any]] = {}
+        self.skydive = SkydiveController(on_emergency_stop=self.emergency_stop_all)
 
-    def _build_general_system_prompt(self, workspace: str, ch: ModelChannel) -> str:
+    def emergency_stop_all(self, reason: str = "用户触发急停") -> None:
+        with self._lock:
+            conv_ids = list(self._aborts.keys())
+            for ev in self._aborts.values():
+                ev.set()
+            for item in list(self._pending_approvals.values()):
+                item["decision"] = "deny"
+                item["event"].set()
+        for cid in conv_ids:
+            self.store.update_conversation(cid, status="idle")
+        self.bus.publish("__global__", {"type": "emergency_stop", "reason": reason})
+
+    def _build_general_system_prompt(
+        self, workspace: str, ch: ModelChannel, *, user_goal: str = ""
+    ) -> str:
         ws_note = ""
         if workspace:
             wp = Path(workspace)
@@ -84,13 +102,16 @@ class OmniEngine:
                     raw_r = cand.read_text(encoding="utf-8", errors="ignore")[:1000]
                     ws_note = f"\n[当前工作区规范 {fname}]\n{raw_r}"
                     break
-        mem_note = ""
-        if MEMORY_FILE.exists():
-            mem_txt = MEMORY_FILE.read_text(encoding="utf-8", errors="ignore").strip()
-            if mem_txt:
-                mem_note = f"\n[用户长期偏好记忆]\n{mem_txt[:800]}"
+        mem_txt = self.evolution.get_memory().strip()
+        mem_note = f"\n[用户长期记忆]\n{mem_txt[:800]}" if mem_txt else ""
+        lessons = self.evolution.relevant_lessons(user_goal or "全局", limit=5)
+        lesson_note = (
+            "\n[过往纠偏避坑经验（务必遵守）]\n" + "\n".join(f"- {ls}" for ls in lessons)
+            if lessons
+            else ""
+        )
         vision_hint = (
-            "支持视觉识图：需要操控图形界面时先调 capture_screen，再用 gui_action 精准操作并复核。"
+            "支持视觉识图：如已附带实时屏幕画面直接观察回答或行动，否则需要时调 capture_screen。"
             if ch.supports_vision
             else "当前为纯文本通道：优先使用命令行/API/软件启动器。"
         )
@@ -108,7 +129,7 @@ class OmniEngine:
             "4. 安装或管理软件：先查目录 + winget search/show + web_search 核验官方包，"
             "再用 winget install --location 安装并核验结果。\n"
             "5. 多条只读查询可同轮并发调用工具；回答简洁有条理，先给关键结论与验证结果。"
-            f"{mem_note}{ws_note}"
+            f"{lesson_note}{mem_note}{ws_note}"
         )
 
     def list_pending_approvals(self, conv_id: str = "") -> list[dict[str, Any]]:
@@ -158,6 +179,7 @@ class OmniEngine:
         *,
         agent_id: str | None = None,
         channel_id: str | None = None,
+        attach_screen: bool = False,
     ) -> dict[str, Any]:
         conv = self.store.get_conversation(conv_id)
         if not conv:
@@ -189,7 +211,7 @@ class OmniEngine:
 
         threading.Thread(
             target=self._run_conversation_worker,
-            args=(conv_id, user_text.strip(), chosen_agent, ch, workspace, abort_ev),
+            args=(conv_id, user_text.strip(), chosen_agent, ch, workspace, abort_ev, attach_screen),
             daemon=True,
         ).start()
         return user_msg
@@ -202,7 +224,9 @@ class OmniEngine:
         ch: ModelChannel,
         workspace: str,
         abort_ev: threading.Event,
+        attach_screen: bool = False,
     ) -> None:
+        t_start = time.monotonic()
         run_id = f"run_{uuid.uuid4().hex[:8]}"
         task_id = self.store.create_task(
             f"[{agent_id}] {user_text[:40]}", agent_id=agent_id, conv_id=conv_id
@@ -250,7 +274,13 @@ class OmniEngine:
                 self.store.update_task(task_id, status="done" if ok else "error", output=final_text)
             else:
                 final_text, steps_log = self._run_builtin_elara(
-                    conv_id, ch, workspace, abort_ev, task_id
+                    conv_id,
+                    ch,
+                    workspace,
+                    abort_ev,
+                    task_id,
+                    user_goal=user_text,
+                    attach_screen=attach_screen,
                 )
 
             asst_msg = self.store.add_message(
@@ -258,7 +288,15 @@ class OmniEngine:
                 "assistant",
                 final_text or "（已完成）",
                 steps=steps_log,
-                meta={"agent_id": agent_id, "model": ch.model},
+                meta={"agent_id": agent_id, "model": ch.model, "goal": user_text[:200]},
+            )
+            self.evolution.record_trace(
+                conv_id=conv_id,
+                agent_id=agent_id,
+                goal=user_text,
+                steps=steps_log,
+                ok=not final_text.startswith("❌"),
+                elapsed_ms=int((time.monotonic() - t_start) * 1000),
             )
             self.store.update_conversation(conv_id, status="idle", unread=1)
             self.bus.publish(
@@ -347,6 +385,9 @@ class OmniEngine:
         workspace: str,
         abort_ev: threading.Event,
         task_id: str,
+        *,
+        user_goal: str = "",
+        attach_screen: bool = False,
     ) -> tuple[str, list[dict[str, Any]]]:
         if ch.kind != "ollama" and not ch.api_key.strip():
             msg = (
@@ -363,9 +404,29 @@ class OmniEngine:
             if m["role"] in ("user", "assistant")
         ]
         s = self.settings.get()
-        sys_prompt = self._build_general_system_prompt(workspace, ch)
-        schemas = self.registry.schemas()
         state = self._tool_states.setdefault(conv_id, {})
+        if (
+            attach_screen
+            and s.computer_control_enabled
+            and history
+            and history[-1]["role"] == "user"
+        ):
+            b64, fr = self.skydive.latest_b64()
+            if fr is not None:
+                state["last_elements"] = fr.elements
+                el_hint = "\n".join(
+                    f"  [{el.index}] {el.control_type} '{el.name}' @ ({el.x},{el.y})"
+                    for el in fr.elements[:24]
+                )
+                history[-1]["content"] = (
+                    f"{history[-1]['content']}\n\n"
+                    f"[Skydive 实时画面上下文 · 前台窗口：{fr.window_title} · "
+                    f"分辨率 {fr.screen_w}x{fr.screen_h}]\n{el_hint}"
+                )
+                if b64 and ch.supports_vision:
+                    history[-1]["images"] = [b64]
+        sys_prompt = self._build_general_system_prompt(workspace, ch, user_goal=user_goal)
+        schemas = self.registry.schemas()
         ctx = ToolContext(
             cwd=Path(workspace) if workspace and Path(workspace).exists() else Path.home(),
             abort_event=abort_ev,
@@ -473,9 +534,7 @@ class OmniEngine:
                 sp = self.registry.get(name)
                 return sp is not None and sp.risk == "safe"
 
-            all_safe = len(resp.tool_calls) > 1 and all(
-                _is_safe(tc.name) for tc in resp.tool_calls
-            )
+            all_safe = len(resp.tool_calls) > 1 and all(_is_safe(tc.name) for tc in resp.tool_calls)
             if all_safe:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                     for fut in [pool.submit(_exec_one, tc) for tc in resp.tool_calls]:

@@ -12,6 +12,11 @@
     streamText: "",
     streamSteps: [],
     editingChannelId: "",
+    skyWatching: false,
+    skyTimer: null,
+    skyListening: false,
+    recognizer: null,
+    ttsAudio: null,
     token: new URLSearchParams(location.search).get("token") || localStorage.getItem("elara_token") || "",
   };
   if (state.token) localStorage.setItem("elara_token", state.token);
@@ -37,22 +42,144 @@
 
   function setView(name) {
     state.view = name;
-    for (const v of ["chat", "agents", "features", "settings"]) {
+    for (const v of ["chat", "skydive", "agents", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
     $("btn-back").classList.toggle("hidden", name === "chat");
     const titles = {
       chat: ["ELARA Omni", "全能多 Agent · 电脑管控 · 持续进化"],
+      skydive: ["Skydive 实时语音看屏", "全双工打断 · 桌面同步预览 · Esc+Esc 急停"],
       agents: ["Agent 与蜂巢中心", "统一模型渠道 · ACP 引擎一键安装与并发调度"],
-      features: ["全部功能", "对话详情 · 产物 · 终端 · 技能 · 图像与视频"],
-      settings: ["设置与远程主机", "手机配对直连 · 权限安全 · 外观与更新"],
+      features: ["全部功能", "对话详情 · 产物 · 终端 · 进化技能 · 图像与视频"],
+      settings: ["设置与远程主机", "离线扫码配对 · 权限安全 · OTA 推送更新"],
     };
     $("topbar-title").textContent = titles[name][0];
     $("topbar-sub").textContent = titles[name][1];
     closeDrawer();
+    if (name === "skydive") syncSkydiveStatus();
     if (name === "agents") renderAgentsPage();
     if (name === "features") renderFeatureTool("details");
     if (name === "settings") renderSettingsPage();
+  }
+
+  function stopTtsAudio() {
+    if (state.ttsAudio) {
+      try { state.ttsAudio.pause(); state.ttsAudio.currentTime = 0; } catch {}
+      state.ttsAudio = null;
+    }
+  }
+
+  async function speakText(text) {
+    stopTtsAudio();
+    if (!text || !text.trim()) return;
+    const headers = { "Content-Type": "application/json" };
+    if (state.token) headers["X-Elara-Token"] = state.token;
+    const voice = $("sky-voice-sel")?.value || "xiaoyi";
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: text.slice(0, 200), voice }),
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      state.ttsAudio = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } catch {}
+  }
+
+  function startVoiceListen({ forSkydive = false } = {}) {
+    stopTtsAudio(); // Instant full-duplex barge-in!
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      alert("当前浏览器不支持原生 Web Speech 语音识别（推荐 Edge / Chrome 或 Android APK）。");
+      return;
+    }
+    if (state.recognizer) {
+      try { state.recognizer.stop(); } catch {}
+      state.recognizer = null;
+      state.skyListening = false;
+      $("btn-sky-mic").textContent = "🎤 开始全双工语音对话";
+      $("btn-chat-mic").textContent = "🎤";
+      $("sky-voice-status").textContent = "已停止聆听";
+      return;
+    }
+    const rec = new SR();
+    rec.lang = "zh-CN";
+    rec.interimResults = true;
+    rec.continuous = forSkydive;
+    state.recognizer = rec;
+    state.skyListening = true;
+    if (forSkydive) {
+      $("btn-sky-mic").textContent = "⏹ 停止语音（说话自动打断播报）";
+      $("sky-voice-status").textContent = "🎤 正在全双工聆听…直接说出指令";
+    } else {
+      $("btn-chat-mic").textContent = "⏹";
+      $("composer-status").textContent = "🎤 正在聆听…";
+    }
+    rec.onresult = (ev) => {
+      stopTtsAudio(); // Barge-in as soon as user starts speaking
+      let finalTxt = "";
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) finalTxt += t;
+        else interim += t;
+      }
+      if (interim && forSkydive) $("sky-voice-status").textContent = `🎤 听到：${interim}`;
+      if (finalTxt.trim()) {
+        if (forSkydive) {
+          $("sky-voice-status").textContent = `⚡ 已发送：${finalTxt.trim()}`;
+          sendPrompt(finalTxt.trim(), { attachScreen: true, speakReply: $("chk-sky-tts").checked, showInSkydive: true });
+        } else {
+          $("composer-input").value = finalTxt.trim();
+          sendPrompt(finalTxt.trim());
+        }
+      }
+    };
+    rec.onerror = () => {
+      state.recognizer = null;
+      state.skyListening = false;
+      $("btn-sky-mic").textContent = "🎤 开始全双工语音对话";
+      $("btn-chat-mic").textContent = "🎤";
+    };
+    rec.onend = () => {
+      if (state.skyListening && forSkydive) {
+        try { rec.start(); } catch {}
+      } else {
+        state.recognizer = null;
+        state.skyListening = false;
+        $("btn-sky-mic").textContent = "🎤 开始全双工语音对话";
+        $("btn-chat-mic").textContent = "🎤";
+      }
+    };
+    rec.start();
+  }
+
+  async function syncSkydiveStatus() {
+    const st = await api("/api/skydive/status");
+    state.skyWatching = Boolean(st.watching);
+    $("btn-sky-watch").textContent = state.skyWatching ? "⏹ 停止看屏" : "👁 开启实时看屏";
+    if (st.window_title) {
+      $("sky-meta").textContent = `当前前台：${st.window_title} (${st.screen_w}×${st.screen_h} · ${st.element_count} 个控件)`;
+    }
+    if (state.skyWatching) startSkydivePoll();
+  }
+
+  function startSkydivePoll() {
+    if (state.skyTimer) clearInterval(state.skyTimer);
+    const pull = () => {
+      if (!state.skyWatching || state.view !== "skydive") return;
+      const tok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
+      const img = $("sky-screen-img");
+      img.onload = () => { img.classList.remove("hidden"); $("sky-screen-placeholder").classList.add("hidden"); };
+      img.src = `/api/skydive/screen.jpg?t=${Date.now()}${tok}`;
+    };
+    pull();
+    state.skyTimer = setInterval(pull, 1300);
   }
 
   async function bootstrap() {
@@ -164,11 +291,22 @@
         state.pendingApprovals = [];
         renderApprovals();
       } else if (ev.type === "done" || ev.type === "error") {
+        const doneMsg = ev.message;
         state.streamText = "";
         state.streamSteps = [];
         setRunningUI(false, "就绪");
+        if (doneMsg && doneMsg.content && state.view === "skydive") {
+          const rb = $("sky-reply-box");
+          rb.classList.remove("hidden");
+          rb.textContent = doneMsg.content;
+          if ($("chk-sky-tts").checked) speakText(doneMsg.content);
+        }
         selectConversation(state.activeConvId, false);
         refreshConversations();
+      } else if (ev.type === "emergency_stop") {
+        stopTtsAudio();
+        setRunningUI(false, "就绪");
+        $("sky-voice-status").textContent = `🛑 ${ev.reason || "已触发急停"}`;
       }
     };
     state.sse = es;
@@ -219,13 +357,21 @@
     $("empty-hero").classList.toggle("hidden", hasAny);
     const collapse = Boolean(state.boot?.settings?.collapse_process_on_done);
     let html = "";
-    for (const m of state.messages) {
+    for (let idx = 0; idx < state.messages.length; idx++) {
+      const m = state.messages[idx];
       let proc = "";
       if (m.steps && m.steps.length) {
         const lines = m.steps.map((s) => `<div class="step-line ${s.ok ? "ok" : "err"}">${esc(s.badge)} ${s.ms ? `(${s.ms}ms)` : ""}</div>`).join("");
         proc = `<details class="process-details" ${collapse ? "" : "open"}><summary>执行过程（${m.steps.length} 步）</summary>${lines}</details>`;
       }
-      html += `<div class="msg ${m.role}">${proc}<div class="msg-bubble">${esc(m.content)}</div></div>`;
+      const acts = m.role === "assistant"
+        ? `<div class="msg-actions">
+            <button class="msg-act-btn" data-evo-skill="${idx}">🧬 进化成技能</button>
+            <button class="msg-act-btn" data-evo-reflect="${idx}">👎 纠偏记经验</button>
+            <button class="msg-act-btn" data-speak-msg="${idx}">🔊 朗读</button>
+          </div>`
+        : "";
+      html += `<div class="msg ${m.role}">${proc}<div class="msg-bubble">${esc(m.content)}</div>${acts}</div>`;
     }
     if (state.streamSteps.length || state.streamText) {
       const lines = state.streamSteps.map((s) => `<div class="step-line ${s.ok ? "ok" : "err"}">${esc(s.badge)}</div>`).join("");
@@ -233,11 +379,46 @@
       html += `<div class="msg assistant">${proc}<div class="msg-bubble">${esc(state.streamText || "思考中…")}</div></div>`;
     }
     list.innerHTML = html;
+    list.querySelectorAll("[data-speak-msg]").forEach((b) => {
+      b.onclick = () => speakText(state.messages[Number(b.dataset.speakMsg)]?.content || "");
+    });
+    list.querySelectorAll("[data-evo-skill]").forEach((b) => {
+      b.onclick = async () => {
+        const m = state.messages[Number(b.dataset.evoSkill)];
+        const goal = m?.meta?.goal || state.messages[Math.max(0, Number(b.dataset.evoSkill) - 1)]?.content || "";
+        const name = prompt("为这条进化技能起个简短名称：", goal.slice(0, 20));
+        if (!name) return;
+        const r = await api("/api/evolution/crystallize", {
+          method: "POST",
+          body: JSON.stringify({ name, goal, steps: m?.steps || [] }),
+        });
+        state.boot.skills = r.skills;
+        state.boot.evolution = r.evolution;
+        $("evo-badge").textContent = `Lv.${r.evolution.level} ${r.evolution.rank} · ${r.evolution.xp} XP`;
+        alert(`🧬 进化成功！已沉淀为永久技能「${r.skill.name}」（+45 XP）`);
+      };
+    });
+    list.querySelectorAll("[data-evo-reflect]").forEach((b) => {
+      b.onclick = async () => {
+        const m = state.messages[Number(b.dataset.evoReflect)];
+        const goal = m?.meta?.goal || state.messages[Math.max(0, Number(b.dataset.evoReflect) - 1)]?.content || "";
+        const fb = prompt("告诉 ELARA 哪里不对或下次应怎么做（将永久写入避坑经验）：");
+        if (!fb) return;
+        const r = await api("/api/evolution/reflect", {
+          method: "POST",
+          body: JSON.stringify({ goal, feedback: fb }),
+        });
+        state.boot.lessons = r.lessons;
+        state.boot.evolution = r.evolution;
+        $("evo-badge").textContent = `Lv.${r.evolution.level} ${r.evolution.rank} · ${r.evolution.xp} XP`;
+        alert("✅ 已记住这条避坑经验（+15 XP），后续所有任务自动生效！");
+      };
+    });
     const sc = $("messages-scroll");
     sc.scrollTop = sc.scrollHeight;
   }
 
-  async function sendPrompt(text) {
+  async function sendPrompt(text, opts = {}) {
     const content = (text || $("composer-input").value).trim();
     if (!content) return;
     $("composer-input").value = "";
@@ -248,17 +429,24 @@
       });
       await selectConversation(created.conversation.id);
     }
+    const attachScreen = Boolean(opts.attachScreen || $("chk-attach-screen")?.checked);
     state.streamText = "";
     state.streamSteps = [];
     state.messages.push({ role: "user", content, steps: [] });
     renderMessages();
     setRunningUI(true, "running");
+    if (opts.showInSkydive) {
+      const rb = $("sky-reply-box");
+      rb.classList.remove("hidden");
+      rb.textContent = "⚡ ELARA 正在看屏思考与执行…";
+    }
     await api(`/api/conversations/${state.activeConvId}/send`, {
       method: "POST",
       body: JSON.stringify({
         content,
         agent_id: $("composer-agent").value,
         channel_id: $("composer-channel").value,
+        attach_screen: attachScreen,
       }),
     });
     refreshConversations();
@@ -455,17 +643,40 @@
       return;
     }
     if (tool === "skills") {
-      const rows = (state.boot.skills || []).map((sk) => `
+      const evoData = await api("/api/evolution");
+      state.boot.evolution = evoData.stats;
+      state.boot.skills = evoData.skills;
+      const rows = (evoData.skills || []).map((sk) => `
         <div class="list-row">
           <div><div class="row-title">🧬 [Lv.${sk.level}] ${esc(sk.name)}</div><div class="row-sub">${esc(sk.description)}</div></div>
           <button class="btn-primary btn-sm" data-use-sk="${esc(sk.prompt_template)}">一键使用</button>
         </div>`).join("");
-      box.innerHTML = `<div class="card-title">🧬 自我进化技能库（Lv.${state.boot.evolution.level} · ${state.boot.evolution.xp} XP）</div><div class="stack-list">${rows}</div>`;
+      const lrows = (evoData.lessons || []).map((ls) => `
+        <div class="list-row">
+          <div><div class="row-title">💡 ${esc(ls.lesson)}</div><div class="row-sub">来源：${esc(ls.goal || "纠偏记录")}</div></div>
+          <button class="btn-ghost btn-sm" data-del-ls="${ls.id}">删除</button>
+        </div>`).join("");
+      box.innerHTML = `
+        <div class="card-title">🧬 3 层自主进化中心（Lv.${evoData.stats.level} ${esc(evoData.stats.rank)} · ${evoData.stats.xp} XP · ${evoData.stats.trace_count} 轨迹）</div>
+        <div class="card-desc">在任意对话回复下点「🧬 进化成技能」或「👎 纠偏记经验」，ELARA 会越用越聪明。</div>
+        <div class="stack-list">${rows}</div>
+        <div class="card-title" style="margin-top:14px;">💡 反思避坑经验（自动注入后续任务）</div>
+        <div class="stack-list">${lrows || "<div class='muted-text'>暂无纠偏经验，回复不满意时可一键纠偏记录。</div>"}</div>
+        <div class="card-title" style="margin-top:14px;">🧠 长期记忆（memory.md）</div>
+        <textarea id="evo-mem-area" class="mem-area">${esc(evoData.memory || "")}</textarea>
+        <div class="row-actions" style="margin-top:6px;"><button id="btn-save-mem" class="btn-primary btn-sm">💾 保存长期记忆</button></div>
+      `;
       box.querySelectorAll("[data-use-sk]").forEach((b) => b.onclick = () => {
-        setView("chat");
-        $("composer-input").value = b.dataset.useSk;
-        $("composer-input").focus();
+        setView("chat"); $("composer-input").value = b.dataset.useSk; $("composer-input").focus();
       });
+      box.querySelectorAll("[data-del-ls]").forEach((b) => b.onclick = async () => {
+        await api(`/api/lessons/${b.dataset.delLs}`, { method: "DELETE" });
+        renderFeatureTool("skills");
+      });
+      $("btn-save-mem").onclick = async () => {
+        await api("/api/memory", { method: "POST", body: JSON.stringify({ content: $("evo-mem-area").value }) });
+        alert("✅ 长期记忆已更新，后续所有会话自动生效！");
+      };
       return;
     }
     if (tool === "media") {
@@ -502,6 +713,8 @@
   // ── Settings Page ──
   function renderSettingsPage() {
     const s = state.boot.settings;
+    const tok = state.token ? `?token=${encodeURIComponent(state.token)}&t=${Date.now()}` : `?t=${Date.now()}`;
+    $("pair-qr-img").src = `/api/pair-qr.svg${tok}`;
     $("pair-url-code").textContent = state.boot.host.pair_url;
     $("set-perm").value = s.permission_mode;
     $("set-cua").checked = Boolean(s.computer_control_enabled);
@@ -509,6 +722,7 @@
     $("set-ws").value = s.default_workspace || "";
     $("set-theme").value = s.theme || "mist_blue";
     $("set-collapse").checked = Boolean(s.collapse_process_on_done);
+    $("set-ota-url").value = s.ota_manifest_url || "";
     $("about-ver").textContent = `ELARA Omni v${state.boot.version} · 本机地址 ${state.boot.host.lan_url}`;
   }
 
@@ -522,6 +736,34 @@
   $("btn-menu").onclick = () => { $("sidebar").classList.add("open"); $("drawer-backdrop").classList.remove("hidden"); };
   $("drawer-backdrop").onclick = closeDrawer;
   $("btn-back").onclick = () => setView("chat");
+  $("btn-top-skydive").onclick = () => setView("skydive");
+  $("btn-chat-mic").onclick = () => startVoiceListen({ forSkydive: false });
+  $("btn-sky-mic").onclick = () => startVoiceListen({ forSkydive: true });
+  $("btn-sky-watch").onclick = async () => {
+    const st = await api("/api/skydive/watch", { method: "POST", body: JSON.stringify({ enabled: !state.skyWatching }) });
+    state.skyWatching = Boolean(st.watching);
+    $("btn-sky-watch").textContent = state.skyWatching ? "⏹ 停止看屏" : "👁 开启实时看屏";
+    if (state.skyWatching) startSkydivePoll();
+    else if (state.skyTimer) { clearInterval(state.skyTimer); state.skyTimer = null; }
+  };
+  $("btn-sky-estop").onclick = async () => {
+    stopTtsAudio();
+    await api("/api/skydive/interrupt", { method: "POST", body: JSON.stringify({ reason: "点击 Skydive 红色急停按钮" }) });
+    $("sky-voice-status").textContent = "🛑 已紧急中止全部桌面操作";
+  };
+  $("btn-sky-send").onclick = () => {
+    const txt = $("sky-text-input").value.trim();
+    if (!txt) return;
+    $("sky-text-input").value = "";
+    sendPrompt(txt, { attachScreen: true, speakReply: $("chk-sky-tts").checked, showInSkydive: true });
+  };
+  $("sky-text-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("btn-sky-send").click(); }
+  });
+  $("btn-save-ota").onclick = async () => {
+    await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() });
+    $("update-msg").textContent = "✅ OTA 更新源已保存。";
+  };
   $("btn-nav-agents").onclick = $("btn-top-agents").onclick = () => setView("agents");
   $("btn-nav-features").onclick = $("btn-top-features").onclick = () => setView("features");
   $("btn-nav-settings").onclick = $("btn-top-settings").onclick = $("btn-nav-host").onclick = () => setView("settings");
@@ -623,9 +865,13 @@
   };
   $("btn-check-update").onclick = async () => {
     const r = await api("/api/version/check");
-    $("update-msg").textContent = r.has_update
-      ? `🎉 发现新版本 v${r.latest_version}：${r.notes}`
-      : `✅ 当前已是最新版本 v${r.current_version}（${r.notes}）`;
+    if (r.has_update && r.apk_url) {
+      $("update-msg").innerHTML = `🎉 发现新版本 <b>v${esc(r.latest_version)}</b>：${esc(r.notes)} <a class="btn-primary btn-sm" style="margin-left:8px;text-decoration:none;" href="${esc(r.apk_url)}" target="_blank">📲 下载最新 APK</a>`;
+    } else {
+      $("update-msg").textContent = r.has_update
+        ? `🎉 发现新版本 v${r.latest_version}：${r.notes}`
+        : `✅ 当前已是最新版本 v${r.current_version}（${r.notes}）`;
+    }
   };
   $("btn-auth-submit").onclick = async () => {
     state.token = $("auth-token-input").value.trim();

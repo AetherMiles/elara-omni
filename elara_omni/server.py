@@ -20,6 +20,8 @@ from elara_omni import BUILD_CHANNEL, VERSION
 from elara_omni.config import CHANNEL_PRESETS, get_lan_ip
 from elara_omni.engine import OmniEngine
 from elara_omni.providers import test_channel
+from elara_omni.qr_svg import qr_svg_bytes
+from elara_omni.skydive import synthesize_tts_mp3
 from elara_omni.tools import classify_shell_risk
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -137,8 +139,12 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "channel_presets": CHANNEL_PRESETS,
                         "agents": engine.hub.list_agents_status(),
                         "conversations": engine.store.list_conversations(),
-                        "evolution": engine.store.evolution_stats(),
+                        "evolution": engine.evolution.stats(),
                         "skills": engine.store.list_skills(),
+                        "lessons": engine.evolution.list_lessons(),
+                        "traces": engine.evolution.list_traces(limit=12),
+                        "memory": engine.evolution.get_memory(),
+                        "skydive": engine.skydive.status(),
                         "plans": engine.store.list_plans(),
                         "tasks": engine.store.list_tasks(),
                         "plugins": engine.registry.loaded_plugins,
@@ -242,6 +248,36 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
+            if path == "/api/pair-qr.svg":
+                s = engine.settings.get()
+                pair_url = f"http://{get_lan_ip()}:{port}/?token={s.pairing_token}"
+                self._send_bytes(qr_svg_bytes(pair_url), "image/svg+xml; charset=utf-8")
+                return
+
+            if path == "/api/skydive/status":
+                self._send_json(engine.skydive.status())
+                return
+
+            if path == "/api/skydive/screen.jpg":
+                jpg = engine.skydive.latest_jpeg_bytes()
+                if not jpg:
+                    self._send_json({"error": "当前窗口受隐私围栏保护或无法截屏"}, status=204)
+                    return
+                self._send_bytes(jpg, "image/jpeg", extra_headers={"Cache-Control": "no-store"})
+                return
+
+            if path == "/api/evolution":
+                self._send_json(
+                    {
+                        "stats": engine.evolution.stats(),
+                        "skills": engine.store.list_skills(),
+                        "lessons": engine.evolution.list_lessons(),
+                        "traces": engine.evolution.list_traces(limit=20),
+                        "memory": engine.evolution.get_memory(),
+                    }
+                )
+                return
+
             if path == "/api/version/check":
                 # OTA Update manifest check (for Phase 4 Android APK + Web Hot-Update)
                 s = engine.settings.get()
@@ -325,8 +361,65 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     txt,
                     agent_id=str(body.get("agent_id") or "") or None,
                     channel_id=str(body.get("channel_id") or "") or None,
+                    attach_screen=bool(body.get("attach_screen", False)),
                 )
                 self._send_json({"message": msg})
+                return
+
+            if path == "/api/skydive/watch":
+                st = engine.skydive.set_watching(bool(body.get("enabled", True)))
+                self._send_json(st)
+                return
+
+            if path == "/api/skydive/interrupt":
+                engine.emergency_stop_all(str(body.get("reason") or "Skydive 语音打断急停"))
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/tts":
+                audio = synthesize_tts_mp3(
+                    str(body.get("text") or ""),
+                    voice_key=str(body.get("voice") or "xiaoyi"),
+                )
+                if not audio:
+                    self._send_json({"error": "语音合成暂不可用"}, status=503)
+                    return
+                self._send_bytes(audio, "audio/mpeg", extra_headers={"Cache-Control": "no-store"})
+                return
+
+            if path == "/api/evolution/reflect":
+                item = engine.evolution.add_lesson(
+                    str(body.get("goal") or ""),
+                    str(body.get("feedback") or ""),
+                )
+                self._send_json(
+                    {
+                        "lesson": item,
+                        "lessons": engine.evolution.list_lessons(),
+                        "evolution": engine.evolution.stats(),
+                    }
+                )
+                return
+
+            if path == "/api/evolution/crystallize":
+                sk = engine.evolution.crystallize_skill(
+                    name=str(body.get("name") or ""),
+                    goal=str(body.get("goal") or ""),
+                    steps=list(body.get("steps") or []),
+                    description=str(body.get("description") or ""),
+                )
+                self._send_json(
+                    {
+                        "skill": sk,
+                        "skills": engine.store.list_skills(),
+                        "evolution": engine.evolution.stats(),
+                    }
+                )
+                return
+
+            if path == "/api/memory":
+                saved = engine.evolution.save_memory(str(body.get("content") or ""))
+                self._send_json({"memory": saved})
                 return
 
             if path.startswith("/api/conversations/") and path.endswith("/stop"):
@@ -497,6 +590,15 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if path.startswith("/api/skills/"):
                 engine.store.delete_skill(path.split("/")[3])
                 self._send_json({"skills": engine.store.list_skills()})
+                return
+            if path.startswith("/api/lessons/"):
+                engine.evolution.delete_lesson(path.split("/")[3])
+                self._send_json(
+                    {
+                        "lessons": engine.evolution.list_lessons(),
+                        "evolution": engine.evolution.stats(),
+                    }
+                )
                 return
             self._send_json({"error": "Not Found"}, status=404)
 

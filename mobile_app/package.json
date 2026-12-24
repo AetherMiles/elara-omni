@@ -1,0 +1,16 @@
+{
+  "name": "elara-omni-mobile",
+  "version": "0.3.0",
+  "private": true,
+  "description": "ELARA Omni Android Companion App (Capacitor + Live Host Hot-Update + OTA APK Push)",
+  "scripts": {
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

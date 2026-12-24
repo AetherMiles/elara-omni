@@ -69,6 +69,7 @@
           </div>
         </div>
         <div class="tb-right">
+          <button id="btn-top-skydive" class="pill-btn accent-pill">🎙 Skydive</button>
           <button id="btn-top-agents" class="pill-btn">🤖 Agent</button>
           <button id="btn-top-features" class="pill-btn">⊞ 功能</button>
           <button id="btn-top-settings" class="pill-btn">⚙ 设置</button>
@@ -116,12 +117,52 @@
           <div class="composer-meta">
             <select id="composer-agent" class="mini-select" title="选择执行引擎"></select>
             <select id="composer-channel" class="mini-select" title="选择共享模型渠道"></select>
+            <label class="chk-label" style="font-size:11.5px;"><input id="chk-attach-screen" type="checkbox" /> 👁 附带实时看屏</label>
             <span id="composer-status" class="composer-status">就绪</span>
           </div>
           <div class="composer-box">
+            <button id="btn-chat-mic" class="icon-btn" title="语音输入（支持自然打断）">🎤</button>
             <textarea id="composer-input" rows="1" placeholder="问我任何问题，或直接下达电脑操作/安装软件/编程任务…"></textarea>
             <button id="btn-send" class="btn-primary">发送</button>
             <button id="btn-stop" class="btn-danger hidden">⏹ 停止</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 1.5: Skydive Full-Duplex Voice + Live Screen Console (Phase 3) -->
+      <section id="view-skydive" class="view hidden">
+        <div class="page-scroll">
+          <div class="card highlight-card">
+            <div class="card-row">
+              <div>
+                <div class="card-title">🎙 Skydive 全双工语音 + 实时看屏操控</div>
+                <div id="sky-meta" class="card-desc">开启实时看屏后，边说话边让 ELARA 直接观察并操控你的 Windows 桌面（电脑/手机均可实时同步观看）。</div>
+              </div>
+              <div class="row-actions">
+                <button id="btn-sky-watch" class="btn-primary btn-sm">👁 开启实时看屏</button>
+                <button id="btn-sky-estop" class="btn-danger btn-sm">⏹ 急停 (Esc×2)</button>
+              </div>
+            </div>
+            <div class="sky-screen-box">
+              <img id="sky-screen-img" class="sky-screen-img hidden" alt="Windows 实时桌面预览" />
+              <div id="sky-screen-placeholder" class="sky-placeholder">点击「👁 开启实时看屏」即可实时预览桌面画面（遇密码/支付窗口自动隐私遮蔽）</div>
+            </div>
+            <div class="row-actions" style="margin-top:12px;">
+              <button id="btn-sky-mic" class="btn-primary">🎤 开始全双工语音对话</button>
+              <label class="chk-label"><input id="chk-sky-tts" type="checkbox" checked /> 🔊 晓伊语音播报</label>
+              <select id="sky-voice-sel" class="mini-select">
+                <option value="xiaoyi">🎵 晓伊（灵动甜美）</option>
+                <option value="xiaoxiao">🌸 晓晓（温柔自然）</option>
+                <option value="xiaobei">✨ 晓北（活泼亲切）</option>
+                <option value="yunxi">🎙 云希（清亮男声）</option>
+              </select>
+              <span id="sky-voice-status" class="muted-text">待命 · 说话会自动打断上一句播报</span>
+            </div>
+            <div class="inline-form">
+              <input id="sky-text-input" class="input-field" placeholder="也可直接打字下达带实时画面的指令（如：帮我点一下左边那个按钮 / 看看屏幕上的报错）…" />
+              <button id="btn-sky-send" class="btn-primary btn-sm">👁 看屏执行</button>
+            </div>
+            <div id="sky-reply-box" class="sky-reply-box hidden"></div>
           </div>
         </div>
       </section>
@@ -241,13 +282,16 @@
       <section id="view-settings" class="view hidden">
         <div class="page-scroll">
           <div class="card highlight-card">
-            <div class="card-title">📱 本机引擎 & 手机远程直连</div>
-            <div class="card-desc">手机连同一 Wi-Fi（或 Tailscale 异地组网），浏览器打开下方配对链接即可随时遥控电脑、审批命令；阶段 4 将直接打包成 Android APK 推送更新。</div>
-            <div class="pair-box">
-              <div><b>局域网配对链接：</b><code id="pair-url-code">-</code></div>
-              <div class="row-actions" style="margin-top:8px;">
-                <button id="btn-copy-pair" class="btn-primary btn-sm">📋 复制手机直连链接</button>
-                <button id="btn-rotate-token" class="btn-ghost btn-sm">🔄 重置配对码</button>
+            <div class="card-title">📱 本机引擎 & 手机端扫码直连（含 APK 打包支持）</div>
+            <div class="card-desc">手机连同一 Wi-Fi（或 Tailscale 异地组网），相机直接扫描下方离线二维码即可秒连本机引擎；也可使用 <code>mobile_app/</code> 云端编译的 Android APK 安装为独立 App。</div>
+            <div class="pair-flex">
+              <img id="pair-qr-img" class="qr-img" alt="手机扫码直连二维码" />
+              <div class="pair-box" style="flex:1;margin-top:0;">
+                <div><b>局域网配对链接：</b><code id="pair-url-code">-</code></div>
+                <div class="row-actions" style="margin-top:10px;">
+                  <button id="btn-copy-pair" class="btn-primary btn-sm">📋 复制手机直连链接</button>
+                  <button id="btn-rotate-token" class="btn-ghost btn-sm">🔄 重置配对码</button>
+                </div>
               </div>
             </div>
           </div>
@@ -298,12 +342,16 @@
           <div class="card">
             <div class="card-row">
               <div>
-                <div class="card-title">ℹ 关于 ELARA Omni</div>
-                <div id="about-ver" class="card-desc">版本 v0.2.0 · 支持后续 Android App OTA 检查更新</div>
+                <div class="card-title">ℹ 关于 ELARA Omni & OTA 推送更新</div>
+                <div id="about-ver" class="card-desc">版本 v0.3.0 · 支持 Android APK 云端构建与 App 内自动推送更新</div>
               </div>
-              <button id="btn-check-update" class="btn-ghost btn-sm">检查更新</button>
+              <button id="btn-check-update" class="btn-primary btn-sm">检查更新</button>
             </div>
-            <div id="update-msg" class="muted-text" style="margin-top:6px;"></div>
+            <div class="inline-form" style="margin-top:8px;">
+              <input id="set-ota-url" class="input-field" placeholder="可选：GitHub Release latest.json 地址（推送手机端更新）" />
+              <button id="btn-save-ota" class="btn-ghost btn-sm">保存源</button>
+            </div>
+            <div id="update-msg" class="muted-text" style="margin-top:8px;"></div>
           </div>
         </div>
       </section>
