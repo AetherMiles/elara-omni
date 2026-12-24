@@ -37,11 +37,20 @@ jobs:
         run: |
           npm install
           npx cap add android
-          # Allow LAN / Tailscale HTTP Host connections & microphone permission
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
-          sed -i 's/<manifest/<manifest xmlns:tools="http:\/\/schemas.android.com\/tools"/' "$MANIFEST"
-          grep -q "RECORD_AUDIO" "$MANIFEST" || sed -i '/INTERNET/a \    <uses-permission android:name="android.permission.RECORD_AUDIO" />' "$MANIFEST"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text(encoding="utf-8")
+          if 'usesCleartextTraffic' not in txt:
+              txt = txt.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+          if 'RECORD_AUDIO' not in txt:
+              txt = txt.replace(
+                  'android.permission.INTERNET" />',
+                  'android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
+                  1,
+              )
+          p.write_text(txt, encoding="utf-8")
+          PY
           npx cap sync android
 
       - name: Assemble Android APK
@@ -61,13 +70,7 @@ jobs:
           APK_NAME="ELARA-Omni-v${VER}.apk"
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          cat > release_out/latest.json <<EOF
-          {
-            "version": "${VER}",
-            "apk_url": "${APK_URL}",
-            "notes": "ELARA Omni v${VER}：Skydive 实时语音看屏 + 多 Agent ACP 蜂巢 + 3层自主进化 + 手机远程操控"
-          }
-          EOF
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：Skydive 实时语音看屏 + 多 Agent ACP 蜂巢 + 3 层自主进化 + 手机远程操控'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

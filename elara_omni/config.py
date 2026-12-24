@@ -391,7 +391,9 @@ class HostSettings:
     comfyui_url: str = "http://127.0.0.1:8188"
     devhub_url: str = "http://127.0.0.1:8000"
     pairing_token: str = field(default_factory=lambda: secrets.token_urlsafe(12))
-    ota_manifest_url: str = ""  # Optional GitHub Releases latest.json for Phase 4 APK OTA
+    ota_manifest_url: str = (
+        "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json"
+    )
 
 
 class SettingsStore:
