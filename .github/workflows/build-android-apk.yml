@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 0.3.0)"
+        description: "Release version (e.g. 0.9.1)"
         required: false
-        default: "0.3.0"
+        default: "0.9.1"
 
 permissions:
   contents: write
@@ -70,7 +70,7 @@ jobs:
           APK_NAME="ELARA-Omni-v${VER}.apk"
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：Skydive 实时语音看屏 + 多 Agent ACP 蜂巢 + 3 层自主进化 + 手机远程操控'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：官方账号额度/API/本地免费三模式切换 + Skydive 实时语音看屏 + UI-TARS 视觉定位 + 多 Agent 蜂巢'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

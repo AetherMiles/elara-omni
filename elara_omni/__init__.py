@@ -2,5 +2,5 @@
 
 from __future__ import annotations
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 BUILD_CHANNEL = "beta"
