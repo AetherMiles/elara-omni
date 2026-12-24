@@ -2,162 +2,176 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>ELARA Omni · 全能多 Agent 助手</title>
-  <link rel="icon" type="image/png" href="/elara-icon.png" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#EBF1FE" />
+  <title>ELARA Omni · 全能自主进化工作台</title>
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=0.3.1" />
+  <link rel="icon" href="/elara-icon.png" />
+  <link rel="stylesheet" href="/styles.css?v=0.4.0" />
 </head>
 <body data-theme="mist_blue">
-  <div id="app" class="app-shell">
-    <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <div class="ambient-backdrop" aria-hidden="true"></div>
 
-    <!-- Left Drawer (DSH Go Screenshot 3 Aesthetic) -->
+  <div class="app-shell">
+    <!-- ── Left Sidebar ── -->
     <aside id="sidebar" class="sidebar">
       <div class="sb-top">
-        <div class="brand-group">
+        <div class="brand-row" id="btn-brand-home">
           <img src="/elara-icon.png" class="brand-avatar" alt="ELARA" />
-          <div>
-            <div class="brand-name">艾拉拉 · Omni</div>
-            <div id="evo-badge" class="brand-meta">Lv.1 探索者</div>
+          <div class="brand-meta">
+            <div class="brand-name">ELARA Omni</div>
+            <div id="evo-badge" class="brand-sub">Lv.1 见习者 · 0 XP</div>
           </div>
         </div>
-        <button id="btn-new-chat" class="new-chat-btn">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-          新对话
+        <button id="btn-new-chat" class="btn-new-chat">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新对话
         </button>
       </div>
 
-      <div class="search-box">
-        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="conv-search" placeholder="搜索对话" />
+      <!-- Desktop Primary Nav (DSH Go desktop_sidebar) -->
+      <nav class="sb-nav">
+        <button class="sb-nav-btn active" data-nav="chat">
+          <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>对话
+        </button>
+        <button class="sb-nav-btn" data-nav="hive">
+          <svg viewBox="0 0 24 24"><polygon points="12 2 20 6.5 20 15.5 12 20 4 15.5 4 6.5 12 2"/><circle cx="12" cy="11" r="2.2"/></svg>蜂巢
+        </button>
+        <button class="sb-nav-btn" data-nav="agents">
+          <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9z"/></svg>Agent
+        </button>
+        <button class="sb-nav-btn" data-nav="skydive">
+          <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Skydive
+        </button>
+      </nav>
+
+      <div class="search-pill">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="conv-search" type="search" placeholder="搜索对话" />
+        <span class="kbd-hint">Ctrl K</span>
       </div>
 
-      <div id="agent-pills" class="pill-strip"></div>
+      <div id="agent-pills" class="h-scroll-row"></div>
 
-      <div class="filter-row">
+      <div class="h-scroll-row">
         <button class="filter-chip active" data-filter="all">全部</button>
         <button class="filter-chip" data-filter="running">运行中</button>
         <button class="filter-chip" data-filter="pending_approval">待确认</button>
         <button class="filter-chip" data-filter="unread">未读</button>
       </div>
 
-      <div class="conv-section-label">最近对话</div>
       <div id="conv-list" class="conv-list"></div>
 
       <div class="sb-footer">
-        <div id="btn-nav-host" class="host-pill">
-          <span class="ico-badge round ico-blue">
-            <svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+        <button id="btn-nav-host" class="host-pill">
+          <span class="ico-badge round ico-blue" style="width:32px;height:32px;">
+            <svg viewBox="0 0 24 24" style="width:15px;height:15px;"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
           </span>
-          <div>
-            <div class="host-title">本机主机</div>
-            <div id="host-sub" class="host-live"><span class="live-dot"></span> 运行中</div>
+          <div style="min-width:0;">
+            <div class="host-title">本机 <span id="sb-bal-mini" class="bal-mini hidden"></span></div>
+            <div id="host-sub" class="host-sub"><span class="live-dot"></span> 运行中</div>
           </div>
-        </div>
-        <div class="sb-dock-btns">
-          <button id="btn-nav-agents" class="circle-btn" title="Agent 与蜂巢">
-            <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg>
-          </button>
-          <button id="btn-nav-features" class="circle-btn" title="全部功能">
-            <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="1.5" fill="currentColor"/><circle cx="12" cy="6" r="1.5" fill="currentColor"/><circle cx="18" cy="6" r="1.5" fill="currentColor"/><circle cx="6" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18" cy="12" r="1.5" fill="currentColor"/><circle cx="6" cy="18" r="1.5" fill="currentColor"/><circle cx="12" cy="18" r="1.5" fill="currentColor"/><circle cx="18" cy="18" r="1.5" fill="currentColor"/></svg>
-          </button>
-          <button id="btn-nav-settings" class="circle-btn" title="设置">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
-        </div>
+        </button>
+        <button id="btn-nav-features" class="icon-circle sm" title="全部功能">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button id="btn-nav-settings" class="icon-circle sm" title="设置">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
       </div>
     </aside>
 
-    <!-- Main Content -->
-    <main class="main-area">
-      <!-- Ultra-Clean Minimalist Floating Header (Max 2 Circular Buttons!) -->
+    <!-- ── Main Center Pane ── -->
+    <main class="main-pane">
       <header class="topbar">
-        <div class="tb-left">
-          <button id="btn-menu" class="circle-btn mobile-only" aria-label="菜单">
-            <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+        <div class="topbar-left">
+          <button id="btn-sidebar-toggle" class="icon-circle" title="侧边栏">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
           </button>
-          <button id="btn-back" class="circle-btn hidden" aria-label="返回">
+          <button id="btn-back" class="icon-circle hidden" title="返回">
             <svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
           </button>
         </div>
 
-        <div class="tb-center">
-          <button id="btn-header-pill" class="tb-title-pill">
-            <span id="header-pill-text">ELARA Omni</span>
-            <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-        </div>
+        <button id="btn-model-capsule" class="model-capsule">
+          <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+          <span id="header-pill-text" class="cap-txt">V4.1 Flash · 高</span>
+          <svg class="chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
 
-        <div class="tb-right">
-          <button id="btn-header-action" class="circle-btn" title="Skydive 实时语音看屏">
-            <svg id="header-act-ico" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        <div class="topbar-right">
+          <button id="btn-top-action" class="icon-circle" title="Skydive 语音看屏">
+            <svg id="top-act-ico" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+          </button>
+          <button id="btn-inspector-toggle" class="icon-circle" title="对话详情与插件">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>
           </button>
         </div>
       </header>
 
-      <!-- VIEW 1: Chat Workspace -->
-      <section id="view-chat" class="view">
+      <!-- ══ VIEW 1: CHAT ══ -->
+      <section id="view-chat" class="view-pane">
         <div id="messages-scroll" class="messages-scroll">
-          <div id="empty-hero" class="empty-hero">
-            <img src="/elara-icon.png" class="hero-avatar" alt="ELARA" />
-            <h1>你好，我是艾拉拉</h1>
-            <p>随时问我任何问题、联网查资料、操控电脑、安装软件，或一键切换至 DSH / Claude / Codex 与蜂巢协作。</p>
-            <div class="starter-grid">
-              <button class="starter-card" data-prompt="帮我打开 Edge 浏览器">
-                <b>打开 Edge 浏览器</b>
-                <span>自动检索系统注册表与开始菜单秒开任意软件</span>
-              </button>
-              <button class="starter-card" data-prompt="巡检一下我电脑当前的显卡显存占用、本地 AI 服务和磁盘空间">
-                <b>巡检电脑算力与服务</b>
-                <span>查看 RTX 显卡显存、ComfyUI、Ollama 与磁盘</span>
-              </button>
-              <button class="starter-card" data-prompt="联网查一下 ToDesk Windows 目前最新版本号是多少？">
-                <b>联网查最新软件版本</b>
-                <span>实时检索官方下载源与更新动态</span>
-              </button>
-              <button class="starter-card" data-prompt="调用 capture_screen 看一眼我当前电脑屏幕，告诉我上面正在做什么">
-                <b>视觉看屏协助</b>
-                <span>截取桌面画面，直接分析或精准操控界面</span>
-              </button>
+          <div class="chat-column">
+            <div id="empty-hero" class="empty-hero">
+              <img src="/elara-icon.png" class="hero-logo" alt="ELARA" />
+              <h1>你好，我是 ELARA Omni</h1>
+              <p>日常问答 · 联网核验 · 电脑视觉操控 · 多 Agent 蜂巢协作 · 自主进化</p>
+              <div class="starter-grid">
+                <button class="starter-card" data-prompt="打开 Edge 浏览器并帮我查一下今天最新的 AI 技术动态">
+                  <div class="starter-title">打开软件 &amp; 联网检索</div>
+                  <div class="starter-sub">直接启动 Edge 并汇总今日前沿资讯</div>
+                </button>
+                <button class="starter-card" data-prompt="检查当前电脑的 CPU、内存、显卡状态和磁盘剩余空间，给出简明体检报告">
+                  <div class="starter-title">电脑状态体检</div>
+                  <div class="starter-sub">实时检测硬件负载、显存与磁盘空间</div>
+                </button>
+                <button class="starter-card" data-prompt="帮我用 winget 查询 ToDesk 官方最新版本，并说明如何静默安装到 D:\software">
+                  <div class="starter-title">查官网 &amp; 静默装软件</div>
+                  <div class="starter-sub">官方源核验哈希并安装到指定目录</div>
+                </button>
+                <button class="starter-card" data-prompt="截图看看我当前电脑屏幕上打开了什么，总结关键信息">
+                  <div class="starter-title">实时看屏理解</div>
+                  <div class="starter-sub">调用视觉模型直接读取桌面画面</div>
+                </button>
+              </div>
             </div>
+            <div id="messages-list" class="messages-list"></div>
           </div>
-          <div id="messages-list" class="messages-list"></div>
         </div>
 
-        <div id="approval-banner" class="approval-card hidden">
-          <div class="ap-title">等待确认操作（电脑与手机同步审批）</div>
-          <pre id="approval-body" class="ap-pre"></pre>
-          <div class="ap-btns">
-            <button id="ap-allow" class="act-pill primary">允许本次</button>
-            <button id="ap-allow-all" class="act-pill soft">本轮全部放行</button>
+        <div id="approval-banner" class="approval-banner hidden">
+          <div class="approval-title">待你确认高风险操作</div>
+          <div id="approval-body" class="approval-body"></div>
+          <div class="approval-actions">
+            <button id="ap-allow" class="act-pill primary">允许一次</button>
+            <button id="ap-allow-all" class="act-pill soft">本会话自动允许</button>
             <button id="ap-deny" class="act-pill danger">拒绝</button>
           </div>
         </div>
 
         <div class="composer-dock">
           <div class="composer-card">
-            <textarea id="composer-input" rows="1" placeholder="发消息，或直接下达电脑操作、安装软件、编程任务…"></textarea>
-            <div class="composer-bar">
-              <div class="composer-left">
-                <button id="btn-pick-engine" class="composer-chip">
-                  <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg>
+            <textarea id="composer-input" rows="1" placeholder="问我任何问题，或直接下达电脑操控 / 编程任务…"></textarea>
+            <div class="composer-foot">
+              <div class="composer-left-pills">
+                <button id="btn-pick-engine" class="foot-pill">
                   <span id="chip-engine-lbl">ELARA Omni</span>
                 </button>
-                <button id="btn-toggle-screen" class="composer-chip" title="本次提问附带当前电脑实时画面">
-                  <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <button id="btn-toggle-screen" class="foot-pill" title="发送时附带桌面实时截图">
+                  <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   看屏
                 </button>
+                <button id="btn-toggle-plan" class="foot-pill" title="先给步骤计划再执行">计划</button>
               </div>
-              <div class="composer-right">
+              <div class="composer-right-btns">
                 <button id="btn-chat-mic" class="mic-circle" title="语音输入">
-                  <svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
+                  <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/></svg>
                 </button>
                 <button id="btn-send" class="send-circle" title="发送">
                   <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
                 </button>
                 <button id="btn-stop" class="send-circle stop hidden" title="停止">
-                  <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="#fff"/></svg>
+                  <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>
                 </button>
               </div>
             </div>
@@ -165,401 +179,631 @@
         </div>
       </section>
 
-      <!-- VIEW 2: Skydive Full-Duplex Voice & Live Screen -->
-      <section id="view-skydive" class="view hidden">
-        <div class="page-scroll">
-          <div class="large-header">
-            <h1>Skydive</h1>
-            <p id="sky-meta">全双工语音对话与实时桌面看屏，随时开口打断，Esc×2 物理急停</p>
-          </div>
-          <div class="group-card padded">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <button id="btn-sky-watch" class="act-pill primary">开启实时看屏</button>
-              <button id="btn-sky-estop" class="act-pill danger">急停 (Esc×2)</button>
-            </div>
-            <div class="sky-stage">
-              <img id="sky-screen-img" class="hidden" alt="Windows 桌面实时画面" />
-              <div id="sky-screen-placeholder" class="sky-empty">点击「开启实时看屏」，即可在电脑或手机上实时预览 Windows 桌面<br>（遇密码管理器、网银支付与 UAC 自动隐私遮蔽）</div>
-            </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <button id="btn-sky-mic" class="act-pill primary">开始全双工语音</button>
-              <div style="display:flex;align-items:center;gap:10px;">
-                <select id="sky-voice-sel" class="inline-select">
-                  <option value="xiaoyi">晓伊 · 甜美</option>
-                  <option value="xiaoxiao">晓晓 · 温柔</option>
-                  <option value="xiaobei">晓北 · 活泼</option>
-                  <option value="yunxi">云希 · 男声</option>
-                </select>
-                <label class="ios-switch" title="开启语音播报">
-                  <input id="chk-sky-tts" type="checkbox" checked />
-                  <span class="ios-slider"></span>
-                </label>
+      <!-- ══ VIEW 2: HIVE (蜂巢 — Exact DSH Go Screenshots 5 & 6) ══ -->
+      <section id="view-hive" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <h1 class="page-title">蜂巢</h1>
+            <p id="hive-device-meta" class="page-subtitle">1 台设备 · 1 个就绪 Agent</p>
+
+            <div class="group-card">
+              <div class="hive-canvas">
+                <div id="hive-hex-wrap" class="hive-hex-wrap"></div>
+                <span class="tag-pill" style="margin-bottom:18px;">本机</span>
+                <div style="font-size:17px;font-weight:700;margin-bottom:6px;">多 Agent 蜂巢协同</div>
+                <div class="row-sub" style="max-width:320px;margin-bottom:18px;">
+                  拉几个 Agent 进一个群，说说想做成什么，选择「分工做」或「各想各的」，它们自己协同交付。
+                </div>
+                <button id="btn-open-hive-sheet" class="act-pill primary" style="height:38px;padding:0 22px;">拉一个群</button>
               </div>
             </div>
-            <div id="sky-voice-status" class="row-sub" style="margin-top:8px;">待命 · 开口说话将自动打断上一句播报</div>
-            <div style="display:flex;gap:8px;margin-top:12px;">
-              <input id="sky-text-input" class="clean-input" placeholder="输入附带当前画面的指令…" />
-              <button id="btn-sky-send" class="act-pill primary">发送</button>
-            </div>
-            <div id="sky-reply-box" class="msg-bubble hidden" style="margin-top:12px;max-width:100%;background:var(--surface-soft);box-shadow:none;"></div>
+
+            <div class="section-eyebrow">最近蜂巢协同</div>
+            <div id="hive-history-card" class="group-card"></div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 3: Agent Center (Exact DSH Go Screenshots 1 & 2 Hierarchy) -->
-      <section id="view-agents" class="view hidden">
-        <div class="page-scroll">
-          <div class="large-header">
-            <h1>Agent</h1>
-            <p>本机引擎</p>
-          </div>
+      <!-- ══ VIEW 3: SKYDIVE ══ -->
+      <section id="view-skydive" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <h1 class="page-title">Skydive</h1>
+            <p class="page-subtitle">全双工语音 · 实时桌面看屏 · 隐私围栏 · 随时打断急停</p>
 
-          <!-- Hive Card -->
-          <div class="group-card">
-            <div id="btn-toggle-hive" class="group-row clickable">
-              <span class="ico-badge round ico-amber">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M12 7.5V12m0 0-5.2 4.2M12 12l5.2 4.2"/></svg>
-              </span>
-              <div class="row-body">
-                <div class="row-title">蜂巢 <span id="hive-active-count" class="tag-pill">0 运行中</span></div>
-                <div class="row-sub">看 Agent 们在哪、在做什么，拉几个一起做事</div>
+            <div class="sky-stage">
+              <img id="sky-screen-img" class="hidden" alt="实时画面" />
+              <div id="sky-screen-placeholder" class="sky-placeholder">
+                点击下方「开启实时看屏」，隐私窗口自动黑屏遮蔽
               </div>
-              <span class="chev">›</span>
             </div>
-            <div id="hive-drawer" class="hidden" style="padding:4px 0 14px;">
-              <div id="hive-checks" class="pill-strip" style="margin-bottom:10px;"></div>
+            <div id="sky-meta" class="row-sub" style="margin:0 4px 12px;">等待开启看屏…</div>
+
+            <div class="group-card pad">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                <button id="btn-sky-watch" class="act-pill primary">开启实时看屏</button>
+                <button id="btn-sky-mic" class="act-pill soft">开始全双工语音</button>
+                <button id="btn-sky-estop" class="act-pill danger">急停 (Esc×2)</button>
+              </div>
+              <div id="sky-voice-status" class="row-sub" style="margin-bottom:10px;">待命中：说话自动打断播报并直达看屏执行</div>
               <div style="display:flex;gap:8px;">
-                <input id="hive-goal" class="clean-input" placeholder="输入多 Agent 协同任务目标…" />
-                <button id="btn-run-hive" class="act-pill primary">启动</button>
+                <input id="sky-text-input" class="clean-input" placeholder="或直接打字下达看屏指令…" />
+                <button id="btn-sky-send" class="act-pill primary">发送</button>
+              </div>
+              <div id="sky-reply-box" class="sky-reply-box hidden"></div>
+            </div>
+
+            <div class="group-card">
+              <div class="group-row no-ico">
+                <div class="row-body"><div class="row-title">自然女声自动朗读回复</div></div>
+                <label class="ios-switch"><input id="chk-sky-tts" type="checkbox" checked /><span class="ios-slider"></span></label>
+              </div>
+              <div class="group-row no-ico">
+                <div class="row-body"><div class="row-title">播报音色</div></div>
+                <select id="sky-voice-sel" class="clean-select">
+                  <option value="xiaoyi">晓伊 · 清甜灵动</option>
+                  <option value="xiaoxiao">晓晓 · 温暖自然</option>
+                  <option value="xiaobei">晓北 · 俏皮活力</option>
+                  <option value="yunxi">云希 · 清爽男声</option>
+                </select>
               </div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <!-- Model Channels & Default Startup -->
-          <div class="group-card">
-            <div id="btn-toggle-channels" class="group-row clickable">
-              <span class="ico-badge round ico-slate">
-                <svg viewBox="0 0 24 24"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-              </span>
-              <div class="row-body">
-                <div class="row-title">模型渠道</div>
-                <div class="row-sub">Key 只填一次，能用它的 Agent 共用</div>
+      <!-- ══ VIEW 4: AGENT CENTER (DSH Go Screenshots 7 & 8) ══ -->
+      <section id="view-agents" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <h1 class="page-title">Agent</h1>
+            <p class="page-subtitle">本机</p>
+
+            <div class="group-card">
+              <div class="group-row clickable" id="btn-agent-go-hive">
+                <span class="ico-badge ico-amber">
+                  <svg viewBox="0 0 24 24"><polygon points="12 2 20 6.5 20 15.5 12 20 4 15.5 4 6.5 12 2"/><circle cx="12" cy="11" r="2.2"/></svg>
+                </span>
+                <div class="row-body">
+                  <div class="row-title">蜂巢</div>
+                  <div class="row-sub">看 Agent 们在哪、在做什么，拉几个一起做事</div>
+                </div>
+                <div class="row-tail">
+                  <span id="hive-active-count" class="tag-pill">0 运行中</span>
+                  <span class="chev">›</span>
+                </div>
               </div>
-              <span id="active-ch-tag" class="tag-pill active">-</span>
-              <span class="chev">›</span>
             </div>
-            <div id="channels-drawer" class="hidden" style="padding:0 0 14px;">
-              <div id="channels-list"></div>
-              <div style="margin-top:10px;display:flex;justify-content:flex-end;">
-                <button id="btn-new-ch" class="act-pill soft">＋ 新建 / 编辑渠道</button>
+
+            <div class="group-card">
+              <div class="group-row clickable" id="btn-toggle-channels">
+                <span class="ico-badge ico-slate">
+                  <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                </span>
+                <div class="row-body">
+                  <div class="row-title">模型渠道</div>
+                  <div class="row-sub">Key 只填一次，能用它的 Agent 共用</div>
+                </div>
+                <div class="row-tail"><span id="active-ch-tag" class="tag-pill active">DeepSeek</span><span class="chev">›</span></div>
               </div>
-              <div id="channel-editor" class="form-stack hidden">
-                <div id="channel-presets" class="pill-strip"></div>
-                <div class="form-two">
-                  <input id="ch-name" class="clean-input" placeholder="名称，如 DeepSeek Flash" />
-                  <select id="ch-kind" class="clean-select">
-                    <option value="openai_compat">OpenAI 兼容（DeepSeek/中转）</option>
+              <div id="channels-drawer" class="hidden" style="padding:12px 15px 15px;border-top:0.5px solid var(--rule-inset);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <span class="row-sub">统一模型池（自动注入各 Agent）</span>
+                  <button id="btn-new-ch" class="act-pill soft">+ 新增渠道</button>
+                </div>
+                <div id="channels-list"></div>
+                <div id="channel-editor" class="hidden" style="margin-top:12px;padding-top:12px;border-top:0.5px solid var(--rule-inset);display:flex;flex-direction:column;gap:8px;">
+                  <div id="channel-presets" class="h-scroll-row"></div>
+                  <input id="ch-name" class="clean-input" placeholder="渠道名称（如 DeepSeek Flash）" />
+                  <select id="ch-kind" class="clean-input">
+                    <option value="openai_compat">OpenAI / DeepSeek 兼容</option>
                     <option value="anthropic">Anthropic Claude 原生</option>
-                    <option value="ollama">本地 Ollama（免 Key）</option>
+                    <option value="ollama">本地 Ollama（离线免费）</option>
                   </select>
-                </div>
-                <input id="ch-url" class="clean-input" placeholder="Base URL，如 https://api.deepseek.com/v1" />
-                <div class="form-two">
-                  <input id="ch-model" class="clean-input" placeholder="模型名，如 deepseek-flash" />
-                  <input id="ch-key" type="password" class="clean-input" placeholder="API Key（留空保留原 Key）" />
-                </div>
-                <input id="ch-proxy" class="clean-input" placeholder="代理（留空自动读 Windows 系统代理）" />
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
-                  <div style="display:flex;align-items:center;gap:8px;font-size:13px;">
-                    <span>支持视觉识图</span>
+                  <input id="ch-url" class="clean-input" placeholder="Base URL（如 https://api.deepseek.com/v1）" />
+                  <input id="ch-model" class="clean-input" placeholder="模型名（如 deepseek-flash）" />
+                  <input id="ch-key" type="password" class="clean-input" placeholder="API Key（留空保持已保存密钥）" />
+                  <input id="ch-proxy" class="clean-input" placeholder="代理（留空自动读取系统代理）" />
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <span class="row-sub">支持视觉识图（看屏操控）</span>
                     <label class="ios-switch"><input id="ch-vision" type="checkbox" checked /><span class="ios-slider"></span></label>
                   </div>
-                  <button id="btn-save-channel" class="act-pill primary">保存并启用</button>
+                  <div style="display:flex;justify-content:flex-end;">
+                    <button id="btn-save-channel" class="act-pill primary">保存并设为当前</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="group-row">
+                <span class="ico-badge ico-slate">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                </span>
+                <div class="row-body">
+                  <div class="row-title">默认启动项</div>
+                  <div class="row-sub">打开应用时直接进入的引擎</div>
+                </div>
+                <div class="row-tail">
+                  <select id="set-default-agent" class="clean-select"></select>
                 </div>
               </div>
             </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-slate">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-              </span>
-              <div class="row-body">
-                <div class="row-title">默认启动项</div>
-                <div class="row-sub">打开应用时直接进入的引擎</div>
-              </div>
-              <select id="set-default-agent" class="inline-select"></select>
-            </div>
-          </div>
 
-          <!-- Primary Agents -->
-          <div id="primary-agents-card" class="group-card"></div>
+            <div id="primary-agents-card" class="group-card"></div>
 
-          <!-- More Agents -->
-          <div class="section-eyebrow">更多 Agent</div>
-          <div id="more-agents-card" class="group-card"></div>
-
-          <!-- Custom ACP Agent -->
-          <div class="group-card">
-            <div id="btn-toggle-custom" class="group-row clickable">
-              <span class="ico-badge round ico-slate">
-                <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
-              </span>
-              <div class="row-body">
-                <div class="row-title">自定义 Agent</div>
-                <div class="row-sub">加一个支持 ACP 的命令行 Agent</div>
+            <div class="section-eyebrow">更多 Agent</div>
+            <div class="group-card">
+              <div id="more-agents-card"></div>
+              <div class="group-row clickable" id="btn-toggle-custom">
+                <span class="ico-badge ico-slate">
+                  <svg viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
+                </span>
+                <div class="row-body">
+                  <div class="row-title">自定义 Agent</div>
+                  <div class="row-sub">加一个支持 ACP 的命令行 agent</div>
+                </div>
+                <span class="chev">›</span>
               </div>
-              <span class="chev">›</span>
-            </div>
-            <div id="custom-drawer" class="form-stack hidden" style="padding-bottom:14px;">
-              <div class="form-two">
-                <input id="ca-name" class="clean-input" placeholder="显示名称" />
-                <input id="ca-bin" class="clean-input" placeholder="命令名，如 myagent" />
-              </div>
-              <div style="display:flex;gap:8px;">
-                <input id="ca-args" class="clean-input" value="run {prompt}" placeholder="参数模板" />
-                <button id="btn-add-custom-agent" class="act-pill primary">添加</button>
+              <div id="custom-drawer" class="hidden" style="padding:12px 15px 15px;border-top:0.5px solid var(--rule-inset);display:flex;flex-direction:column;gap:8px;">
+                <input id="ca-name" class="clean-input" placeholder="显示名称（如 MyAgent）" />
+                <input id="ca-bin" class="clean-input" placeholder="可执行文件名或完整路径" />
+                <input id="ca-args" class="clean-input" value="{prompt}" placeholder="参数模板（含 {prompt}）" />
+                <div style="display:flex;justify-content:flex-end;">
+                  <button id="btn-add-custom-agent" class="act-pill primary">添加自定义 Agent</button>
+                </div>
               </div>
             </div>
-          </div>
+            <div class="section-foot">编程 Agent 在这台主机上运行，共用「模型渠道」Key 或使用各自官方账号。</div>
 
-          <div class="section-eyebrow">运行与回收</div>
-          <div class="group-card">
-            <div class="group-row">
-              <span class="ico-badge round ico-slate">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-              </span>
-              <div class="row-body"><div class="row-title">空闲多久后结束</div></div>
-              <select id="set-idle-min" class="inline-select">
-                <option value="5">5 分钟</option>
-                <option value="10">10 分钟</option>
-                <option value="30">30 分钟</option>
-                <option value="60">60 分钟</option>
-              </select>
+            <div class="section-eyebrow">运行与回收</div>
+            <div class="group-card">
+              <div class="group-row">
+                <span class="ico-badge ico-slate"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                <div class="row-body"><div class="row-title">空闲多久后结束</div></div>
+                <select id="set-idle-min" class="clean-select">
+                  <option value="5">5 分钟</option>
+                  <option value="10">10 分钟</option>
+                  <option value="30">30 分钟</option>
+                  <option value="60">60 分钟</option>
+                </select>
+              </div>
+              <div class="group-row">
+                <span class="ico-badge ico-slate"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span>
+                <div class="row-body"><div class="row-title">最多同时运行</div></div>
+                <select id="set-max-agents" class="clean-select">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                </select>
+              </div>
             </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-slate">
-                <svg viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>
-              </span>
-              <div class="row-body"><div class="row-title">最多同时运行</div></div>
-              <select id="set-max-agents" class="inline-select">
-                <option value="1">1</option>
-                <option value="2">2</option>
-                <option value="4">4</option>
-              </select>
-            </div>
-          </div>
-          <div class="row-sub" style="padding:0 8px;">只有空闲、而且没有打开着的会话才会被结束；正在工作或等你确认的不会。</div>
-        </div>
-      </section>
-
-      <!-- VIEW 4: All Features 9-Grid (Exact DSH Go Screenshot 4) -->
-      <section id="view-features" class="view hidden">
-        <div class="page-scroll">
-          <div id="features-home">
-            <div class="large-header">
-              <h1>全部功能</h1>
-              <p>桌面端与手机端的能力，都在这里</p>
-            </div>
-            <div id="feat-cur-conv" class="group-card" style="margin-bottom:14px;"></div>
-            <div class="section-eyebrow" style="margin-bottom:10px;">工具与工作区</div>
-            <div class="tile-grid">
-              <button class="tile-card" data-tool="details">
-                <span class="ico-badge ico-blue"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
-                <div><div class="tile-title">对话详情</div><div class="tile-sub">轨迹、改动与进度</div></div>
-              </button>
-              <button class="tile-card" data-tool="artifacts">
-                <span class="ico-badge ico-indigo"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5"/></svg></span>
-                <div><div class="tile-title">产出的文件</div><div class="tile-sub">预览、分享、保存</div></div>
-              </button>
-              <button class="tile-card" data-tool="files">
-                <span class="ico-badge ico-blue"><svg viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg></span>
-                <div><div class="tile-title">文件</div><div class="tile-sub">浏览与预览</div></div>
-              </button>
-              <button class="tile-card" data-tool="terminal">
-                <span class="ico-badge ico-slate"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2-3 2M13 14h4"/></svg></span>
-                <div><div class="tile-title">终端</div><div class="tile-sub">工作区里的终端</div></div>
-              </button>
-              <button class="tile-card" data-tool="export">
-                <span class="ico-badge ico-blue"><svg viewBox="0 0 24 24"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg></span>
-                <div><div class="tile-title">导出对话日志</div><div class="tile-sub">打包成 ZIP</div></div>
-              </button>
-              <button class="tile-card" data-tool="tasks">
-                <span class="ico-badge ico-indigo"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span>
-                <div><div class="tile-title">后台任务</div><div class="tile-sub">查看输出、状态</div></div>
-              </button>
-              <button class="tile-card" data-tool="plans">
-                <span class="ico-badge ico-amber"><svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></svg></span>
-                <div><div class="tile-title">计划与目标</div><div class="tile-sub">目标、计划与待办</div></div>
-              </button>
-              <button class="tile-card" data-tool="skills">
-                <span class="ico-badge ico-purple"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
-                <div><div class="tile-title">技能与进化</div><div class="tile-sub">技能、经验与记忆</div></div>
-              </button>
-              <button class="tile-card" data-tool="media">
-                <span class="ico-badge ico-rose"><svg viewBox="0 0 24 24"><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z"/></svg></span>
-                <div><div class="tile-title">图像与视频</div><div class="tile-sub">ComfyUI 8188 联动</div></div>
-              </button>
-            </div>
-          </div>
-          <div id="feature-subpage" class="hidden">
-            <div style="margin-bottom:10px;">
-              <button id="btn-feat-back" class="act-pill neutral">← 返回全部功能</button>
-            </div>
-            <div id="feature-detail" class="group-card padded"></div>
+            <div class="section-foot">只有空闲、而且没有打开着的会话才会被结束；正在工作或等你确认的不会。</div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 5: Settings (Exact DSH Go Screenshots 5, 6, 7) -->
-      <section id="view-settings" class="view hidden">
-        <div class="page-scroll">
-          <div class="large-header">
-            <h1>设置</h1>
-          </div>
+      <!-- ══ VIEW 5: ALL FEATURES ══ -->
+      <section id="view-features" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <div id="features-home">
+              <h1 class="page-title">全部功能</h1>
+              <p class="page-subtitle">桌面端与手机端的全部工具，都在这里</p>
 
-          <!-- Profile & Engine Status -->
-          <div class="group-card">
-            <div class="group-row">
-              <img src="/elara-icon.png" class="brand-avatar" style="width:46px;height:46px;" alt="ELARA" />
-              <div class="row-body">
-                <div class="row-title">艾拉拉 · ELARA Omni</div>
-                <div id="set-evo-sub" class="row-sub">自主进化全能助手</div>
+              <div id="feat-cur-conv" class="group-card"></div>
+
+              <div class="section-eyebrow">当前对话与工作区</div>
+              <div class="tile-grid">
+                <button class="tile-card" data-tool="details">
+                  <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+                  <div class="tile-title">对话详情</div>
+                  <div class="tile-sub">轨迹、用量与进度</div>
+                </button>
+                <button class="tile-card" data-tool="artifacts">
+                  <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg></span>
+                  <div class="tile-title">产出的文件</div>
+                  <div class="tile-sub">预览、分享、保存</div>
+                </button>
+                <button class="tile-card" data-tool="files">
+                  <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
+                  <div class="tile-title">文件</div>
+                  <div class="tile-sub">浏览与预览</div>
+                </button>
+                <button class="tile-card" data-tool="terminal">
+                  <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
+                  <div class="tile-title">终端</div>
+                  <div class="tile-sub">工作区里的终端</div>
+                </button>
+                <button class="tile-card" data-tool="export">
+                  <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
+                  <div class="tile-title">导出对话日志</div>
+                  <div class="tile-sub">打包成 ZIP</div>
+                </button>
+                <button class="tile-card" data-tool="tasks">
+                  <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+                  <div class="tile-title">后台任务</div>
+                  <div class="tile-sub">查看输出、停止</div>
+                </button>
+                <button class="tile-card" data-tool="plans">
+                  <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg></span>
+                  <div class="tile-title">计划与目标</div>
+                  <div class="tile-sub">目标、计划与待办</div>
+                </button>
+                <button class="tile-card" data-tool="skills">
+                  <span class="ico-badge round ico-purple"><svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>
+                  <div class="tile-title">进化技能</div>
+                  <div class="tile-sub">技能、记忆与反思</div>
+                </button>
+                <button class="tile-card" data-tool="media">
+                  <span class="ico-badge round ico-rose"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span>
+                  <div class="tile-title">图像与视频</div>
+                  <div class="tile-sub">ComfyUI 8188 联动</div>
+                </button>
               </div>
             </div>
-            <div class="group-row">
-              <span class="live-dot" style="margin:0 12px 0 14px;"></span>
-              <div class="row-body">
-                <div id="set-engine-line" class="row-sub" style="color:var(--text);font-weight:600;">本机引擎 · 运行中 · v0.3.0</div>
-              </div>
+
+            <div id="feature-subpage" class="hidden">
+              <button id="btn-feat-back" class="act-pill neutral" style="margin-bottom:12px;">← 返回全部功能</button>
+              <div id="feature-detail" class="group-card pad"></div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <!-- Mobile Pairing QR -->
-          <div class="section-eyebrow">远程主机与手机扫码直连</div>
-          <div class="group-card padded">
-            <div class="row-title">手机端扫码直连本机</div>
-            <div class="row-sub">同 Wi-Fi 或 Tailscale 组网下，直接用手机扫码或粘贴链接即可远程操控电脑与审批命令。</div>
-            <div class="qr-wrap">
-              <img id="pair-qr-img" class="qr-img" alt="扫码配对" />
-              <div style="flex:1;min-width:180px;display:flex;flex-direction:column;gap:8px;">
-                <div id="pair-url-code" class="pair-url">-</div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button id="btn-copy-pair" class="act-pill primary">复制直连链接</button>
-                  <button id="btn-rotate-token" class="act-pill neutral">重置配对码</button>
+      <!-- ══ VIEW 6: SETTINGS (Exact DSH Go Screenshot 1) ══ -->
+      <section id="view-settings" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <h1 class="page-title">设置</h1>
+
+            <div class="search-pill" style="margin:10px 0 14px;height:40px;">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="settings-search" type="search" placeholder="搜索设置" />
+            </div>
+
+            <!-- DeepSeek Account & Balance Hero Card (Exact DSH Go Screenshot 1!) -->
+            <div class="group-card">
+              <div class="group-row" style="padding:14px 16px;">
+                <div id="acc-avatar-slot" class="account-avatar">DS</div>
+                <div class="row-body">
+                  <div id="acc-name" class="row-title">DeepSeek 账号</div>
+                  <div id="acc-balance-line" class="balance-big">未登录 · 点击登录查看余额</div>
+                </div>
+                <div class="row-tail">
+                  <button id="btn-acc-refresh" class="ghost-icon" title="刷新余额">
+                    <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+                  </button>
+                  <button id="btn-acc-action" class="act-pill primary">登录</button>
+                </div>
+              </div>
+              <div id="acc-extra-row" class="group-row no-ico hidden" style="min-height:42px;padding:8px 16px;">
+                <div id="acc-wallet-detail" class="row-sub" style="flex:1;"></div>
+                <div class="row-tail">
+                  <a id="btn-acc-topup" class="act-pill soft" style="height:26px;font-size:12px;text-decoration:none;" href="https://platform.deepseek.com/top_up" target="_blank">去充值</a>
+                  <button id="btn-acc-signout" class="act-pill neutral" style="height:26px;font-size:12px;">退出</button>
+                </div>
+              </div>
+              <div class="group-row no-ico" style="min-height:44px;padding:9px 16px;">
+                <span class="live-dot"></span>
+                <div id="set-engine-line" class="row-sub" style="flex:1;margin:0;color:var(--ink-muted);">本机引擎 · 运行中 · ELARA Omni</div>
+                <span id="set-evo-tag" class="tag-pill active">Lv.1</span>
+              </div>
+            </div>
+
+            <!-- Featured 3D Companion Card -->
+            <div class="group-card">
+              <div class="group-row clickable" id="btn-set-pet-card">
+                <span class="ico-badge round ico-rose">
+                  <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                </span>
+                <div class="row-body">
+                  <div class="row-title">艾拉拉 · 专属 3D 桌宠</div>
+                  <div class="row-sub">桌面 3D 伴侣与手机端共享同一大脑和记忆</div>
+                </div>
+                <div class="row-tail"><span class="tag-pill ok">已联动</span><span class="chev">›</span></div>
+              </div>
+            </div>
+
+            <div class="section-eyebrow">AI</div>
+            <div class="group-card" data-setting-group>
+              <div class="group-row clickable" id="btn-set-open-models" data-kw="模型 model deepseek">
+                <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg></span>
+                <div class="row-body"><div class="row-title">模型</div></div>
+                <div class="row-tail"><span id="set-cur-model-lbl">V4.1 Flash</span><span class="chev">›</span></div>
+              </div>
+              <div class="group-row clickable" id="btn-set-go-agents" data-kw="agent 引擎 dsh claude">
+                <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9z"/></svg></span>
+                <div class="row-body"><div class="row-title">Agent</div></div>
+                <div class="row-tail"><span id="set-cur-agent-lbl">ELARA Omni</span><span class="chev">›</span></div>
+              </div>
+              <div class="group-row" data-kw="权限 安全 permission">
+                <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+                <div class="row-body"><div class="row-title">权限</div></div>
+                <select id="set-perm" class="clean-select">
+                  <option value="confirm_writes">写操作前确认</option>
+                  <option value="auto_safe">安全操作自动执行</option>
+                  <option value="read_only">仅只读观察</option>
+                </select>
+              </div>
+              <div class="group-row" data-kw="预设 风格 个性化 preset">
+                <span class="ico-badge round ico-purple"><svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+                <div class="row-body"><div class="row-title">个性化预设</div></div>
+                <select id="set-preset" class="clean-select">
+                  <option value="standard">标准模式</option>
+                  <option value="coding">编程专家</option>
+                  <option value="cua_fast">极速控机</option>
+                  <option value="research">深度调研</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="section-eyebrow">能力</div>
+            <div class="group-card" data-setting-group>
+              <div class="group-row" data-kw="电脑操控 视觉 cua">
+                <span class="ico-badge round ico-amber"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+                <div class="row-body"><div class="row-title">电脑视觉操控</div><div class="row-sub">截屏、启动软件与键鼠接管</div></div>
+                <label class="ios-switch"><input id="set-cua" type="checkbox" /><span class="ios-slider"></span></label>
+              </div>
+              <div class="group-row" data-kw="联网 搜索 web">
+                <span class="ico-badge round ico-amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
+                <div class="row-body"><div class="row-title">联网搜索</div><div class="row-sub">实时资讯、软件官网与最新版本</div></div>
+                <label class="ios-switch"><input id="set-web" type="checkbox" /><span class="ios-slider"></span></label>
+              </div>
+              <div class="group-row" data-kw="工作区 目录 workspace">
+                <span class="ico-badge round ico-slate"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+                <div class="row-body"><div class="row-title">默认工作区</div></div>
+                <input id="set-ws" class="clean-input inline" />
+              </div>
+            </div>
+
+            <div class="section-eyebrow">手机直连与扫码配对</div>
+            <div class="group-card pad">
+              <div class="qr-wrap">
+                <img id="pair-qr-img" class="qr-img" alt="配对二维码" />
+                <div style="flex:1;min-width:180px;">
+                  <div class="row-title" style="margin-bottom:4px;">同局域网秒连本机</div>
+                  <div class="row-sub" style="margin-bottom:8px;">用手机浏览器或 ELARA Omni App 扫码即可直连。</div>
+                  <div id="pair-url-code" style="font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--ink-faint);word-break:break-all;margin-bottom:10px;"></div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button id="btn-copy-pair" class="act-pill primary">复制直连链接</button>
+                    <button id="btn-rotate-token" class="act-pill neutral">重置配对码</button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- AI & Permissions -->
-          <div class="section-eyebrow">AI 与能力</div>
-          <div class="group-card">
-            <div id="btn-set-go-agents" class="group-row clickable">
-              <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg></span>
-              <div class="row-body"><div class="row-title">Agent 与模型渠道</div></div>
-              <span id="set-cur-agent-lbl" class="row-sub">ELARA</span>
-              <span class="chev">›</span>
-            </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
-              <div class="row-body"><div class="row-title">权限</div></div>
-              <select id="set-perm" class="inline-select">
-                <option value="confirm_writes">写操作前确认</option>
-                <option value="auto_safe">安全自动放行</option>
-                <option value="read_only">仅只读查询</option>
-              </select>
-            </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-amber"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
-              <div class="row-body"><div class="row-title">电脑视觉操控</div></div>
-              <label class="ios-switch"><input id="set-cua" type="checkbox" /><span class="ios-slider"></span></label>
-            </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
-              <div class="row-body"><div class="row-title">联网搜索</div></div>
-              <label class="ios-switch"><input id="set-web" type="checkbox" /><span class="ios-slider"></span></label>
-            </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg></span>
-              <div class="row-body">
-                <div class="row-title">默认工作目录</div>
-                <input id="set-ws" class="clean-input" style="margin-top:6px;padding:7px 10px;" />
+            <div class="section-eyebrow">外观与体验</div>
+            <div class="group-card" data-setting-group>
+              <div class="group-row" data-kw="主题 外观 暗黑 theme">
+                <span class="ico-badge round ico-rose"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2"/></svg></span>
+                <div class="row-body"><div class="row-title">配色主题</div></div>
+                <select id="set-theme" class="clean-select">
+                  <option value="mist_blue">晨雾蓝</option>
+                  <option value="midnight">深海石板</option>
+                </select>
+              </div>
+              <div class="group-row" data-kw="折叠 执行过程">
+                <span class="ico-badge round ico-slate"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+                <div class="row-body"><div class="row-title">完成后折叠执行过程</div></div>
+                <label class="ios-switch"><input id="set-collapse" type="checkbox" /><span class="ios-slider"></span></label>
               </div>
             </div>
-          </div>
 
-          <!-- Appearance -->
-          <div class="section-eyebrow">外观</div>
-          <div class="group-card">
-            <div class="group-row">
-              <span class="ico-badge round ico-purple"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg></span>
-              <div class="row-body"><div class="row-title">主题</div></div>
-              <select id="set-theme" class="inline-select">
-                <option value="mist_blue">雾蓝 · 浅色</option>
-                <option value="midnight">极夜 · 深色</option>
-              </select>
-            </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-purple"><svg viewBox="0 0 24 24"><path d="M12 3v18M8 7l4 4 4-4M8 17l4-4 4 4"/></svg></span>
-              <div class="row-body"><div class="row-title">完成后收起过程</div></div>
-              <label class="ios-switch"><input id="set-collapse" type="checkbox" /><span class="ios-slider"></span></label>
-            </div>
-            <div class="group-row">
-              <span class="ico-badge round ico-purple"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg></span>
-              <div class="row-body"><div class="row-title">桌面宠物</div></div>
-              <span class="tag-pill active">艾拉拉 3D</span>
-            </div>
-          </div>
-
-          <!-- About & OTA -->
-          <div class="section-eyebrow">关于与更新</div>
-          <div class="group-card">
-            <div id="btn-check-update" class="group-row clickable">
-              <span class="ico-badge round ico-green"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></span>
-              <div class="row-body">
-                <div class="row-title">关于 ELARA Omni</div>
-                <div id="about-ver" class="row-sub">检查最新版本与手机端 APK</div>
-              </div>
-              <span id="ota-badge" class="tag-pill">检查更新</span>
-              <span class="chev">›</span>
-            </div>
-            <div class="group-row">
-              <div class="row-body">
-                <div class="row-sub" style="margin-bottom:6px;">OTA 更新源（GitHub Releases latest.json）</div>
-                <div style="display:flex;gap:8px;">
-                  <input id="set-ota-url" class="clean-input" />
-                  <button id="btn-save-ota" class="act-pill soft">保存</button>
+            <div class="section-eyebrow">更新与关于</div>
+            <div class="group-card" data-setting-group>
+              <div class="group-row clickable" id="btn-check-update" data-kw="更新 ota apk">
+                <span class="ico-badge round ico-green"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></span>
+                <div class="row-body">
+                  <div class="row-title">检查客户端更新</div>
+                  <div id="update-msg" class="row-sub">GitHub Releases 自动构建推送 APK</div>
                 </div>
-                <div id="update-msg" class="row-sub" style="margin-top:6px;"></div>
+                <span id="ota-badge" class="tag-pill">检查</span>
+              </div>
+              <div class="group-row" data-kw="更新源">
+                <span class="ico-badge round ico-slate"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+                <div class="row-body"><div class="row-title">OTA 更新源</div></div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input id="set-ota-url" class="clean-input inline" style="width:140px;" />
+                  <button id="btn-save-ota" class="act-pill neutral">保存</button>
+                </div>
+              </div>
+              <div class="group-row" data-kw="版本 关于">
+                <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
+                <div class="row-body">
+                  <div class="row-title">关于 ELARA Omni</div>
+                  <div id="about-ver" class="row-sub">v0.4.0</div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
     </main>
+
+    <!-- ── Right Inspector Panel / Drawer (Exact DSH Go Screenshots 2 & 3!) ── -->
+    <aside id="inspector-pane" class="inspector-pane">
+      <div class="insp-top">
+        <div class="seg-pill">
+          <button id="seg-info" class="seg-btn active">信息</button>
+          <button id="seg-plugins" class="seg-btn">插件</button>
+        </div>
+        <div class="insp-top-actions">
+          <button id="btn-insp-term" class="ghost-icon" title="终端">
+            <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          </button>
+          <button id="btn-insp-export" class="ghost-icon" title="导出对话">
+            <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="insp-body-info" class="inspector-body">
+        <div class="insp-conv-head">
+          <div class="insp-title-row">
+            <div id="insp-conv-title" class="insp-conv-title">新对话</div>
+            <button id="btn-insp-rename" class="ghost-icon" style="width:26px;height:26px;" title="重命名">
+              <svg viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </button>
+          </div>
+          <div id="insp-rounds" class="insp-rounds">共 0 轮</div>
+        </div>
+
+        <div class="tele-card">
+          <div class="tele-grid">
+            <div><div id="tele-time" class="tele-val">0:00</div><div class="tele-lbl">用时</div></div>
+            <div><div id="tele-steps" class="tele-val">0</div><div class="tele-lbl">步骤</div></div>
+            <div><div id="tele-files" class="tele-val">0</div><div class="tele-lbl">改动文件</div></div>
+            <div><div id="tele-tps" class="tele-val">--</div><div class="tele-lbl">tokens/秒</div></div>
+          </div>
+          <div class="ctx-head">
+            <b>上下文</b>
+            <span id="tele-ctx-nums" class="ctx-nums">0% · 0 / 1.05M</span>
+          </div>
+          <div class="ctx-track"><div id="tele-ctx-fill" class="ctx-fill" style="width:2%;"></div></div>
+          <div id="tele-ctx-foot" class="ctx-foot">已用 0 tokens · 命中 0%</div>
+        </div>
+
+        <div class="group-card" style="margin-bottom:0;">
+          <div class="group-row no-ico clickable" id="insp-row-ws">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">工作区</div></div>
+            <div class="row-tail"><span id="insp-ws-val" style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">workspace</span><span class="chev">›</span></div>
+          </div>
+          <div class="group-row no-ico clickable" id="insp-row-model">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">模型</div></div>
+            <div class="row-tail"><span id="insp-model-val">V4.1 Flash</span><span class="chev">›</span></div>
+          </div>
+          <div class="group-row no-ico clickable" id="insp-row-effort">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">思考深度</div></div>
+            <div class="row-tail"><span id="insp-effort-val">高</span><span class="chev">›</span></div>
+          </div>
+          <div class="group-row no-ico">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">权限</div></div>
+            <select id="insp-perm-sel" class="clean-select" style="font-size:13px;">
+              <option value="confirm_writes">工作区内修改</option>
+              <option value="auto_safe">安全自动</option>
+              <option value="read_only">仅只读</option>
+            </select>
+          </div>
+          <div class="group-row no-ico">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">计划模式</div></div>
+            <label class="ios-switch"><input id="insp-plan-chk" type="checkbox" /><span class="ios-slider"></span></label>
+          </div>
+          <div class="group-row no-ico">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">Agent 预设</div></div>
+            <select id="insp-preset-sel" class="clean-select" style="font-size:13px;">
+              <option value="standard">标准模式</option>
+              <option value="coding">编程专家</option>
+              <option value="cua_fast">极速控机</option>
+              <option value="research">深度调研</option>
+            </select>
+          </div>
+          <div class="group-row no-ico">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">主机</div></div>
+            <div class="row-tail">本机</div>
+          </div>
+          <div class="group-row no-ico">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.4.0</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="insp-body-plugins" class="inspector-body hidden">
+        <div id="insp-plugins-list" class="group-card" style="margin-bottom:0;"></div>
+      </div>
+
+      <div class="insp-footer">
+        <button id="btn-insp-ft-plugins" class="insp-foot-btn" title="插件"><svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/></svg></button>
+        <button id="btn-insp-ft-agents" class="insp-foot-btn" title="Agent"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9z"/></svg></button>
+        <button id="btn-insp-ft-settings" class="insp-foot-btn" title="设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      </div>
+    </aside>
   </div>
 
-  <!-- Bottom Sheet: Quick Switch Engine & Model Channel -->
-  <div id="engine-sheet" class="sheet-backdrop hidden">
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
+  <!-- ── Model & Thinking Effort Bottom Sheet (Exact DSH Go model_sheet.dart) ── -->
+  <div id="model-sheet" class="sheet-backdrop hidden">
     <div class="sheet-panel">
       <div class="sheet-handle"></div>
-      <div class="sheet-title">选择执行引擎与模型渠道</div>
-      <div class="section-eyebrow" style="padding-left:0;margin-bottom:6px;">Agent 引擎</div>
-      <div id="sheet-agents" class="group-card" style="box-shadow:none;background:var(--surface-soft);margin-bottom:14px;"></div>
-      <div class="section-eyebrow" style="padding-left:0;margin-bottom:6px;">共享模型渠道</div>
-      <div id="sheet-channels" class="group-card" style="box-shadow:none;background:var(--surface-soft);"></div>
+      <div class="sheet-title">
+        <span>选择模型与思考深度</span>
+        <button id="btn-sheet-refresh-models" class="act-pill soft" style="height:28px;font-size:12px;">刷新模型</button>
+      </div>
+
+      <div class="section-eyebrow" style="padding-top:2px;">思考深度</div>
+      <div id="effort-bar" class="effort-row">
+        <button class="effort-btn" data-effort="off">关</button>
+        <button class="effort-btn" data-effort="low">低</button>
+        <button class="effort-btn" data-effort="medium">中</button>
+        <button class="effort-btn active" data-effort="high">高</button>
+      </div>
+
+      <div class="section-eyebrow" style="padding-top:4px;">DeepSeek 官方模型（实时目录）</div>
+      <div id="sheet-ds-models" class="group-card"></div>
+
+      <div class="section-eyebrow" style="padding-top:4px;">Agent 引擎</div>
+      <div id="sheet-agents" class="group-card"></div>
+
+      <div class="section-eyebrow" style="padding-top:4px;">所有模型渠道</div>
+      <div id="sheet-channels" class="group-card"></div>
     </div>
   </div>
 
-  <!-- Pairing Auth Modal -->
-  <div id="auth-modal" class="sheet-backdrop hidden" style="align-items:center;padding:18px;">
-    <div class="group-card padded" style="width:100%;max-width:360px;">
-      <div class="row-title" style="font-size:17px;">连接 ELARA Omni 主机</div>
-      <div class="row-sub" style="margin:6px 0 12px;">请输入电脑端「设置」里显示的配对码。</div>
-      <input id="auth-token-input" class="clean-input" placeholder="输入配对码…" />
-      <button id="btn-auth-submit" class="act-pill primary" style="width:100%;margin-top:12px;padding:11px;">连接主机</button>
+  <!-- ── Hive "拉一个群" Bottom Sheet (Exact DSH Go Screenshot 5!) ── -->
+  <div id="hive-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title">拉一个群</div>
+      <textarea id="hive-goal" class="clean-input" rows="3" placeholder="想做成什么？"></textarea>
+
+      <div class="section-eyebrow">怎么做</div>
+      <div class="hive-mode-grid">
+        <button class="hive-mode-card active" data-hive-mode="divide">
+          <svg width="72" height="32" viewBox="0 0 72 32" fill="none">
+            <polygon points="12,6 20,10 20,22 12,26 4,22 4,10" stroke="#4C63B6" stroke-width="1.6" fill="#E4EAFC"/>
+            <path d="M22 16 L46 7 M22 16 L46 16 M22 16 L46 25" stroke="#D99B38" stroke-width="1.6"/>
+            <polygon points="56,2 62,5 62,11 56,14 50,11 50,5" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
+            <polygon points="56,11 62,14 62,20 56,23 50,20 50,14" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
+            <polygon points="56,20 62,23 62,29 56,32 50,29 50,23" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
+          </svg>
+          <h4>分工做</h4>
+          <p>拆成几件，各做一份</p>
+        </button>
+        <button class="hive-mode-card" data-hive-mode="parallel">
+          <svg width="72" height="32" viewBox="0 0 72 32" fill="none">
+            <polygon points="12,3 18,6 18,12 12,15 6,12 6,6" stroke="#8C95A8" stroke-width="1.4" fill="#FDF0DB"/>
+            <polygon points="12,17 18,20 18,26 12,29 6,26 6,20" stroke="#8C95A8" stroke-width="1.4" fill="#FDF0DB"/>
+            <path d="M20 9 L46 16 M20 23 L46 16" stroke="#8C95A8" stroke-width="1.5"/>
+            <polygon points="56,6 64,10 64,22 56,26 48,22 48,10" stroke="#4C63B6" stroke-width="1.6" fill="#E4EAFC"/>
+          </svg>
+          <h4>各想各的</h4>
+          <p>都答一遍，再合成结论</p>
+        </button>
+      </div>
+
+      <div class="section-eyebrow" style="padding-top:4px;">叫上谁</div>
+      <div id="hive-checks" class="h-scroll-row" style="margin-bottom:12px;"></div>
+
+      <div class="section-eyebrow" style="padding-top:4px;">在哪个文件夹</div>
+      <div id="hive-ws-pill" class="tag-pill" style="margin-bottom:16px;height:28px;padding:0 12px;">workspace</div>
+
+      <button id="btn-run-hive" class="act-pill primary" style="width:100%;height:42px;font-size:15px;">开始</button>
+      <div class="section-foot" style="text-align:center;">ELARA 先看怎么分，其他 Agent 协同认领，完成后自动汇总。</div>
     </div>
   </div>
 
-  <script src="/app.js?v=0.3.1"></script>
+  <!-- ── Pairing Token Modal ── -->
+  <div id="auth-modal" class="sheet-backdrop hidden">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title">连接主机配对码</div>
+      <p class="row-sub" style="margin:0 0 12px;">手机端访问电脑主机需验证配对码（在电脑「设置 → 手机扫码直连」查看）。</p>
+      <input id="auth-token-input" class="clean-input" placeholder="输入主机配对码 Token" style="margin-bottom:12px;" />
+      <button id="btn-auth-submit" class="act-pill primary" style="width:100%;height:42px;">验证并连接</button>
+    </div>
+  </div>
+
+  <script src="/app.js?v=0.4.0"></script>
 </body>
 </html>

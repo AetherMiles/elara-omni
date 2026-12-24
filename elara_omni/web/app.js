@@ -5,12 +5,15 @@
     filterStatus: "all",
     filterAgent: "",
     activeConvId: "",
+    activeConv: null,
     selectedAgentId: "elara",
     selectedChannelId: "",
     attachScreen: false,
+    hiveMode: "divide",
     messages: [],
     artifacts: [],
     pendingApprovals: [],
+    telemetry: null,
     sse: null,
     streamText: "",
     streamSteps: [],
@@ -20,18 +23,51 @@
     skyListening: false,
     recognizer: null,
     ttsAudio: null,
+    oauthPoll: null,
     token: new URLSearchParams(location.search).get("token") || localStorage.getItem("elara_token") || "",
   };
   if (state.token) localStorage.setItem("elara_token", state.token);
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const isDesktop = () => window.innerWidth >= 960;
+  const isWide = () => window.innerWidth >= 1180;
+  const isHealthy = (a) => Boolean(a && a.installed && (a.builtin || a.version));
+
+  const EFFORT_LABELS = { off: "关", low: "低", medium: "中", high: "高" };
+  const AGENT_COLOR = {
+    elara: "ico-indigo", dsh: "ico-blue", claude: "ico-amber", codex: "ico-purple",
+    opencode: "ico-slate", gemini: "ico-blue", qwen: "ico-indigo",
+  };
+
+  function shortModel(raw) {
+    let txt = String(raw || "").trim();
+    if (!txt) return "Model";
+    if (txt.includes("/")) txt = txt.split("/").pop();
+    txt = txt.replace(/^deepseek[-_ ]?/i, "");
+    if (!txt) return raw;
+    if (txt.toLowerCase() === "flash") return "V4.1 Flash";
+    return txt.replace(/_/g, "-").split("-").filter(Boolean)
+      .map((w) => (w.length === 1 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(" ");
+  }
 
   function fmtTime(iso) {
     if (!iso) return "";
     const s = String(iso).replace("T", " ");
     const today = new Date().toISOString().slice(0, 10);
     return s.startsWith(today) ? s.slice(11, 16) : s.slice(5, 16);
+  }
+
+  function fmtDur(sec) {
+    const s = Math.max(0, Math.round(Number(sec || 0)));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  function fmtTok(n) {
+    const v = Number(n || 0);
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
+    if (v >= 1000) return `${(v / 1000).toFixed(1)}K`;
+    return String(v);
   }
 
   function renderMd(raw) {
@@ -44,13 +80,14 @@
     s = esc(s)
       .replace(/`([^`\n]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
-      .replace(/^###\s+(.+)$/gm, "<p><b>$1</b></p>")
-      .replace(/^##\s+(.+)$/gm, "<p style='font-size:15.5px;'><b>$1</b></p>")
+      .replace(/^###\s+(.+)$/gm, "<h4>$1</h4>")
+      .replace(/^##\s+(.+)$/gm, "<h3>$1</h3>")
+      .replace(/^---$/gm, "<hr>")
       .replace(/^[-•]\s+(.+)$/gm, "<li>$1</li>");
     s = s.replace(/(<li>[\s\S]*?<\/li>)/g, "<ul>$1</ul>").replace(/<\/ul>\s*<ul>/g, "");
     const paras = s.split(/\n{2,}/).map((p) => {
       const t = p.trim();
-      if (!t || t.startsWith("<ul>") || t.startsWith("<p") || t.startsWith("__CODE_BLOCK_")) return t;
+      if (!t || /^<(ul|h3|h4|hr)/.test(t) || t.startsWith("__CODE_BLOCK_")) return t;
       return `<p>${t.replace(/\n/g, "<br>")}</p>`;
     });
     let out = paras.join("");
@@ -58,18 +95,13 @@
     return out || esc(raw);
   }
 
-  const AGENT_COLOR = {
-    elara: "ico-indigo", dsh: "ico-blue", claude: "ico-amber", codex: "ico-purple",
-    opencode: "ico-slate", gemini: "ico-blue", qwen: "ico-indigo",
-  };
-  const isHealthy = (a) => Boolean(a && a.installed && (a.builtin || a.version));
-  function agentAvatarHtml(a) {
+  function agentAvatarHtml(a, size = 36) {
     if (a.id === "elara") {
-      return `<img src="/elara-icon.png" class="brand-avatar" style="width:36px;height:36px;" alt="ELARA" />`;
+      return `<img src="/elara-icon.png" class="brand-avatar" style="width:${size}px;height:${size}px;" alt="ELARA" />`;
     }
     const cls = AGENT_COLOR[a.id] || "ico-slate";
     const ch = (a.name || "A").slice(0, 1).toUpperCase();
-    return `<span class="ico-badge round ${cls}" style="font-weight:800;font-size:14px;">${esc(ch)}</span>`;
+    return `<span class="ico-badge round ${cls}" style="width:${size}px;height:${size}px;font-weight:800;font-size:${Math.round(size * 0.4)}px;">${esc(ch)}</span>`;
   }
 
   async function api(path, opts = {}) {
@@ -83,26 +115,43 @@
     return res.json();
   }
 
-  function closeDrawer() {
+  function closeOverlays() {
     $("sidebar").classList.remove("open");
+    $("inspector-pane").classList.remove("mobile-open");
     $("drawer-backdrop").classList.add("hidden");
   }
 
-  const ICO_PHONE = '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>';
+  const ICO_PHONE = '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>';
   const ICO_REFRESH = '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>';
+  const ICO_PLUS = '<path d="M12 5v14M5 12h14"/>';
 
   function setView(name) {
     state.view = name;
-    for (const v of ["chat", "skydive", "agents", "features", "settings"]) {
+    for (const v of ["chat", "hive", "skydive", "agents", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
+    document.querySelectorAll(".sb-nav-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.nav === name);
+    });
     const isChat = name === "chat";
-    $("btn-back").classList.toggle("hidden", isChat);
-    $("btn-menu").classList.toggle("hidden", !isChat);
-    $("btn-header-pill").classList.toggle("hidden", !isChat);
-    $("header-act-ico").innerHTML = isChat ? ICO_PHONE : ICO_REFRESH;
-    $("btn-header-action").title = isChat ? "Skydive 实时语音看屏" : "刷新";
-    closeDrawer();
+    $("btn-back").classList.toggle("hidden", isChat || isDesktop());
+    $("btn-model-capsule").classList.toggle("hidden", !isChat);
+    $("btn-inspector-toggle").classList.toggle("hidden", !isChat);
+    if (isWide()) {
+      $("inspector-pane").classList.toggle("hidden", !isChat);
+    }
+    if (isChat) {
+      $("top-act-ico").innerHTML = ICO_PHONE;
+      $("btn-top-action").title = "Skydive 语音看屏";
+    } else if (name === "hive") {
+      $("top-act-ico").innerHTML = ICO_PLUS;
+      $("btn-top-action").title = "拉一个群";
+    } else {
+      $("top-act-ico").innerHTML = ICO_REFRESH;
+      $("btn-top-action").title = "刷新";
+    }
+    closeOverlays();
+    if (name === "hive") renderHivePage();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "agents") renderAgentsPage();
     if (name === "features") { showFeaturesHome(); renderFeaturesHeader(); }
@@ -110,11 +159,70 @@
   }
 
   function updateEngineBadges() {
+    const s = state.boot?.settings || {};
     const a = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId) || { name: "ELARA Omni" };
     const c = (state.boot?.channels || []).find((x) => x.id === state.selectedChannelId) || (state.boot?.channels || [])[0];
+    const eff = EFFORT_LABELS[s.thinking_effort || "high"] || "高";
+    const mName = c ? shortModel(c.model) : "V4.1 Flash";
     $("chip-engine-lbl").textContent = a.name;
-    $("header-pill-text").textContent = c ? `${a.name} · ${c.model}` : a.name;
-    if ($("active-ch-tag") && c) $("active-ch-tag").textContent = c.model;
+    $("header-pill-text").textContent = `${mName} · ${eff}`;
+    if ($("active-ch-tag") && c) $("active-ch-tag").textContent = mName;
+    if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = mName;
+    if ($("insp-model-val")) $("insp-model-val").textContent = mName;
+    if ($("insp-effort-val")) $("insp-effort-val").textContent = eff;
+    $("btn-toggle-plan").classList.toggle("on", Boolean(s.plan_mode));
+    if ($("insp-plan-chk")) $("insp-plan-chk").checked = Boolean(s.plan_mode);
+  }
+
+  function renderAccountUI(acc) {
+    const a = acc || state.boot?.account || {};
+    const bal = a.balance || {};
+    const prof = a.profile || null;
+    const hasBal = bal.status === "ok" && typeof bal.total === "number";
+    const balStr = hasBal ? `${bal.symbol || "¥"}${Number(bal.total).toFixed(2)}` : "";
+
+    // Sidebar mini balance badge
+    const mini = $("sb-bal-mini");
+    if (hasBal) { mini.textContent = balStr; mini.classList.remove("hidden"); }
+    else mini.classList.add("hidden");
+
+    // Settings Hero Card (DSH Go Screenshot 1)
+    const av = $("acc-avatar-slot");
+    if (prof && prof.avatar_url) {
+      av.innerHTML = `<img src="${esc(prof.avatar_url)}" class="account-avatar" alt="" />`;
+    } else if (prof && prof.name) {
+      av.textContent = prof.name.slice(0, 1).toUpperCase();
+    } else {
+      av.textContent = a.auth_mode === "api_key" ? "KEY" : "DS";
+    }
+
+    if (a.signed_in) {
+      $("acc-name").textContent = prof?.name || "DeepSeek 官方账号";
+      $("acc-balance-line").textContent = hasBal ? `余额 ${balStr}` : "已登录 DeepSeek 官方账号";
+      $("btn-acc-action").classList.add("hidden");
+      $("acc-extra-row").classList.remove("hidden");
+      $("acc-wallet-detail").textContent = hasBal
+        ? `充值 ${bal.symbol}${Number(bal.topped_up || 0).toFixed(2)} · 赠金 ${bal.symbol}${Number(bal.granted || 0).toFixed(2)}`
+        : (prof?.contact || "OAuth 官方令牌已就绪");
+    } else if (a.auth_mode === "api_key") {
+      $("acc-name").textContent = "DeepSeek API Key";
+      $("acc-balance-line").textContent = hasBal
+        ? `余额 ${balStr}`
+        : (bal.status === "invalid_key" ? "API Key 无效或已过期" : "已配置 API Key（点击登录官方账号）");
+      $("btn-acc-action").textContent = "登录账号";
+      $("btn-acc-action").classList.remove("hidden");
+      $("acc-extra-row").classList.toggle("hidden", !hasBal);
+      $("btn-acc-signout").classList.add("hidden");
+      if (hasBal) {
+        $("acc-wallet-detail").textContent = `充值 ${bal.symbol}${Number(bal.topped_up || 0).toFixed(2)} · 赠金 ${bal.symbol}${Number(bal.granted || 0).toFixed(2)}`;
+      }
+    } else {
+      $("acc-name").textContent = "DeepSeek 官方账号";
+      $("acc-balance-line").textContent = "未登录 · 一键浏览器授权查看余额与模型";
+      $("btn-acc-action").textContent = "一键登录";
+      $("btn-acc-action").classList.remove("hidden");
+      $("acc-extra-row").classList.add("hidden");
+    }
   }
 
   async function bootstrap() {
@@ -123,14 +231,18 @@
     const evo = state.boot.evolution;
     $("evo-badge").textContent = `Lv.${evo.level} ${evo.rank} · ${evo.xp} XP`;
     $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · v${esc(state.boot.version)}`;
+    $("insp-ver-val").textContent = `ELARA v${state.boot.version}`;
 
-    // Default to a healthy installed agent (prefer ELARA Omni if saved default is broken/uninstalled)
     const defA = state.boot.agents.find((x) => x.id === state.boot.settings.default_agent && isHealthy(x));
     state.selectedAgentId = defA ? defA.id : "elara";
     state.selectedChannelId = state.boot.active_channel_id || (state.boot.channels[0]?.id || "");
     updateEngineBadges();
+    renderAccountUI(state.boot.account);
     renderAgentPills();
     renderConversations();
+    renderInspectorPlugins();
+    renderInspectorSession();
+
     if (!state.activeConvId && state.boot.conversations.length) {
       await selectConversation(state.boot.conversations[0].id);
     }
@@ -147,7 +259,7 @@
       box.appendChild(b);
     };
     mk("", "全部");
-    for (const a of (state.boot?.agents || []).slice(0, 6)) mk(a.id, a.name);
+    for (const a of (state.boot?.agents || []).slice(0, 5)) mk(a.id, a.name);
   }
 
   async function refreshConversations() {
@@ -162,7 +274,7 @@
     list.innerHTML = "";
     const convs = state.boot?.conversations || [];
     if (!convs.length) {
-      list.innerHTML = '<div class="row-sub" style="padding:14px 8px;">暂无对话，点上方「＋ 新对话」开始。</div>';
+      list.innerHTML = '<div class="row-sub" style="padding:14px 8px;">暂无对话，点上方「新对话」开始。</div>';
       return;
     }
     for (const c of convs) {
@@ -181,6 +293,46 @@
     }
   }
 
+  // ── Right Inspector (DSH Go Screenshots 2 & 3) ──
+  function renderInspectorSession() {
+    const s = state.boot?.settings || {};
+    const conv = state.activeConv;
+    $("insp-conv-title").textContent = conv?.title || "新对话";
+    const t = state.telemetry || {
+      rounds: Math.floor(state.messages.length / 2), elapsed_s: 0, steps: 0, modified_files: 0,
+      tokens_per_sec: 0, context_used: 0, context_max: 1_048_576, context_pct: 0, total_tokens: 0, cache_hit_pct: 0,
+    };
+    $("insp-rounds").textContent = `共 ${t.rounds} 轮`;
+    $("tele-time").textContent = fmtDur(t.elapsed_s);
+    $("tele-steps").textContent = String(t.steps);
+    $("tele-files").textContent = String(t.modified_files);
+    $("tele-tps").textContent = t.tokens_per_sec ? String(t.tokens_per_sec) : "--";
+    $("tele-ctx-nums").textContent = `${t.context_pct}% · ${fmtTok(t.context_used)} / ${fmtTok(t.context_max)}`;
+    $("tele-ctx-fill").style.width = `${Math.max(2, Math.min(100, t.context_pct))}%`;
+    $("tele-ctx-foot").textContent = `已用 ${fmtTok(t.total_tokens)} tokens · 命中 ${t.cache_hit_pct}%`;
+
+    const ws = (conv?.workspace || s.default_workspace || "workspace").split(/[\\/]/).filter(Boolean).pop() || "workspace";
+    $("insp-ws-val").textContent = ws;
+    $("insp-perm-sel").value = s.permission_mode || "confirm_writes";
+    $("insp-plan-chk").checked = Boolean(s.plan_mode);
+    $("insp-preset-sel").value = s.agent_preset || "standard";
+    updateEngineBadges();
+  }
+
+  function renderInspectorPlugins() {
+    const box = $("insp-plugins-list");
+    const items = state.boot?.plugins_overview || [];
+    box.innerHTML = items.map((p) => `
+      <div class="group-row no-ico">
+        <div class="row-body">
+          <div class="row-title" style="font-size:14px;">${esc(p.name)}</div>
+          <div class="row-sub">${esc(p.desc)}</div>
+        </div>
+        <span class="tag-pill ${p.enabled ? "ok" : ""}">${p.enabled ? "已启用" : "已停用"}</span>
+      </div>
+    `).join("") || '<div class="group-row no-ico"><div class="row-sub">暂无已加载插件。</div></div>';
+  }
+
   function connectStream(convId) {
     if (state.sse) { state.sse.close(); state.sse = null; }
     const tok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
@@ -188,8 +340,7 @@
     es.onmessage = (e) => {
       const ev = JSON.parse(e.data);
       if (ev.type === "emergency_stop") {
-        stopTtsAudio();
-        setRunningUI(false);
+        stopTtsAudio(); setRunningUI(false);
         $("sky-voice-status").textContent = `已触发急停：${ev.reason || ""}`;
         return;
       }
@@ -209,20 +360,16 @@
         state.streamText += ev.delta || "";
         renderMessages();
       } else if (ev.type === "approval_needed") {
-        state.pendingApprovals = [ev];
-        renderApprovals();
+        state.pendingApprovals = [ev]; renderApprovals();
       } else if (ev.type === "approval_resolved") {
-        state.pendingApprovals = [];
-        renderApprovals();
+        state.pendingApprovals = []; renderApprovals();
       } else if (ev.type === "done" || ev.type === "error") {
         const doneMsg = ev.message;
-        state.streamText = "";
-        state.streamSteps = [];
+        state.streamText = ""; state.streamSteps = [];
         setRunningUI(false);
         if (doneMsg && doneMsg.content && state.view === "skydive") {
           const rb = $("sky-reply-box");
-          rb.classList.remove("hidden");
-          rb.innerHTML = renderMd(doneMsg.content);
+          rb.classList.remove("hidden"); rb.innerHTML = renderMd(doneMsg.content);
           if ($("chk-sky-tts").checked) speakText(doneMsg.content);
         }
         selectConversation(state.activeConvId, false);
@@ -240,18 +387,20 @@
   async function selectConversation(convId, reconnect = true) {
     state.activeConvId = convId;
     const data = await api(`/api/conversations/${convId}/messages`);
+    state.activeConv = data.conversation || null;
     state.messages = data.messages || [];
     state.artifacts = data.artifacts || [];
     state.pendingApprovals = data.pending_approvals || [];
+    state.telemetry = data.telemetry || null;
     if (data.conversation) {
       const aObj = (state.boot?.agents || []).find((x) => x.id === data.conversation.agent_id && isHealthy(x));
       state.selectedAgentId = aObj ? aObj.id : "elara";
-      updateEngineBadges();
       setRunningUI(data.conversation.status === "running" || data.conversation.status === "pending_approval");
     }
     renderConversations();
     renderMessages();
     renderApprovals();
+    renderInspectorSession();
     if (reconnect) connectStream(convId);
   }
 
@@ -268,8 +417,7 @@
 
   async function resolveApproval(approvalId, decision) {
     await api("/api/approvals/resolve", { method: "POST", body: JSON.stringify({ approval_id: approvalId, decision }) });
-    state.pendingApprovals = [];
-    renderApprovals();
+    state.pendingApprovals = []; renderApprovals();
   }
 
   function renderMessages() {
@@ -290,9 +438,10 @@
         : `<div class="msg-bubble">${renderMd(m.content)}</div>`;
       const tools = m.role === "assistant"
         ? `<div class="msg-tools">
-            <button class="msg-tool-btn" data-evo-skill="${idx}">进化成技能</button>
-            <button class="msg-tool-btn" data-evo-reflect="${idx}">纠偏记经验</button>
+            <button class="msg-tool-btn" data-copy-msg="${idx}">复制</button>
             <button class="msg-tool-btn" data-speak-msg="${idx}">朗读</button>
+            <button class="msg-tool-btn" data-evo-skill="${idx}">进化技能</button>
+            <button class="msg-tool-btn" data-evo-reflect="${idx}">纠偏</button>
           </div>`
         : "";
       html += `<div class="msg ${m.role}">${proc}${bubble}${tools}</div>`;
@@ -303,6 +452,12 @@
       html += `<div class="msg assistant">${proc}<div class="msg-bubble">${state.streamText ? renderMd(state.streamText) : "思考中…"}</div></div>`;
     }
     list.innerHTML = html;
+    list.querySelectorAll("[data-copy-msg]").forEach((b) => {
+      b.onclick = async () => {
+        await navigator.clipboard.writeText(state.messages[Number(b.dataset.copyMsg)]?.content || "");
+        b.textContent = "已复制"; setTimeout(() => { b.textContent = "复制"; }, 1200);
+      };
+    });
     list.querySelectorAll("[data-speak-msg]").forEach((b) => {
       b.onclick = () => speakText(state.messages[Number(b.dataset.speakMsg)]?.content || "");
     });
@@ -312,11 +467,8 @@
         const goal = m?.meta?.goal || state.messages[Math.max(0, Number(b.dataset.evoSkill) - 1)]?.content || "";
         const name = prompt("为这条进化技能起个简短名称：", goal.slice(0, 20));
         if (!name) return;
-        const r = await api("/api/evolution/crystallize", {
-          method: "POST", body: JSON.stringify({ name, goal, steps: m?.steps || [] }),
-        });
-        state.boot.skills = r.skills;
-        state.boot.evolution = r.evolution;
+        const r = await api("/api/evolution/crystallize", { method: "POST", body: JSON.stringify({ name, goal, steps: m?.steps || [] }) });
+        state.boot.skills = r.skills; state.boot.evolution = r.evolution;
         $("evo-badge").textContent = `Lv.${r.evolution.level} ${r.evolution.rank} · ${r.evolution.xp} XP`;
         alert(`已沉淀为永久技能「${r.skill.name}」（+45 XP）`);
       };
@@ -328,8 +480,7 @@
         const fb = prompt("告诉艾拉拉下次应怎么做（永久写入避坑经验）：");
         if (!fb) return;
         const r = await api("/api/evolution/reflect", { method: "POST", body: JSON.stringify({ goal, feedback: fb }) });
-        state.boot.lessons = r.lessons;
-        state.boot.evolution = r.evolution;
+        state.boot.lessons = r.lessons; state.boot.evolution = r.evolution;
         $("evo-badge").textContent = `Lv.${r.evolution.level} ${r.evolution.rank} · ${r.evolution.xp} XP`;
         alert("已记住这条避坑经验（+15 XP）");
       };
@@ -339,71 +490,102 @@
   }
 
   async function sendPrompt(text, opts = {}) {
-    const content = (text || $("composer-input").value).trim();
+    const inp = $("composer-input");
+    const content = (text || inp.value).trim();
     if (!content) return;
-    $("composer-input").value = "";
+    inp.value = ""; inp.style.height = "auto";
     if (!state.activeConvId) {
       const created = await api("/api/conversations", {
         method: "POST", body: JSON.stringify({ title: content.slice(0, 28), agent_id: state.selectedAgentId }),
       });
       await selectConversation(created.conversation.id);
     }
-    const attachScreen = Boolean(opts.attachScreen || state.attachScreen);
-    state.streamText = "";
-    state.streamSteps = [];
+    state.streamText = ""; state.streamSteps = [];
     state.messages.push({ role: "user", content, steps: [] });
-    renderMessages();
-    setRunningUI(true);
+    renderMessages(); setRunningUI(true);
     if (opts.showInSkydive) {
       const rb = $("sky-reply-box");
-      rb.classList.remove("hidden");
-      rb.textContent = "正在看屏思考与执行…";
+      rb.classList.remove("hidden"); rb.textContent = "正在看屏思考与执行…";
     }
     await api(`/api/conversations/${state.activeConvId}/send`, {
       method: "POST",
       body: JSON.stringify({
-        content,
-        agent_id: state.selectedAgentId,
-        channel_id: state.selectedChannelId,
-        attach_screen: attachScreen,
+        content, agent_id: state.selectedAgentId, channel_id: state.selectedChannelId,
+        attach_screen: Boolean(opts.attachScreen || state.attachScreen),
       }),
     });
     refreshConversations();
   }
 
-  // ── Engine & Model Bottom Sheet ──
-  function openEngineSheet() {
+  // ── Model & Thinking Effort Bottom Sheet (DSH Go model_sheet.dart) ──
+  function openModelSheet() {
+    const curEff = state.boot?.settings?.thinking_effort || "high";
+    document.querySelectorAll("#effort-bar .effort-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.effort === curEff);
+    });
+
+    const curCh = (state.boot?.channels || []).find((c) => c.id === state.selectedChannelId);
+    const dsModels = state.boot?.account?.models || [];
+    const dmBox = $("sheet-ds-models");
+    dmBox.innerHTML = "";
+    for (const m of dsModels) {
+      const active = curCh && curCh.model === m.id && (curCh.base_url || "").includes("deepseek");
+      const row = document.createElement("div");
+      row.className = "group-row no-ico clickable";
+      row.innerHTML = `
+        <div class="row-body">
+          <div class="row-title">${esc(m.name)} ${active ? '<span class="tag-pill active">使用中</span>' : ""}</div>
+          <div class="row-sub">${esc(m.id)} · ${fmtTok(m.context_window)} 上下文 · ${esc(m.badge || "通用")}</div>
+        </div>
+        <span class="chev">›</span>
+      `;
+      row.onclick = async () => {
+        const dsCh = (state.boot?.channels || []).find((c) => (c.base_url || "").includes("deepseek"));
+        const r = await api("/api/models/select", {
+          method: "POST",
+          body: JSON.stringify({ channel_id: dsCh ? dsCh.id : state.selectedChannelId, model: m.id }),
+        });
+        state.boot.channels = r.channels;
+        state.boot.active_channel_id = r.active_channel_id;
+        state.selectedChannelId = r.active_channel_id;
+        updateEngineBadges();
+        $("model-sheet").classList.add("hidden");
+      };
+      dmBox.appendChild(row);
+    }
+
     const sa = $("sheet-agents");
     sa.innerHTML = "";
     for (const a of state.boot?.agents || []) {
-      const row = document.createElement("div");
-      row.className = "group-row clickable";
       const ok = isHealthy(a);
       const broken = a.installed && !a.builtin && !a.version;
+      const row = document.createElement("div");
+      row.className = "group-row clickable";
       row.innerHTML = `
-        ${agentAvatarHtml(a)}
+        ${agentAvatarHtml(a, 34)}
         <div class="row-body">
           <div class="row-title">${esc(a.name)} ${a.id === state.selectedAgentId ? '<span class="tag-pill active">当前</span>' : ""}</div>
-          <div class="row-sub">${ok ? (a.version ? `已就绪 · ${esc(a.version)}` : "已就绪") : broken ? "安装不完整 · 点去重装" : "未安装（去 Agent 中心安装）"}</div>
+          <div class="row-sub">${ok ? `已就绪 · ${esc(a.version)}` : broken ? "安装不完整 · 点去重装" : "未安装（去 Agent 中心安装）"}</div>
         </div>
       `;
       row.onclick = () => {
-        if (!ok) { $("engine-sheet").classList.add("hidden"); setView("agents"); return; }
+        if (!ok) { $("model-sheet").classList.add("hidden"); setView("agents"); return; }
         state.selectedAgentId = a.id;
         updateEngineBadges();
-        $("engine-sheet").classList.add("hidden");
+        $("model-sheet").classList.add("hidden");
       };
       sa.appendChild(row);
     }
+
     const sc = $("sheet-channels");
     sc.innerHTML = "";
     for (const c of state.boot?.channels || []) {
       const row = document.createElement("div");
-      row.className = "group-row clickable";
+      row.className = "group-row no-ico clickable";
       row.innerHTML = `
         <div class="row-body">
-          <div class="row-title">${esc(c.name)} ${c.id === state.selectedChannelId ? '<span class="tag-pill active">使用中</span>' : ""}</div>
-          <div class="row-sub">${esc(c.model)} · ${c.has_key ? "Key 已就绪" : "未填 Key"}</div>
+          <div class="row-title">${esc(c.name)} ${c.id === state.selectedChannelId ? '<span class="tag-pill active">当前渠道</span>' : ""}</div>
+          <div class="row-sub">${esc(c.model)} · ${c.has_key ? "已认证" : (state.boot?.account?.signed_in && (c.base_url || "").includes("deepseek") ? "官方账号已登录" : "未填 Key")}</div>
         </div>
       `;
       row.onclick = async () => {
@@ -411,14 +593,54 @@
         await api("/api/channels/activate", { method: "POST", body: JSON.stringify({ id: c.id }) });
         state.boot.active_channel_id = c.id;
         updateEngineBadges();
-        $("engine-sheet").classList.add("hidden");
+        $("model-sheet").classList.add("hidden");
       };
       sc.appendChild(row);
     }
-    $("engine-sheet").classList.remove("hidden");
+    $("model-sheet").classList.remove("hidden");
   }
 
-  // ── TTS & Full-Duplex Skydive Voice ──
+  // ── Dedicated Hive View & "拉一个群" Bottom Sheet (DSH Go Screenshots 5 & 6) ──
+  function renderHivePage() {
+    const ready = (state.boot?.agents || []).filter(isHealthy);
+    $("hive-device-meta").textContent = `1 台设备 · ${ready.length} 个就绪 Agent`;
+    const wrap = $("hive-hex-wrap");
+    wrap.innerHTML = `
+      <div class="hex-node-ring"><div class="hex-node"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div></div>
+      ${ready.map((a) => `<div class="hex-node-ring"><div class="hex-node" title="${esc(a.name)}">${agentAvatarHtml(a, 34)}</div></div>`).join("")}
+    `;
+    const hist = (state.boot?.conversations || []).filter((c) => (c.title || "").includes("蜂巢"));
+    const hc = $("hive-history-card");
+    hc.innerHTML = hist.length
+      ? hist.map((c) => `
+          <div class="group-row no-ico clickable" data-open-conv="${c.id}">
+            <div class="row-body"><div class="row-title">${esc(c.title)}</div><div class="row-sub">${fmtTime(c.updated_at)}</div></div>
+            <span class="chev">›</span>
+          </div>`).join("")
+      : '<div class="group-row no-ico"><div class="row-sub">还没有一起做过事，点上方「拉一个群」开启多 Agent 协作。</div></div>';
+    hc.querySelectorAll("[data-open-conv]").forEach((el) => {
+      el.onclick = () => { setView("chat"); selectConversation(el.dataset.openConv); };
+    });
+  }
+
+  function openHiveSheet() {
+    const hc = $("hive-checks");
+    hc.innerHTML = "";
+    for (const a of (state.boot?.agents || []).filter(isHealthy)) {
+      const b = document.createElement("button");
+      b.className = "eng-pill active";
+      b.dataset.hiveId = a.id;
+      b.textContent = a.name;
+      b.onclick = () => b.classList.toggle("active");
+      hc.appendChild(b);
+    }
+    const ws = (state.boot?.settings?.default_workspace || "workspace").split(/[\\/]/).filter(Boolean).pop() || "workspace";
+    $("hive-ws-pill").textContent = ws;
+    $("hive-sheet").classList.remove("hidden");
+    setTimeout(() => $("hive-goal").focus(), 120);
+  }
+
+  // ── TTS & Skydive Full-Duplex Voice ──
   function stopTtsAudio() {
     if (state.ttsAudio) {
       try { state.ttsAudio.pause(); state.ttsAudio.currentTime = 0; } catch {}
@@ -434,7 +656,7 @@
     try {
       const res = await fetch("/api/tts", {
         method: "POST", headers,
-        body: JSON.stringify({ text: text.slice(0, 200), voice: $("sky-voice-sel")?.value || "xiaoyi" }),
+        body: JSON.stringify({ text: text.slice(0, 220), voice: $("sky-voice-sel")?.value || "xiaoyi" }),
       });
       if (!res.ok) return;
       const url = URL.createObjectURL(await res.blob());
@@ -451,19 +673,15 @@
     if (!SR) { alert("当前浏览器不支持原生语音识别（推荐 Edge / Chrome 或手机 App）。"); return; }
     if (state.recognizer) {
       try { state.recognizer.stop(); } catch {}
-      state.recognizer = null;
-      state.skyListening = false;
+      state.recognizer = null; state.skyListening = false;
       $("btn-sky-mic").textContent = "开始全双工语音";
       $("btn-chat-mic").classList.remove("live");
       $("sky-voice-status").textContent = "已停止聆听";
       return;
     }
     const rec = new SR();
-    rec.lang = "zh-CN";
-    rec.interimResults = true;
-    rec.continuous = forSkydive;
-    state.recognizer = rec;
-    state.skyListening = true;
+    rec.lang = "zh-CN"; rec.interimResults = true; rec.continuous = forSkydive;
+    state.recognizer = rec; state.skyListening = true;
     if (forSkydive) {
       $("btn-sky-mic").textContent = "停止语音（说话自动打断）";
       $("sky-voice-status").textContent = "正在全双工聆听…直接说出指令";
@@ -486,8 +704,7 @@
     };
     rec.onerror = rec.onend = () => {
       if (state.skyListening && forSkydive) { try { rec.start(); } catch {} return; }
-      state.recognizer = null;
-      state.skyListening = false;
+      state.recognizer = null; state.skyListening = false;
       $("btn-sky-mic").textContent = "开始全双工语音";
       $("btn-chat-mic").classList.remove("live");
     };
@@ -515,38 +732,25 @@
     state.skyTimer = setInterval(pull, 1300);
   }
 
-  // ── Agent Center (DSH Go Screenshots 1 & 2) ──
+  // ── Agent Center ──
   async function renderAgentsPage() {
     const data = await api("/api/agents");
     state.boot.agents = data.agents;
     $("hive-active-count").textContent = `${(data.active_runs || []).length} 运行中`;
 
-    // Hive pills
-    const hc = $("hive-checks");
-    hc.innerHTML = "";
-    for (const a of data.agents) {
-      const b = document.createElement("button");
-      b.className = "eng-pill" + (a.id === "elara" ? " active" : "");
-      b.dataset.hiveId = a.id;
-      b.textContent = a.name;
-      b.onclick = () => b.classList.toggle("active");
-      hc.appendChild(b);
-    }
-
-    // Channels inside collapsible drawer
     const cl = $("channels-list");
     cl.innerHTML = "";
     for (const c of state.boot.channels) {
       const active = c.id === state.boot.active_channel_id;
       const row = document.createElement("div");
-      row.className = "group-row";
+      row.className = "group-row no-ico";
       row.innerHTML = `
         <div class="row-body">
           <div class="row-title">${esc(c.name)} ${active ? '<span class="tag-pill active">使用中</span>' : ""}</div>
           <div class="row-sub">${esc(c.model)} · ${c.has_key ? "Key 已配" : "未填 Key"}</div>
         </div>
         <div class="row-tail">
-          ${!active ? `<button class="act-pill soft" data-act="use">启用</button>` : ""}
+          ${!active ? '<button class="act-pill soft" data-act="use">启用</button>' : ""}
           <button class="act-pill neutral" data-act="edit">编辑</button>
           <button class="act-pill neutral" data-act="test">测试</button>
         </div>
@@ -573,16 +777,13 @@
       b.textContent = p.name.split("（")[0];
       b.onclick = () => {
         state.editingChannelId = k;
-        $("ch-name").value = p.name;
-        $("ch-kind").value = p.kind;
-        $("ch-url").value = p.base_url;
-        $("ch-model").value = p.model;
+        $("ch-name").value = p.name; $("ch-kind").value = p.kind;
+        $("ch-url").value = p.base_url; $("ch-model").value = p.model;
         $("ch-vision").checked = p.model.includes("flash") || p.kind === "anthropic" || p.model.includes("4o");
       };
       cp.appendChild(b);
     }
 
-    // Default startup selector
     const defSel = $("set-default-agent");
     defSel.innerHTML = "";
     for (const a of data.agents) {
@@ -593,7 +794,6 @@
       defSel.appendChild(o);
     }
 
-    // Split Primary & More Agents (Exact DSH Go Grouping!)
     const renderAgentGroup = (containerId, list) => {
       const box = $(containerId);
       box.innerHTML = "";
@@ -601,20 +801,14 @@
         const isDef = a.id === state.boot.settings.default_agent;
         const broken = a.installed && !a.builtin && !a.version;
         const subTxt = a.builtin
-          ? "ELARA Omni 自带 · 就绪"
-          : a.installing
-            ? "后台安装中…"
-            : broken
-              ? "安装不完整 · 建议重装"
-              : a.installed
-                ? `${a.version} · 已安装`
-                : "未安装";
+          ? `ELARA Omni 自带 · v${a.version}`
+          : a.installing ? "后台安装中…"
+            : broken ? "安装不完整 · 建议重装"
+              : a.installed ? `${a.version} · 已安装` : "未安装";
         const tailHtml = a.builtin
           ? (isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>')
-          : a.installing
-            ? '<span class="tag-pill warn">安装中</span>'
-            : (!a.installed || broken)
-              ? `<button class="act-pill soft" data-act="install">${broken ? "重装" : "安装"}</button>`
+          : a.installing ? '<span class="tag-pill warn">安装中</span>'
+            : (!a.installed || broken) ? `<button class="act-pill soft" data-act="install">${broken ? "重装" : "安装"}</button>`
               : (isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>');
 
         const row = document.createElement("div");
@@ -659,7 +853,7 @@
     $("ch-vision").checked = c ? Boolean(c.supports_vision) : true;
   }
 
-  // ── All Features 9-Grid & Sub-Pages (DSH Go Screenshot 4) ──
+  // ── All Features ──
   function showFeaturesHome() {
     $("features-home").classList.remove("hidden");
     $("feature-subpage").classList.add("hidden");
@@ -686,16 +880,17 @@
       window.open(`/api/conversations/${state.activeConvId}/export.zip${tok}`, "_blank");
       return;
     }
+    if (tool === "details") {
+      setView("chat");
+      toggleInspector(true);
+      return;
+    }
     $("features-home").classList.add("hidden");
     $("feature-subpage").classList.remove("hidden");
     const box = $("feature-detail");
 
-    if (tool === "details") {
-      box.innerHTML = `<div class="row-title">对话详情</div><div class="row-sub" style="margin-top:6px;">对话 ID：${esc(state.activeConvId || "无")} · 消息数：${state.messages.length} · 产出文件：${state.artifacts.length}</div>`;
-      return;
-    }
     if (tool === "artifacts") {
-      const items = state.artifacts.map((a) => `<div class="group-row"><div class="row-body"><div class="row-title">${esc(a.name)}</div><div class="row-sub">${esc(a.path)} · ${a.size_bytes} B</div></div></div>`).join("");
+      const items = state.artifacts.map((a) => `<div class="group-row no-ico"><div class="row-body"><div class="row-title">${esc(a.name)}</div><div class="row-sub">${esc(a.path)} · ${a.size_bytes} B</div></div></div>`).join("");
       box.innerHTML = `<div class="row-title" style="margin-bottom:6px;">产出的文件</div>${items || '<div class="row-sub">当前对话暂无产出文件。</div>'}`;
       return;
     }
@@ -719,13 +914,13 @@
     }
     if (tool === "tasks") {
       await bootstrap();
-      const rows = (state.boot.tasks || []).map((t) => `<div class="group-row"><div class="row-body"><div class="row-title">${esc(t.title)}</div><div class="row-sub">${esc(t.agent_id)} · ${esc(t.status)} · ${fmtTime(t.started_at)}</div></div></div>`).join("");
+      const rows = (state.boot.tasks || []).map((t) => `<div class="group-row no-ico"><div class="row-body"><div class="row-title">${esc(t.title)}</div><div class="row-sub">${esc(t.agent_id)} · ${esc(t.status)} · ${fmtTime(t.started_at)}</div></div></div>`).join("");
       box.innerHTML = `<div class="row-title" style="margin-bottom:6px;">后台任务</div>${rows || '<div class="row-sub">暂无后台任务。</div>'}`;
       return;
     }
     if (tool === "plans") {
       const rows = (state.boot.plans || []).map((p) => `
-        <div class="group-row">
+        <div class="group-row no-ico">
           <div class="row-body"><div class="row-title">${p.status === "done" ? "✓ " : ""}${esc(p.title)}</div></div>
           <div class="row-tail">
             <button class="act-pill soft" data-plan-tog="${p.id}" data-next="${p.status === "done" ? "todo" : "done"}">${p.status === "done" ? "重开" : "完成"}</button>
@@ -756,12 +951,12 @@
       const evo = await api("/api/evolution");
       state.boot.evolution = evo.stats;
       const sRows = (evo.skills || []).map((sk) => `
-        <div class="group-row">
+        <div class="group-row no-ico">
           <div class="row-body"><div class="row-title">${esc(sk.name)} <span class="tag-pill active">Lv.${sk.level}</span></div><div class="row-sub">${esc(sk.description)}</div></div>
           <button class="act-pill soft" data-use-sk="${esc(sk.prompt_template)}">使用</button>
         </div>`).join("");
       const lRows = (evo.lessons || []).map((ls) => `
-        <div class="group-row">
+        <div class="group-row no-ico">
           <div class="row-body"><div class="row-title">${esc(ls.lesson)}</div><div class="row-sub">来源：${esc(ls.goal || "纠偏")}</div></div>
           <button class="act-pill neutral" data-del-ls="${ls.id}">删除</button>
         </div>`).join("");
@@ -809,7 +1004,7 @@
       return;
     }
     const rows = (data.entries || []).map((e) => `
-      <div class="group-row clickable" data-fb="${esc(e.path)}">
+      <div class="group-row no-ico clickable" data-fb="${esc(e.path)}">
         <div class="row-body"><div class="row-title">${esc(e.name)}</div><div class="row-sub">${e.is_dir ? "文件夹" : `${e.size.toLocaleString()} B`}</div></div>
         <span class="chev">›</span>
       </div>`).join("");
@@ -818,17 +1013,19 @@
     box.querySelectorAll("[data-fb]").forEach((r) => r.onclick = () => loadFileBrowser(r.dataset.fb));
   }
 
-  // ── Settings Page (DSH Go Screenshots 5, 6, 7) ──
+  // ── Settings Page ──
   function renderSettingsPage() {
     const s = state.boot.settings;
     const evo = state.boot.evolution;
-    $("set-evo-sub").textContent = `Lv.${evo.level} ${evo.rank} · ${evo.xp} XP`;
+    renderAccountUI(state.boot.account);
+    $("set-evo-tag").textContent = `Lv.${evo.level} · ${evo.xp} XP`;
     $("set-engine-line").textContent = `本机引擎 · 运行中 · ELARA Omni v${state.boot.version}`;
     const tok = state.token ? `?token=${encodeURIComponent(state.token)}&t=${Date.now()}` : `?t=${Date.now()}`;
     $("pair-qr-img").src = `/api/pair-qr.svg${tok}`;
     $("pair-url-code").textContent = state.boot.host.pair_url;
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
+    $("set-preset").value = s.agent_preset || "standard";
     $("set-cua").checked = Boolean(s.computer_control_enabled);
     $("set-web").checked = Boolean(s.web_search_enabled);
     $("set-ws").value = s.default_workspace || "";
@@ -836,62 +1033,201 @@
     $("set-collapse").checked = Boolean(s.collapse_process_on_done);
     $("set-ota-url").value = s.ota_manifest_url || "";
     $("about-ver").textContent = `v${state.boot.version} · ${state.boot.host.lan_url}`;
+    updateEngineBadges();
   }
 
   async function saveSetting(patch) {
     const r = await api("/api/settings", { method: "POST", body: JSON.stringify(patch) });
     state.boot.settings = r.settings;
     document.body.dataset.theme = r.settings.theme || "mist_blue";
+    updateEngineBadges();
+    renderInspectorSession();
+  }
+
+  function toggleInspector(forceOpen) {
+    const pane = $("inspector-pane");
+    if (isWide()) {
+      const willClose = forceOpen === true ? false : !pane.classList.contains("desktop-closed");
+      pane.classList.toggle("desktop-closed", willClose);
+      $("btn-inspector-toggle").classList.toggle("active", !willClose);
+    } else {
+      const open = forceOpen === true ? true : !pane.classList.contains("mobile-open");
+      pane.classList.toggle("mobile-open", open);
+      $("drawer-backdrop").classList.toggle("hidden", !open);
+    }
   }
 
   // ── Event Bindings ──
-  $("btn-menu").onclick = () => { $("sidebar").classList.add("open"); $("drawer-backdrop").classList.remove("hidden"); };
-  $("drawer-backdrop").onclick = closeDrawer;
+  $("btn-sidebar-toggle").onclick = () => {
+    if (isDesktop()) {
+      $("sidebar").classList.toggle("desktop-collapsed");
+    } else {
+      $("sidebar").classList.add("open");
+      $("drawer-backdrop").classList.remove("hidden");
+    }
+  };
+  $("drawer-backdrop").onclick = closeOverlays;
   $("btn-back").onclick = () => setView("chat");
-  $("btn-header-pill").onclick = openEngineSheet;
-  $("btn-pick-engine").onclick = openEngineSheet;
-  $("engine-sheet").onclick = (e) => { if (e.target === $("engine-sheet")) $("engine-sheet").classList.add("hidden"); };
+  $("btn-brand-home").onclick = () => setView("chat");
+  $("btn-inspector-toggle").onclick = () => toggleInspector();
 
-  $("btn-header-action").onclick = () => {
+  document.querySelectorAll(".sb-nav-btn").forEach((b) => {
+    b.onclick = () => setView(b.dataset.nav);
+  });
+  $("btn-nav-features").onclick = () => setView("features");
+  $("btn-nav-settings").onclick = $("btn-nav-host").onclick = () => setView("settings");
+  $("btn-set-go-agents").onclick = () => setView("agents");
+  $("btn-set-open-models").onclick = openModelSheet;
+  $("btn-agent-go-hive").onclick = () => setView("hive");
+  $("btn-open-hive-sheet").onclick = openHiveSheet;
+  $("btn-set-pet-card").onclick = () => alert("桌面 3D 艾拉拉已与当前 ELARA Omni 主机实时联动，共享记忆、技能与对话。");
+
+  $("btn-model-capsule").onclick = openModelSheet;
+  $("btn-pick-engine").onclick = openModelSheet;
+  $("model-sheet").onclick = (e) => { if (e.target === $("model-sheet")) $("model-sheet").classList.add("hidden"); };
+  $("hive-sheet").onclick = (e) => { if (e.target === $("hive-sheet")) $("hive-sheet").classList.add("hidden"); };
+
+  document.querySelectorAll("#effort-bar .effort-btn").forEach((b) => {
+    b.onclick = async () => {
+      document.querySelectorAll("#effort-bar .effort-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      await saveSetting({ thinking_effort: b.dataset.effort });
+    };
+  });
+  $("btn-sheet-refresh-models").onclick = async () => {
+    $("btn-sheet-refresh-models").textContent = "刷新中…";
+    state.boot.account = await api("/api/account?refresh=1");
+    $("btn-sheet-refresh-models").textContent = "刷新模型";
+    renderAccountUI(state.boot.account);
+    openModelSheet();
+  };
+
+  $("btn-top-action").onclick = () => {
     if (state.view === "chat") setView("skydive");
+    else if (state.view === "hive") openHiveSheet();
     else if (state.view === "agents") renderAgentsPage();
-    else if (state.view === "settings") bootstrap().then(renderSettingsPage);
+    else if (state.view === "settings") api("/api/account?refresh=1").then((acc) => { state.boot.account = acc; renderSettingsPage(); });
     else if (state.view === "skydive") syncSkydiveStatus();
     else bootstrap();
   };
 
-  $("btn-nav-agents").onclick = $("btn-set-go-agents").onclick = () => setView("agents");
-  $("btn-nav-features").onclick = () => setView("features");
-  $("btn-nav-settings").onclick = $("btn-nav-host").onclick = () => setView("settings");
+  // Official DeepSeek Account OAuth Login & Balance
+  $("btn-acc-refresh").onclick = async () => {
+    $("acc-balance-line").textContent = "正在刷新余额…";
+    state.boot.account = await api("/api/account?refresh=1");
+    renderAccountUI(state.boot.account);
+  };
+  $("btn-acc-action").onclick = async () => {
+    $("btn-acc-action").textContent = "跳转中…";
+    const r = await api("/api/account/sign-in", { method: "POST", body: JSON.stringify({ open_browser: true }) });
+    if (!r.ok) {
+      alert(r.error || "发起 DeepSeek 登录失败");
+      $("btn-acc-action").textContent = "一键登录";
+      return;
+    }
+    if (r.authorize_url) window.open(r.authorize_url, "_blank");
+    $("acc-balance-line").textContent = "请在浏览器中确认 DeepSeek 授权…";
+    if (state.oauthPoll) clearInterval(state.oauthPoll);
+    let tries = 0;
+    state.oauthPoll = setInterval(async () => {
+      tries++;
+      const acc = await api("/api/account?refresh=1");
+      if (acc.signed_in || tries > 40) {
+        clearInterval(state.oauthPoll); state.oauthPoll = null;
+        state.boot.account = acc;
+        renderAccountUI(acc);
+      }
+    }, 2500);
+  };
+  $("btn-acc-signout").onclick = async () => {
+    if (!confirm("确定退出当前 DeepSeek 官方账号？")) return;
+    const r = await api("/api/account/sign-out", { method: "POST" });
+    state.boot.account = r.account;
+    renderAccountUI(r.account);
+  };
+
+  // Settings live search
+  $("settings-search").oninput = (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll("[data-setting-group] .group-row").forEach((row) => {
+      const txt = (row.textContent + " " + (row.dataset.kw || "")).toLowerCase();
+      row.style.display = (!q || txt.includes(q)) ? "" : "none";
+    });
+  };
+
+  // Inspector controls
+  $("seg-info").onclick = () => {
+    $("seg-info").classList.add("active"); $("seg-plugins").classList.remove("active");
+    $("insp-body-info").classList.remove("hidden"); $("insp-body-plugins").classList.add("hidden");
+  };
+  $("seg-plugins").onclick = () => {
+    $("seg-plugins").classList.add("active"); $("seg-info").classList.remove("active");
+    $("insp-body-plugins").classList.remove("hidden"); $("insp-body-info").classList.add("hidden");
+  };
+  $("btn-insp-term").onclick = () => { setView("features"); openFeatureSubpage("terminal"); };
+  $("btn-insp-export").onclick = () => openFeatureSubpage("export");
+  $("btn-insp-rename").onclick = async () => {
+    if (!state.activeConvId) return;
+    const next = prompt("重命名当前对话：", state.activeConv?.title || "");
+    if (!next || !next.trim()) return;
+    const r = await api(`/api/conversations/${state.activeConvId}/rename`, { method: "POST", body: JSON.stringify({ title: next.trim() }) });
+    state.activeConv = r.conversation;
+    renderInspectorSession(); refreshConversations();
+  };
+  $("insp-row-ws").onclick = async () => {
+    const next = prompt("设置默认工作区路径：", state.boot?.settings?.default_workspace || "");
+    if (next && next.trim()) await saveSetting({ default_workspace: next.trim() });
+  };
+  $("insp-row-model").onclick = openModelSheet;
+  $("insp-row-effort").onclick = async () => {
+    const order = ["off", "low", "medium", "high"];
+    const cur = state.boot?.settings?.thinking_effort || "high";
+    await saveSetting({ thinking_effort: order[(order.indexOf(cur) + 1) % order.length] });
+  };
+  $("insp-perm-sel").onchange = (e) => saveSetting({ permission_mode: e.target.value });
+  $("insp-plan-chk").onchange = (e) => saveSetting({ plan_mode: e.target.checked });
+  $("insp-preset-sel").onchange = (e) => saveSetting({ agent_preset: e.target.value });
+  $("btn-insp-ft-plugins").onclick = () => $("seg-plugins").click();
+  $("btn-insp-ft-agents").onclick = () => setView("agents");
+  $("btn-insp-ft-settings").onclick = () => setView("settings");
+
+  // Chat composer & keyboard shortcuts (Ctrl+K search, auto-grow textarea)
+  const compInp = $("composer-input");
+  compInp.addEventListener("input", () => {
+    compInp.style.height = "auto";
+    compInp.style.height = `${Math.min(compInp.scrollHeight, 160)}px`;
+  });
+  compInp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendPrompt(); }
+  });
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      $("sidebar").classList.remove("desktop-collapsed");
+      $("conv-search").focus();
+    }
+  });
 
   $("btn-new-chat").onclick = async () => {
     const r = await api("/api/conversations", { method: "POST", body: JSON.stringify({ agent_id: state.selectedAgentId }) });
-    setView("chat");
-    await selectConversation(r.conversation.id);
-    await refreshConversations();
+    setView("chat"); await selectConversation(r.conversation.id); await refreshConversations();
   };
   $("conv-search").oninput = () => refreshConversations();
   document.querySelectorAll(".filter-chip").forEach((b) => {
     b.onclick = () => {
       document.querySelectorAll(".filter-chip").forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
-      state.filterStatus = b.dataset.filter;
-      refreshConversations();
+      b.classList.add("active"); state.filterStatus = b.dataset.filter; refreshConversations();
     };
   });
 
   document.querySelectorAll(".starter-card").forEach((b) => { b.onclick = () => sendPrompt(b.dataset.prompt); });
   $("btn-send").onclick = () => sendPrompt();
-  $("composer-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendPrompt(); }
-  });
-  $("btn-stop").onclick = async () => {
-    if (state.activeConvId) await api(`/api/conversations/${state.activeConvId}/stop`, { method: "POST" });
-  };
+  $("btn-stop").onclick = async () => { if (state.activeConvId) await api(`/api/conversations/${state.activeConvId}/stop`, { method: "POST" }); };
   $("btn-toggle-screen").onclick = () => {
     state.attachScreen = !state.attachScreen;
     $("btn-toggle-screen").classList.toggle("on", state.attachScreen);
   };
+  $("btn-toggle-plan").onclick = () => saveSetting({ plan_mode: !state.boot?.settings?.plan_mode });
   $("btn-chat-mic").onclick = () => startVoiceListen({ forSkydive: false });
   $("btn-sky-mic").onclick = () => startVoiceListen({ forSkydive: true });
   $("btn-sky-watch").onclick = async () => {
@@ -908,12 +1244,27 @@
   };
   $("btn-sky-send").onclick = () => {
     const txt = $("sky-text-input").value.trim(); if (!txt) return;
-    $("sky-text-input").value = "";
-    sendPrompt(txt, { attachScreen: true, showInSkydive: true });
+    $("sky-text-input").value = ""; sendPrompt(txt, { attachScreen: true, showInSkydive: true });
   };
   $("sky-text-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btn-sky-send").click(); } });
 
-  $("btn-toggle-hive").onclick = () => $("hive-drawer").classList.toggle("hidden");
+  // Hive mode selector + launch
+  document.querySelectorAll(".hive-mode-card").forEach((c) => {
+    c.onclick = () => {
+      document.querySelectorAll(".hive-mode-card").forEach((x) => x.classList.remove("active"));
+      c.classList.add("active"); state.hiveMode = c.dataset.hiveMode;
+    };
+  });
+  $("btn-run-hive").onclick = async () => {
+    const goal = $("hive-goal").value.trim(); if (!goal) return;
+    const ids = Array.from(document.querySelectorAll("#hive-checks .eng-pill.active")).map((b) => b.dataset.hiveId);
+    const r = await api("/api/hive/run", {
+      method: "POST", body: JSON.stringify({ goal, agent_ids: ids, mode: state.hiveMode }),
+    });
+    $("hive-goal").value = ""; $("hive-sheet").classList.add("hidden");
+    setView("chat"); await selectConversation(r.conversation.id); await refreshConversations();
+  };
+
   $("btn-toggle-channels").onclick = () => $("channels-drawer").classList.toggle("hidden");
   $("btn-toggle-custom").onclick = () => $("custom-drawer").classList.toggle("hidden");
   $("btn-new-ch").onclick = () => {
@@ -940,13 +1291,6 @@
     await api("/api/agents/custom", { method: "POST", body: JSON.stringify({ name, binary, args_template: $("ca-args").value.trim() }) });
     $("ca-name").value = ""; $("ca-bin").value = ""; renderAgentsPage();
   };
-  $("btn-run-hive").onclick = async () => {
-    const goal = $("hive-goal").value.trim(); if (!goal) return;
-    const ids = Array.from(document.querySelectorAll("#hive-checks .eng-pill.active")).map((b) => b.dataset.hiveId);
-    const r = await api("/api/hive/run", { method: "POST", body: JSON.stringify({ goal, agent_ids: ids }) });
-    $("hive-goal").value = ""; setView("chat");
-    await selectConversation(r.conversation.id); await refreshConversations();
-  };
 
   document.querySelectorAll(".tile-card").forEach((b) => { b.onclick = () => openFeatureSubpage(b.dataset.tool); });
   $("btn-feat-back").onclick = showFeaturesHome;
@@ -955,6 +1299,7 @@
   $("set-idle-min").onchange = (e) => saveSetting({ idle_reclaim_minutes: Number(e.target.value) });
   $("set-max-agents").onchange = (e) => saveSetting({ max_concurrent_agents: Number(e.target.value) });
   $("set-perm").onchange = (e) => saveSetting({ permission_mode: e.target.value });
+  $("set-preset").onchange = (e) => saveSetting({ agent_preset: e.target.value });
   $("set-cua").onchange = (e) => saveSetting({ computer_control_enabled: e.target.checked });
   $("set-web").onchange = (e) => saveSetting({ web_search_enabled: e.target.checked });
   $("set-ws").onchange = (e) => saveSetting({ default_workspace: e.target.value.trim() });
@@ -984,5 +1329,6 @@
     await bootstrap();
   };
 
+  if (isWide()) $("btn-inspector-toggle").classList.add("active");
   bootstrap().catch(() => {});
 })();

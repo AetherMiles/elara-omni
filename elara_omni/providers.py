@@ -24,9 +24,13 @@ class ToolCall:
 @dataclass
 class ProviderResponse:
     text: str = ""
+    reasoning_text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     stop_reason: str = "stop"
     elapsed_ms: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cache_hit_tokens: int = 0
     error: str = ""
 
 
@@ -226,21 +230,35 @@ def call_channel(
     tools: list[dict[str, Any]] | None = None,
     *,
     on_text_delta: Callable[[str], None] | None = None,
+    extra_headers: dict[str, str] | None = None,
+    thinking_effort: str = "high",
 ) -> ProviderResponse:
     """Unified streaming + tool-calling invocation across OpenAI/DeepSeek, Claude, and Ollama."""
     t0 = time.monotonic()
     tool_list = tools or []
+    x_hdrs = dict(extra_headers or {})
+    use_ds_account = bool(
+        x_hdrs.get("x-dsh-auth-token") and "deepseek.com" in (ch.base_url or "").lower()
+    )
 
-    if ch.kind == "anthropic":
-        base = ch.base_url.rstrip("/")
+    if ch.kind == "anthropic" or use_ds_account:
+        base = (
+            "https://api.deepseek.com/anthropic"
+            if use_ds_account
+            else ch.base_url.rstrip("/")
+        )
         url = base if base.endswith("/v1/messages") else f"{base}/v1/messages"
         payload: dict[str, Any] = {
             "model": ch.model,
-            "max_tokens": 3072,
+            "max_tokens": 4096,
             "system": system_prompt,
             "messages": _anthropic_messages(messages, allow_vision=ch.supports_vision),
             "stream": True,
         }
+        if use_ds_account:
+            payload["thinking"] = {
+                "type": "disabled" if thinking_effort == "off" else "enabled"
+            }
         if tool_list:
             payload["tools"] = [
                 {
@@ -250,13 +268,21 @@ def call_channel(
                 }
                 for t in tool_list
             ]
-        headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
-        if ch.api_key:
+        headers = {
+            "Content-Type": "application/json",
+            "anthropic-version": "2023-06-01",
+            **x_hdrs,
+        }
+        if ch.api_key and not use_ds_account:
             headers["x-api-key"] = ch.api_key
         req = urllib.request.Request(
             url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers
         )
         full_text = ""
+        full_reason = ""
+        p_tok = 0
+        c_tok = 0
+        hit_tok = 0
         tc_acc: dict[int, dict[str, str]] = {}
         try:
             with build_opener(url, ch.proxy_url).open(req, timeout=ch.timeout_s) as resp:
@@ -272,7 +298,14 @@ def call_channel(
                     except ValueError:
                         continue
                     et = ev.get("type")
-                    if et == "content_block_start":
+                    if et == "message_start":
+                        u = (ev.get("message") or {}).get("usage") or {}
+                        p_tok = int(u.get("input_tokens") or p_tok)
+                        hit_tok = int(u.get("cache_read_input_tokens") or hit_tok)
+                    elif et == "message_delta":
+                        u = ev.get("usage") or {}
+                        c_tok = int(u.get("output_tokens") or c_tok)
+                    elif et == "content_block_start":
                         cb = ev.get("content_block") or {}
                         if cb.get("type") == "tool_use":
                             tc_acc[int(ev.get("index", 0))] = {
@@ -289,17 +322,19 @@ def call_channel(
                                 full_text += tok
                                 if on_text_delta:
                                     on_text_delta(tok)
+                        elif dl.get("type") == "thinking_delta":
+                            full_reason += str(dl.get("thinking") or "")
                         elif dl.get("type") == "input_json_delta" and idx in tc_acc:
                             tc_acc[idx]["args"] += str(dl.get("partial_json") or "")
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "ignore")[:260]
             return ProviderResponse(
-                error=f"Claude HTTP {exc.code}: {body or exc.reason}",
+                error=f"HTTP {exc.code}: {body or exc.reason}",
                 elapsed_ms=int((time.monotonic() - t0) * 1000),
             )
         except Exception as exc:  # noqa: BLE001
             return ProviderResponse(
-                error=f"Claude 调用失败：{exc}", elapsed_ms=int((time.monotonic() - t0) * 1000)
+                error=f"接口调用失败：{exc}", elapsed_ms=int((time.monotonic() - t0) * 1000)
             )
         tcs = [
             ToolCall(id=s["id"], name=s["name"], arguments=_safe_json(s["args"]))
@@ -307,7 +342,13 @@ def call_channel(
             if s["name"]
         ]
         return ProviderResponse(
-            text=full_text, tool_calls=tcs, elapsed_ms=int((time.monotonic() - t0) * 1000)
+            text=full_text,
+            reasoning_text=full_reason,
+            tool_calls=tcs,
+            elapsed_ms=int((time.monotonic() - t0) * 1000),
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok or max(1, len(full_text) // 2),
+            cache_hit_tokens=hit_tok,
         )
 
     if ch.kind == "ollama":
@@ -375,23 +416,32 @@ def call_channel(
         "messages": _openai_messages(system_prompt, messages, allow_vision=ch.supports_vision),
         "temperature": 0.25,
         "stream": True,
+        "stream_options": {"include_usage": True},
     }
     if tool_list:
         payload["tools"] = _openai_tools(tool_list)
         payload["tool_choice"] = "auto"
-    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream", **x_hdrs}
     if ch.api_key:
         headers["Authorization"] = f"Bearer {ch.api_key}"
     req = urllib.request.Request(
         url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers
     )
     full_text = ""
+    full_reason = ""
+    p_tok = 0
+    c_tok = 0
+    hit_tok = 0
     tc_acc = {}
     try:
         with build_opener(url, ch.proxy_url).open(req, timeout=ch.timeout_s) as resp:
             ctype = str(resp.headers.get("Content-Type") or "").lower()
             if "application/json" in ctype and "event-stream" not in ctype:
                 raw_j = json.loads(resp.read().decode("utf-8", "ignore"))
+                usage = raw_j.get("usage") or {}
+                p_tok = int(usage.get("prompt_tokens") or 0)
+                c_tok = int(usage.get("completion_tokens") or 0)
+                hit_tok = int(usage.get("prompt_cache_hit_tokens") or 0)
                 msg = ((raw_j.get("choices") or [{}])[0]).get("message") or {}
                 txt = str(msg.get("content") or "")
                 if txt and on_text_delta:
@@ -407,7 +457,12 @@ def call_channel(
                     for tc in (msg.get("tool_calls") or [])
                 ]
                 return ProviderResponse(
-                    text=txt, tool_calls=tcs_j, elapsed_ms=int((time.monotonic() - t0) * 1000)
+                    text=txt,
+                    tool_calls=tcs_j,
+                    elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    cache_hit_tokens=hit_tok,
                 )
             for raw in resp:
                 ln = raw.decode("utf-8", "ignore").strip()
@@ -420,7 +475,15 @@ def call_channel(
                     ev = json.loads(ds)
                 except ValueError:
                     continue
+                if isinstance(ev.get("usage"), dict):
+                    u = ev["usage"]
+                    p_tok = int(u.get("prompt_tokens") or p_tok)
+                    c_tok = int(u.get("completion_tokens") or c_tok)
+                    hit_tok = int(u.get("prompt_cache_hit_tokens") or hit_tok)
                 delta = ((ev.get("choices") or [{}])[0]).get("delta") or {}
+                r_tok = delta.get("reasoning_content")
+                if isinstance(r_tok, str) and r_tok:
+                    full_reason += r_tok
                 d_tok = delta.get("content")
                 if isinstance(d_tok, str) and d_tok:
                     full_text += d_tok
@@ -457,14 +520,29 @@ def call_channel(
         if s["name"]
     ]
     return ProviderResponse(
-        text=full_text, tool_calls=tcs_out, elapsed_ms=int((time.monotonic() - t0) * 1000)
+        text=full_text,
+        reasoning_text=full_reason,
+        tool_calls=tcs_out,
+        elapsed_ms=int((time.monotonic() - t0) * 1000),
+        prompt_tokens=p_tok,
+        completion_tokens=c_tok or max(1, len(full_text) // 2),
+        cache_hit_tokens=hit_tok,
     )
 
 
-def test_channel(ch: ModelChannel) -> tuple[bool, str]:
-    if ch.kind != "ollama" and not ch.api_key.strip():
-        return False, "请先填入 API Key 再测试连接。"
-    res = call_channel(ch, "Reply OK only.", [{"role": "user", "content": "ping"}], [])
+def test_channel(
+    ch: ModelChannel, *, extra_headers: dict[str, str] | None = None
+) -> tuple[bool, str]:
+    if ch.kind != "ollama" and not ch.api_key.strip() and not (extra_headers or {}):
+        return False, "请先登录 DeepSeek 账号或填入 API Key 再测试连接。"
+    res = call_channel(
+        ch,
+        "Reply OK only.",
+        [{"role": "user", "content": "ping"}],
+        [],
+        extra_headers=extra_headers,
+        thinking_effort="off",
+    )
     if res.error:
         return False, res.error
     return True, f"连接成功 · {res.elapsed_ms} ms（{(res.text or 'OK').strip()[:24]}）"

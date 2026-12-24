@@ -119,6 +119,32 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     )
                     return
 
+            if path == "/oauth/callback":
+                code = (qs.get("code") or [""])[0]
+                st_val = (qs.get("state") or [""])[0]
+                status_c, payload = engine.account.handle_oauth_callback(code, st_val)
+                if status_c == 302:
+                    self.send_response(302)
+                    self.send_header("Location", payload)
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                html_doc = (
+                    "<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
+                    "<title>ELARA Omni · DeepSeek 授权</title>"
+                    "<body style='font-family:sans-serif;padding:40px;text-align:center;"
+                    "background:#EBF1FE;color:#1E232E'>"
+                    f"<h3>{payload}</h3>"
+                    "<script>setTimeout(()=>window.close(),1800)</script></body></html>"
+                )
+                self._send_bytes(
+                    html_doc.encode("utf-8"),
+                    "text/html; charset=utf-8",
+                    status=status_c,
+                    extra_headers={"Cache-Control": "no-store"},
+                )
+                return
+
             if path == "/api/health":
                 self._send_json(
                     {
@@ -164,11 +190,22 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "plans": engine.store.list_plans(),
                         "tasks": engine.store.list_tasks(),
                         "plugins": engine.registry.loaded_plugins,
+                        "plugins_overview": engine.list_plugins_overview(),
+                        "account": engine.account_snapshot(force=False),
                         "tool_count": len(engine.registry.list_specs()),
                         "mcp_servers": engine.mcp.list_servers(),
                         "pending_approvals": engine.list_pending_approvals(),
                     }
                 )
+                return
+
+            if path == "/api/account":
+                force_r = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+                self._send_json(engine.account_snapshot(force=force_r))
+                return
+
+            if path == "/api/plugins":
+                self._send_json({"plugins": engine.list_plugins_overview()})
                 return
 
             if path == "/api/conversations":
@@ -193,6 +230,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "messages": engine.store.list_messages(cid),
                         "artifacts": engine.store.list_artifacts(cid),
                         "pending_approvals": engine.list_pending_approvals(cid),
+                        "telemetry": engine.get_telemetry(cid),
                     }
                 )
                 return
@@ -402,6 +440,57 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     engine.bus.unsubscribe(cid, sub)
                 return
 
+            if path == "/api/account/sign-in":
+                cb_origin = f"http://127.0.0.1:{port}"
+                res = engine.account.start_sign_in(
+                    cb_origin, open_browser=bool(body.get("open_browser", True))
+                )
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/account/sign-out":
+                engine.account.sign_out()
+                self._send_json({"ok": True, "account": engine.account_snapshot(force=True)})
+                return
+
+            if path == "/api/models/select":
+                ch_id = str(body.get("channel_id") or "").strip()
+                model_id = str(body.get("model") or "").strip()
+                effort = str(body.get("thinking_effort") or "").strip()
+                if effort in ("off", "low", "medium", "high"):
+                    engine.settings.update({"thinking_effort": effort})
+                if ch_id:
+                    engine.channels.set_active(ch_id)
+                if model_id:
+                    cur = engine.channels.get_active()
+                    engine.channels.upsert(
+                        {
+                            "id": cur.id,
+                            "name": cur.name,
+                            "kind": cur.kind,
+                            "base_url": cur.base_url,
+                            "model": model_id,
+                            "proxy_url": cur.proxy_url,
+                        },
+                        make_active=True,
+                    )
+                self._send_json(
+                    {
+                        "active_channel_id": engine.channels.get_active().id,
+                        "channels": [c.public_dict() for c in engine.channels.list_channels()],
+                        "settings": asdict(engine.settings.get()),
+                    }
+                )
+                return
+
+            if path.startswith("/api/conversations/") and path.endswith("/rename"):
+                cid = path.split("/")[3]
+                title = str(body.get("title") or "").strip()
+                if title:
+                    engine.store.update_conversation(cid, title=title[:48])
+                self._send_json({"conversation": engine.store.get_conversation(cid)})
+                return
+
             if path == "/api/conversations":
                 conv = engine.store.create_conversation(
                     title=str(body.get("title") or "新对话"),
@@ -519,7 +608,9 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 if found_ch is None:
                     self._send_json({"ok": False, "message": "未找到渠道"}, status=404)
                     return
-                test_ok, test_msg = test_channel(found_ch)
+                test_ok, test_msg = test_channel(
+                    found_ch, extra_headers=engine.extra_headers_for_channel(found_ch)
+                )
                 self._send_json({"ok": test_ok, "message": test_msg})
                 return
 
@@ -546,7 +637,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json({"error": "请输入蜂巢协作目标"}, status=400)
                     return
                 conv = engine.run_hive_async(
-                    goal, agents, workspace=str(body.get("workspace") or "")
+                    goal,
+                    agents,
+                    workspace=str(body.get("workspace") or ""),
+                    mode=str(body.get("mode") or "divide"),
                 )
                 self._send_json({"conversation": conv})
                 return

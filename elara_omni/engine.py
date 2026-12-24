@@ -14,6 +14,7 @@ from typing import Any
 
 from elara_omni.acp_hub import AcpAgentHub
 from elara_omni.config import ChannelStore, ModelChannel, SettingsStore
+from elara_omni.deepseek_account import DeepSeekAccountManager
 from elara_omni.evolution import EvolutionEngine
 from elara_omni.providers import call_channel
 from elara_omni.skydive import SkydiveController
@@ -65,6 +66,7 @@ class OmniEngine:
         self.channels = ChannelStore()
         self.settings = SettingsStore()
         self.store = OmniStore()
+        self.account = DeepSeekAccountManager()
         self.evolution = EvolutionEngine()
         self.registry = build_omni_registry()
         self.mcp = McpManager()
@@ -76,7 +78,121 @@ class OmniEngine:
         self._pending_approvals: dict[str, dict[str, Any]] = {}
         self._session_auto: set[str] = set()
         self._tool_states: dict[str, dict[str, Any]] = {}
+        self._telemetry: dict[str, dict[str, Any]] = {}
         self.skydive = SkydiveController(on_emergency_stop=self.emergency_stop_all)
+
+    def get_deepseek_api_key(self) -> str:
+        for c in self.channels.list_channels():
+            if "deepseek" in (c.base_url + " " + c.model).lower() and c.api_key.strip():
+                return c.api_key.strip()
+        return ""
+
+    def account_snapshot(self, *, force: bool = False) -> dict[str, Any]:
+        return self.account.snapshot(api_key=self.get_deepseek_api_key(), force=force)
+
+    def extra_headers_for_channel(self, ch: ModelChannel) -> dict[str, str]:
+        if "deepseek.com" in (ch.base_url or "").lower() and self.account.is_signed_in():
+            if not ch.api_key.strip():
+                return self.account.inference_headers()
+        return {}
+
+    def get_telemetry(self, conv_id: str) -> dict[str, Any]:
+        msgs = self.store.list_messages(conv_id, limit=120) if conv_id else []
+        rounds = sum(1 for m in msgs if m.get("role") == "user")
+        steps = 0
+        elapsed_ms = 0
+        prompt_tok = 0
+        comp_tok = 0
+        hit_tok = 0
+        mod_files = 0
+        for m in msgs:
+            st = m.get("steps") or []
+            steps += len(st)
+            for s in st:
+                if s.get("tool") in ("write_file", "edit_file") and s.get("ok"):
+                    mod_files += 1
+            meta = m.get("meta") or {}
+            elapsed_ms += int(meta.get("elapsed_ms") or 0)
+            prompt_tok += int(meta.get("prompt_tokens") or 0)
+            comp_tok += int(meta.get("completion_tokens") or 0)
+            hit_tok += int(meta.get("cache_hit_tokens") or 0)
+        live = self._telemetry.get(conv_id) or {}
+        if live:
+            prompt_tok = max(prompt_tok, int(live.get("prompt_tokens") or 0))
+            comp_tok = max(comp_tok, int(live.get("completion_tokens") or 0))
+            elapsed_ms = max(elapsed_ms, int(live.get("elapsed_ms") or 0))
+        ch = self.channels.get_active()
+        ctx_max = 1_048_576 if "flash" in ch.model.lower() else 131_072
+        ctx_used = max(prompt_tok, sum(len(str(m.get("content") or "")) for m in msgs) // 2)
+        total_tok = prompt_tok + comp_tok
+        tps = int((comp_tok * 1000) / elapsed_ms) if (elapsed_ms > 200 and comp_tok > 0) else 0
+        hit_pct = int((hit_tok * 100) / prompt_tok) if prompt_tok > 0 else 0
+        return {
+            "rounds": rounds,
+            "elapsed_s": round(elapsed_ms / 1000.0, 1),
+            "steps": steps,
+            "modified_files": mod_files,
+            "tokens_per_sec": tps,
+            "context_used": ctx_used,
+            "context_max": ctx_max,
+            "context_pct": min(100, round(ctx_used * 100.0 / ctx_max, 1)) if ctx_max else 0,
+            "total_tokens": total_tok,
+            "cache_hit_pct": hit_pct,
+        }
+
+    def list_plugins_overview(self) -> list[dict[str, Any]]:
+        s = self.settings.get()
+        items: list[dict[str, Any]] = [
+            {
+                "id": "desktop_cua",
+                "name": "电脑视觉操控（CUA）",
+                "desc": "截屏标注、启动应用、键鼠接管与急停护栏",
+                "enabled": bool(s.computer_control_enabled),
+                "kind": "builtin",
+            },
+            {
+                "id": "web_search",
+                "name": "联网实时检索",
+                "desc": "查询最新资讯、软件官网与官方安装包",
+                "enabled": bool(s.web_search_enabled),
+                "kind": "builtin",
+            },
+            {
+                "id": "evolution",
+                "name": "3 层自主进化引擎",
+                "desc": "轨迹记忆、避坑反思与技能结晶自动注入",
+                "enabled": True,
+                "kind": "builtin",
+            },
+            {
+                "id": "skydive",
+                "name": "Skydive 全双工语音看屏",
+                "desc": "桌面实时看屏、自然音色朗读与语音打断",
+                "enabled": True,
+                "kind": "builtin",
+            },
+        ]
+        for pl in self.registry.loaded_plugins:
+            items.append(
+                {
+                    "id": f"plugin_{pl}",
+                    "name": f"扩展插件 · {pl}",
+                    "desc": "本地 plugins/ 自动加载工具集",
+                    "enabled": True,
+                    "kind": "plugin",
+                }
+            )
+        for srv in self.mcp.list_servers():
+            items.append(
+                {
+                    "id": f"mcp_{srv.get('name', 'srv')}",
+                    "name": f"MCP · {srv.get('name', 'server')}",
+                    "desc": str(srv.get("command") or srv.get("url") or "外部 MCP 工具服务"),
+                    "enabled": True,
+                    "kind": "mcp",
+                }
+            )
+        return items
 
     def emergency_stop_all(self, reason: str = "用户触发急停") -> None:
         with self._lock:
@@ -110,11 +226,23 @@ class OmniEngine:
             if lessons
             else ""
         )
+        s = self.settings.get()
         vision_hint = (
             "支持视觉识图：如已附带实时屏幕画面直接观察回答或行动，否则需要时调 capture_screen。"
             if ch.supports_vision
             else "当前为纯文本通道：优先使用命令行/API/软件启动器。"
         )
+        plan_note = (
+            "\n[计划模式已开启] 执行任何改动前，先给出清晰的步骤清单与关键影响，再稳步推进。"
+            if s.plan_mode
+            else ""
+        )
+        preset_map = {
+            "coding": "\n[预设：编程专家] 优先读源码与测试，最小改动精准修根因，输出验证结果。",
+            "cua_fast": "\n[预设：极速控机] 优先直接启动软件/命令/键鼠操作，少废话快交付。",
+            "research": "\n[预设：深度调研] 优先联网核验一手来源，结构化对比并附明确结论。",
+        }
+        preset_note = preset_map.get(s.agent_preset, "")
         return (
             "你是 ELARA Omni，全能个人 AI 助手与电脑管家，运行在用户的 Windows 主机上。\n"
             "你不局限于任何单一项目：日常问答、知识科普、写作分析、联网检索、电脑管控、软件安装、"
@@ -129,7 +257,7 @@ class OmniEngine:
             "4. 安装或管理软件：先查目录 + winget search/show + web_search 核验官方包，"
             "再用 winget install --location 安装并核验结果。\n"
             "5. 多条只读查询可同轮并发调用工具；回答简洁有条理，先给关键结论与验证结果。"
-            f"{lesson_note}{mem_note}{ws_note}"
+            f"{plan_note}{preset_note}{lesson_note}{mem_note}{ws_note}"
         )
 
     def list_pending_approvals(self, conv_id: str = "") -> list[dict[str, Any]]:
@@ -283,12 +411,21 @@ class OmniEngine:
                     attach_screen=attach_screen,
                 )
 
+            run_meta = self._telemetry.get(conv_id) or {}
             asst_msg = self.store.add_message(
                 conv_id,
                 "assistant",
                 final_text or "（已完成）",
                 steps=steps_log,
-                meta={"agent_id": agent_id, "model": ch.model, "goal": user_text[:200]},
+                meta={
+                    "agent_id": agent_id,
+                    "model": ch.model,
+                    "goal": user_text[:200],
+                    "elapsed_ms": int((time.monotonic() - t_start) * 1000),
+                    "prompt_tokens": int(run_meta.get("prompt_tokens") or 0),
+                    "completion_tokens": int(run_meta.get("completion_tokens") or 0),
+                    "cache_hit_tokens": int(run_meta.get("cache_hit_tokens") or 0),
+                },
             )
             self.evolution.record_trace(
                 conv_id=conv_id,
@@ -389,10 +526,11 @@ class OmniEngine:
         user_goal: str = "",
         attach_screen: bool = False,
     ) -> tuple[str, list[dict[str, Any]]]:
-        if ch.kind != "ollama" and not ch.api_key.strip():
+        extra_hdrs = self.extra_headers_for_channel(ch)
+        if ch.kind != "ollama" and not ch.api_key.strip() and not extra_hdrs:
             msg = (
-                f"当前模型渠道「{ch.name}」尚未填入 API Key。请前往「Agent → 模型渠道」填写 Key，"
-                "或切换到「本地 Ollama」体验。"
+                f"当前模型渠道「{ch.name}」尚未认证。请前往「设置 → 登录 DeepSeek 账号」"
+                "或「Agent → 模型渠道」填入 API Key，也可切换到本地 Ollama。"
             )
             self.store.update_task(task_id, status="error", output=msg)
             return msg, []
@@ -437,6 +575,7 @@ class OmniEngine:
 
         steps_log: list[dict[str, Any]] = []
         final_text = ""
+        tot_p, tot_c, tot_hit, tot_ms = 0, 0, 0, 0
 
         for _turn in range(1, MAX_TURNS + 1):
             if abort_ev.is_set():
@@ -451,7 +590,19 @@ class OmniEngine:
                 on_text_delta=lambda d: self.bus.publish(
                     conv_id, {"type": "text_delta", "conv_id": conv_id, "delta": d}
                 ),
+                extra_headers=extra_hdrs,
+                thinking_effort=s.thinking_effort,
             )
+            tot_p += resp.prompt_tokens
+            tot_c += resp.completion_tokens
+            tot_hit += resp.cache_hit_tokens
+            tot_ms += resp.elapsed_ms
+            self._telemetry[conv_id] = {
+                "prompt_tokens": tot_p,
+                "completion_tokens": tot_c,
+                "cache_hit_tokens": tot_hit,
+                "elapsed_ms": tot_ms,
+            }
             if resp.error:
                 self.store.update_task(task_id, status="error", output=resp.error)
                 return f"❌ {resp.error}", steps_log
@@ -551,53 +702,96 @@ class OmniEngine:
     # ── Hive (蜂巢) Multi-Agent Collaborative Execution ──
 
     def run_hive_async(
-        self, goal: str, agent_ids: list[str], workspace: str = ""
+        self,
+        goal: str,
+        agent_ids: list[str],
+        workspace: str = "",
+        mode: str = "divide",
     ) -> dict[str, Any]:
-        """Spawn a multi-agent Hive mission in parallel and stream into a dedicated conversation."""
+        """Spawn a multi-agent Hive mission (`divide` = 分工做, `parallel` = 各想各的)."""
         picked = [a for a in agent_ids if a] or ["elara"]
+        mode_lbl = "分工做" if mode == "divide" else "各想各的"
         conv = self.store.create_conversation(
-            title=f"🐝 蜂巢：{goal[:24]}",
+            title=f"蜂巢 · {goal[:22]}",
             agent_id="elara",
             workspace=workspace or self.settings.get().default_workspace,
         )
         cid = conv["id"]
-        self.store.add_message(cid, "user", f"[蜂巢协同任务 · 成员：{', '.join(picked)}]\n{goal}")
+        self.store.add_message(
+            cid,
+            "user",
+            f"[蜂巢模式：{mode_lbl} · 成员：{', '.join(picked)}]\n{goal}",
+        )
         self.store.update_conversation(cid, status="running")
 
         def _worker() -> None:
             ch = self.channels.get_active()
+            extra_hdrs = self.extra_headers_for_channel(ch)
             ws = Path(conv.get("workspace") or Path.home())
             abort_ev = threading.Event()
             results: list[tuple[str, str]] = []
+
+            if mode == "divide":
+                sub_roles = (
+                    "任务拆解与核心架构",
+                    "具体实现与步骤清单",
+                    "风险核查与体验精修",
+                )
+            else:
+                sub_roles = (
+                    "独立方案 A（稳健工程视角）",
+                    "独立方案 B（极简效率视角）",
+                    "独立方案 C（创新体验视角）",
+                )
 
             def _run_member(aid: str, idx: int) -> tuple[str, str]:
                 desc = self.hub.get_descriptor(aid)
                 name = desc.name if desc else aid
                 self.bus.publish(
                     cid,
-                    {"type": "step_start", "conv_id": cid, "badge": f"🐝 [{name}] 开始协作处理…"},
+                    {
+                        "type": "step_start",
+                        "conv_id": cid,
+                        "badge": f"● 蜂巢 [{name}]（{mode_lbl}）处理中…",
+                    },
                 )
                 if aid != "elara" and desc and not desc.builtin:
                     ok, out = self.hub.run_external_agent(
                         aid, goal, ws, ch, on_chunk=lambda _c: None, abort_event=abort_ev
                     )
                     return name, (out if ok else f"（未就绪/失败：{out[:140]}）")
-                roles = ("架构与方案专家", "实操执行与风险核查员", "总结与体验优化师")
-                role = roles[idx % len(roles)]
+                role = sub_roles[idx % len(sub_roles)]
+                prompt_sys = (
+                    f"你是 ELARA 蜂巢成员「{role}」（协作模式：{mode_lbl}）。"
+                    "请聚焦你的职责，输出简洁、直接可执行的中文结论。"
+                )
                 res = call_channel(
                     ch,
-                    f"你是 ELARA 蜂巢成员「{role}」，请从你的视角简洁高效地给出核心方案或结论。",
+                    prompt_sys,
                     [{"role": "user", "content": goal}],
                     [],
+                    extra_headers=extra_hdrs,
                 )
-                return f"ELARA·{role}", (res.text or res.error)
+                return f"{name} · {role}", (res.text or res.error)
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(picked))) as pool:
-                futs = [pool.submit(_run_member, aid, i) for i, aid in enumerate(picked)]
+            members = picked if len(picked) > 1 else ["elara", "elara"]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(members))) as pool:
+                futs = [pool.submit(_run_member, aid, i) for i, aid in enumerate(members)]
                 for f in futs:
                     results.append(f.result())
 
-            combined = "\n\n".join(f"### 🐝 {nm}\n{txt}" for nm, txt in results)
+            combined = "\n\n".join(f"### {nm}\n{txt}" for nm, txt in results)
+            if mode == "parallel" and len(results) >= 2:
+                synth = call_channel(
+                    ch,
+                    "你是蜂巢主持人，请综合多位成员的独立方案，提炼出一条最优综合结论。",
+                    [{"role": "user", "content": f"原目标：{goal}\n\n{combined}"}],
+                    [],
+                    extra_headers=extra_hdrs,
+                )
+                if synth.text:
+                    combined = f"### 综合结论\n{synth.text}\n\n---\n\n{combined}"
+
             self.store.add_message(
                 cid,
                 "assistant",
@@ -605,7 +799,7 @@ class OmniEngine:
                 steps=[
                     {
                         "tool": "hive",
-                        "badge": f"🐝 蜂巢 {len(results)} 成员完成",
+                        "badge": f"● 蜂巢（{mode_lbl}）{len(results)} 成员完成",
                         "ok": True,
                         "summary": "",
                     }

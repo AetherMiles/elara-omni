@@ -39,6 +39,12 @@ CHANNEL_PRESETS: dict[str, dict[str, str]] = {
         "base_url": "https://api.deepseek.com/v1",
         "model": "deepseek-chat",
     },
+    "deepseek_reasoner": {
+        "name": "DeepSeek R1（深度推理）",
+        "kind": "openai_compat",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-reasoner",
+    },
     "claude": {
         "name": "Anthropic Claude",
         "kind": "anthropic",
@@ -378,6 +384,9 @@ class HostSettings:
     default_agent: str = "elara"  # "elara" | "dsh" | "claude" | "codex" | "opencode" | ...
     default_start_mode: str = "follow_last"  # "follow_last" | "elara"
     permission_mode: str = "confirm_writes"  # "confirm_writes" | "auto_safe" | "read_only"
+    thinking_effort: str = "high"  # "off" | "low" | "medium" | "high"
+    plan_mode: bool = False
+    agent_preset: str = "standard"  # "standard" | "coding" | "cua_fast" | "research"
     theme: str = "mist_blue"  # "mist_blue" (雾蓝) | "midnight" (极夜)
     font_size: int = 15
     collapse_process_on_done: bool = True
