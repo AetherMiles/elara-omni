@@ -230,6 +230,7 @@ def call_channel(
     tools: list[dict[str, Any]] | None = None,
     *,
     on_text_delta: Callable[[str], None] | None = None,
+    on_reasoning_delta: Callable[[str], None] | None = None,
     extra_headers: dict[str, str] | None = None,
     thinking_effort: str = "high",
 ) -> ProviderResponse:
@@ -248,6 +249,7 @@ def call_channel(
         messages,
         tools,
         on_text_delta=_wrapped_delta,
+        on_reasoning_delta=on_reasoning_delta,
         extra_headers=extra_headers,
         thinking_effort=thinking_effort,
     )
@@ -273,6 +275,7 @@ def call_channel(
             messages,
             tools,
             on_text_delta=_wrapped_delta,
+            on_reasoning_delta=on_reasoning_delta,
             extra_headers=extra_headers,
             thinking_effort=thinking_effort,
         )
@@ -286,6 +289,7 @@ def _call_channel_once(
     tools: list[dict[str, Any]] | None = None,
     *,
     on_text_delta: Callable[[str], None] | None = None,
+    on_reasoning_delta: Callable[[str], None] | None = None,
     extra_headers: dict[str, str] | None = None,
     thinking_effort: str = "high",
 ) -> ProviderResponse:
@@ -379,7 +383,11 @@ def _call_channel_once(
                                 if on_text_delta:
                                     on_text_delta(tok)
                         elif dl.get("type") == "thinking_delta":
-                            full_reason += str(dl.get("thinking") or "")
+                            rt = str(dl.get("thinking") or "")
+                            if rt:
+                                full_reason += rt
+                                if on_reasoning_delta:
+                                    on_reasoning_delta(rt)
                         elif dl.get("type") == "input_json_delta" and idx in tc_acc:
                             tc_acc[idx]["args"] += str(dl.get("partial_json") or "")
         except urllib.error.HTTPError as exc:
@@ -540,6 +548,8 @@ def _call_channel_once(
                 r_tok = delta.get("reasoning_content")
                 if isinstance(r_tok, str) and r_tok:
                     full_reason += r_tok
+                    if on_reasoning_delta:
+                        on_reasoning_delta(r_tok)
                 d_tok = delta.get("content")
                 if isinstance(d_tok, str) and d_tok:
                     full_text += d_tok

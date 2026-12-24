@@ -25,6 +25,9 @@ USER_PLUGINS_DIR = DATA_DIR / "plugins"
 SKILLS_FILE = DATA_DIR / "skills.json"
 LESSONS_FILE = DATA_DIR / "lessons.json"
 MCP_CONFIG_FILE = DATA_DIR / "mcp_servers.json"
+DESKTOP_PROVIDERS_FILE = Path(
+    r"D:\projects\developer-hub\storage\desktop_profile\agent_providers.json"
+)
 
 CHANNEL_PRESETS: dict[str, dict[str, str]] = {
     "deepseek_flash": {
@@ -326,6 +329,7 @@ class ChannelStore:
         self._data = self._load()
         self._data["active_id"] = channel_id
         self._save(self._data)
+        self.sync_external_consumers()
 
     def upsert(self, payload: dict[str, Any], *, make_active: bool = True) -> ModelChannel:
         self._data = self._load()
@@ -365,7 +369,85 @@ class ChannelStore:
         if make_active:
             self._data["active_id"] = cid
         self._save(self._data)
+        self.sync_external_consumers()
         return ch
+
+    def sync_external_consumers(self) -> list[dict[str, Any]]:
+        """Mirror unified API keys & active channel to Desktop 3D ELARA and report sync targets."""
+        chs = self.list_channels()
+        active = self.get_active()
+        desktop_synced = False
+        desktop_path = DESKTOP_PROVIDERS_FILE
+        if desktop_path.parent.exists():
+            try:
+                existing: dict[str, Any] = {}
+                if desktop_path.exists():
+                    raw = json.loads(desktop_path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        existing = raw
+                profiles = [
+                    {
+                        "id": c.id,
+                        "name": c.name,
+                        "kind": c.kind,
+                        "base_url": c.base_url,
+                        "model": c.model,
+                        "api_key": c.api_key,
+                        "proxy_url": c.proxy_url,
+                        "supports_vision": c.supports_vision,
+                    }
+                    for c in chs
+                ]
+                existing["active_id"] = active.id
+                existing["profiles"] = profiles
+                tmp = desktop_path.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp.replace(desktop_path)
+                desktop_synced = True
+            except (OSError, ValueError):
+                desktop_synced = False
+        has_any_key = any(bool(c.api_key.strip()) for c in chs)
+        return [
+            {"id": "elara_omni", "name": "ELARA Omni 核心引擎", "ok": True, "detail": active.model},
+            {
+                "id": "desktop_pet",
+                "name": "桌面 3D 艾拉拉 & Alt+Space",
+                "ok": desktop_synced,
+                "detail": "已自动镜像同步" if desktop_synced else "独立运行模式",
+            },
+            {
+                "id": "dsh_acp",
+                "name": "官方 DSH & 外部 Coding Agent",
+                "ok": True,
+                "detail": "环境变量自动注入" if has_any_key else "可登录官方账号或填 Key",
+            },
+        ]
+
+    def sync_status(self) -> list[dict[str, Any]]:
+        chs = self.list_channels()
+        active = self.get_active()
+        desktop_path = DESKTOP_PROVIDERS_FILE
+        return [
+            {"id": "elara_omni", "name": "ELARA Omni 核心引擎", "ok": True, "detail": active.model},
+            {
+                "id": "desktop_pet",
+                "name": "桌面 3D 艾拉拉 & Alt+Space",
+                "ok": desktop_path.exists(),
+                "detail": "已联动共享密钥" if desktop_path.exists() else "未检测到本地配置",
+            },
+            {
+                "id": "dsh_acp",
+                "name": "官方 DSH & 外部 Coding Agent",
+                "ok": True,
+                "detail": "运行时自动注入 API Key 与代理",
+            },
+            {
+                "id": "ollama",
+                "name": "本地离线 Ollama 兜底",
+                "ok": any(c.kind == "ollama" for c in chs),
+                "detail": "断网可用",
+            },
+        ]
 
     def delete(self, channel_id: str) -> bool:
         self._data = self._load()

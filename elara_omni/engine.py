@@ -463,12 +463,15 @@ class OmniEngine:
                     "agent_id": agent_id,
                     "model": ch.model,
                     "goal": user_text[:200],
+                    "reasoning": str(run_meta.get("reasoning") or "")[:3000],
                     "elapsed_ms": int((time.monotonic() - t_start) * 1000),
                     "prompt_tokens": int(run_meta.get("prompt_tokens") or 0),
                     "completion_tokens": int(run_meta.get("completion_tokens") or 0),
                     "cache_hit_tokens": int(run_meta.get("cache_hit_tokens") or 0),
                 },
             )
+            if conv_id in self._telemetry:
+                self._telemetry[conv_id]["reasoning"] = ""
             self.evolution.record_trace(
                 conv_id=conv_id,
                 agent_id=agent_id,
@@ -632,9 +635,17 @@ class OmniEngine:
                 on_text_delta=lambda d: self.bus.publish(
                     conv_id, {"type": "text_delta", "conv_id": conv_id, "delta": d}
                 ),
+                on_reasoning_delta=lambda r: self.bus.publish(
+                    conv_id, {"type": "reasoning_delta", "conv_id": conv_id, "delta": r}
+                ),
                 extra_headers=extra_hdrs,
                 thinking_effort=s.thinking_effort,
             )
+            if resp.reasoning_text:
+                self._telemetry.setdefault(conv_id, {})["reasoning"] = (
+                    str(self._telemetry.get(conv_id, {}).get("reasoning") or "")
+                    + resp.reasoning_text
+                )[:4000]
             tot_p += resp.prompt_tokens
             tot_c += resp.completion_tokens
             tot_hit += resp.cache_hit_tokens

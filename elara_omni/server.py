@@ -192,6 +192,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "channels": [c.public_dict() for c in engine.channels.list_channels()],
                         "active_channel_id": engine.channels.get_active().id,
                         "channel_presets": CHANNEL_PRESETS,
+                        "api_sync": engine.channels.sync_status(),
                         "agents": engine.hub.list_agents_status(),
                         "conversations": engine.store.list_conversations(),
                         "evolution": engine.evolution.stats(),
@@ -603,6 +604,30 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if path == "/api/skydive/watch":
                 st = engine.skydive.set_watching(bool(body.get("enabled", True)))
                 self._send_json(st)
+                return
+
+            if path == "/api/skydive/interval":
+                st = engine.skydive.set_interval(float(body.get("interval_s") or 1.2))
+                self._send_json(st)
+                return
+
+            if path == "/api/skydive/focus":
+                f_ok, f_msg = engine.skydive.focus_app_window(str(body.get("title") or ""))
+                self._send_json({"ok": f_ok, "message": f_msg, "skydive": engine.skydive.status()})
+                return
+
+            if path == "/api/skydive/click":
+                c_ok, c_msg = engine.skydive.click_target(
+                    int(body.get("x") or 0),
+                    int(body.get("y") or 0),
+                    str(body.get("action") or "click"),
+                )
+                self._send_json({"ok": c_ok, "message": c_msg, "skydive": engine.skydive.status()})
+                return
+
+            if path == "/api/channels/sync":
+                targets = engine.channels.sync_external_consumers()
+                self._send_json({"ok": True, "api_sync": targets})
                 return
 
             if path == "/api/skydive/interrupt":

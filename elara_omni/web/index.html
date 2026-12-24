@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.6.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.7.0" />
 </head>
 <body data-theme="mist_blue">
   <div class="app-shell">
@@ -40,6 +40,9 @@
         </button>
         <button class="sb-nav-btn" data-nav="skydive">
           <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Skydive
+        </button>
+        <button class="sb-nav-btn wide" data-nav="apihub">
+          <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>统一 API 与模型中心
         </button>
       </nav>
 
@@ -207,20 +210,47 @@
         </div>
       </section>
 
-      <!-- ══ VIEW 3: SKYDIVE ══ -->
+      <!-- ══ VIEW 3: SKYDIVE v2 (Pipecat/LiveKit-Inspired Multimodal Live Studio) ══ -->
       <section id="view-skydive" class="view-pane hidden">
         <div class="scroll-view">
           <div class="page-wrap">
             <h1 class="page-title">Skydive</h1>
-            <p class="page-subtitle">全双工语音 · 实时桌面看屏 · 隐私围栏 · 随时打断急停</p>
+            <p class="page-subtitle">全双工流式语音 · 远程指点操作 · 实时窗口切换 · 隐私围栏</p>
 
-            <div class="sky-stage">
+            <div class="sky-orb-bar">
+              <div id="sky-orb" class="voice-orb">
+                <span class="vbar"></span><span class="vbar"></span><span class="vbar"></span><span class="vbar"></span><span class="vbar"></span>
+              </div>
+              <div class="row-body">
+                <div class="row-title">实时语音与看屏状态 <span id="sky-state-pill" class="tag-pill">待命</span></div>
+                <div id="sky-voice-status" class="row-sub">待命中：说话自动打断播报，支持流式逐句秒播</div>
+              </div>
+              <select id="sky-rate-sel" class="clean-select" style="width:94px;">
+                <option value="0.6">极速 0.6s</option>
+                <option value="1.2" selected>标准 1.2s</option>
+                <option value="2.5">省流 2.5s</option>
+              </select>
+            </div>
+
+            <div id="sky-stage" class="sky-stage" title="点击画面任意位置即可远程指点坐标">
               <img id="sky-screen-img" class="hidden" alt="实时画面" />
+              <div id="sky-crosshair" class="sky-crosshair hidden"></div>
               <div id="sky-screen-placeholder" class="sky-placeholder">
-                点击下方「开启实时看屏」，隐私窗口自动黑屏遮蔽
+                点击下方「开启实时看屏」，点击画面任意位置可直接远程指点或点击电脑
               </div>
             </div>
-            <div id="sky-meta" class="row-sub" style="margin:0 4px 12px;">等待开启看屏…</div>
+
+            <div id="sky-target-bar" class="sky-target-bar hidden">
+              <span id="sky-target-lbl">已标记坐标 (0, 0)</span>
+              <div style="display:flex;gap:6px;">
+                <button id="btn-sky-click-now" class="act-pill primary" style="height:27px;font-size:12px;">直接点击此处</button>
+                <button id="btn-sky-ask-point" class="act-pill soft" style="height:27px;font-size:12px;">让 AI 操作此处</button>
+                <button id="btn-sky-clear-pt" class="act-pill neutral" style="height:27px;font-size:12px;">清除</button>
+              </div>
+            </div>
+
+            <div id="sky-meta" class="row-sub" style="margin:0 4px 8px;">等待开启看屏…</div>
+            <div id="sky-windows-row" class="pill-wrap-row" style="margin-bottom:12px;"></div>
 
             <div class="group-card pad">
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
@@ -229,7 +259,6 @@
                 <button id="btn-sky-mic" class="act-pill soft">开始全双工语音</button>
                 <button id="btn-sky-estop" class="act-pill danger">急停 (Esc×2)</button>
               </div>
-              <div id="sky-voice-status" class="row-sub" style="margin-bottom:10px;">待命中：说话自动打断播报并直达看屏执行</div>
               <div style="display:flex;gap:8px;">
                 <input id="sky-text-input" class="clean-input" placeholder="或直接打字下达看屏指令…" />
                 <button id="btn-sky-send" class="act-pill primary">发送</button>
@@ -239,7 +268,7 @@
 
             <div class="group-card">
               <div class="group-row no-ico">
-                <div class="row-body"><div class="row-title">自然女声自动朗读回复</div></div>
+                <div class="row-body"><div class="row-title">流式逐句自然女声播报（超低延迟）</div></div>
                 <label class="ios-switch"><input id="chk-sky-tts" type="checkbox" checked /><span class="ios-slider"></span></label>
               </div>
               <div class="group-row no-ico">
@@ -251,6 +280,69 @@
                   <option value="yunxi">云希 · 清爽男声</option>
                 </select>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ VIEW 3.5: UNIFIED API & MODEL HUB (Single Source of Truth) ══ -->
+      <section id="view-apihub" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <h1 class="page-title">统一 API 与模型中心</h1>
+            <p class="page-subtitle">Key 只填一次，自动同步给 ELARA Omni、官方 DSH、桌面 3D 艾拉拉与所有外部 Agent</p>
+
+            <div class="section-eyebrow">方式一：DeepSeek 官方账号一键直连（免填 Key）</div>
+            <div class="group-card">
+              <div class="group-row" style="padding:14px 16px;">
+                <div id="hub-acc-avatar" class="account-avatar">DS</div>
+                <div class="row-body">
+                  <div id="hub-acc-name" class="row-title">DeepSeek 官方账号</div>
+                  <div id="hub-acc-sub" class="balance-big">未登录 · 一键授权即可查看余额并直连 V4.1 Flash</div>
+                </div>
+                <div class="row-tail">
+                  <button id="btn-hub-acc-login" class="act-pill primary">一键登录</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-eyebrow" style="display:flex;justify-content:space-between;align-items:center;">
+              <span>方式二：统一 API 密钥库（支持全主流厂商与本地 Ollama）</span>
+              <button id="btn-hub-add-ch" class="act-pill soft" style="height:26px;font-size:12px;">+ 自定义渠道</button>
+            </div>
+            <div id="hub-channels-wrap"></div>
+
+            <div id="hub-custom-card" class="group-card pad hidden">
+              <div class="row-title" style="margin-bottom:8px;">新增 / 编辑模型渠道</div>
+              <div id="hub-presets" class="pill-wrap-row" style="margin-bottom:8px;"></div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <input id="hub-ch-name" class="clean-input" placeholder="渠道名称（如 DeepSeek Flash / OpenRouter）" />
+                <select id="hub-ch-kind" class="clean-input">
+                  <option value="openai_compat">OpenAI / DeepSeek 兼容接口</option>
+                  <option value="anthropic">Anthropic Claude 原生接口</option>
+                  <option value="ollama">本地 Ollama（离线免费）</option>
+                </select>
+                <input id="hub-ch-url" class="clean-input" placeholder="Base URL（如 https://api.deepseek.com/v1）" />
+                <input id="hub-ch-model" class="clean-input" placeholder="模型名（如 deepseek-flash）" />
+                <input id="hub-ch-key" type="password" class="clean-input" placeholder="API Key（留空保留已保存密钥）" />
+                <input id="hub-ch-proxy" class="clean-input" placeholder="代理地址（留空自动读取系统代理）" />
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <span class="row-sub">支持视觉识图（看屏操控）</span>
+                  <label class="ios-switch"><input id="hub-ch-vision" type="checkbox" checked /><span class="ios-slider"></span></label>
+                </div>
+                <div style="display:flex;gap:8px;justify-content:flex-end;">
+                  <button id="btn-hub-cancel-ch" class="act-pill neutral">取消</button>
+                  <button id="btn-hub-save-ch" class="act-pill primary">保存并同步全项目</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-eyebrow" style="display:flex;justify-content:space-between;align-items:center;">
+              <span>全项目密钥自动同步状态</span>
+              <button id="btn-hub-sync-now" class="act-pill neutral" style="height:26px;font-size:12px;">立即同步全部</button>
+            </div>
+            <div class="group-card pad">
+              <div id="hub-sync-grid" class="sync-pill-grid"></div>
             </div>
           </div>
         </div>
@@ -776,7 +868,10 @@
       <div class="sheet-handle"></div>
       <div class="sheet-title">
         <span>选择模型与思考深度</span>
-        <button id="btn-sheet-refresh-models" class="act-pill soft" style="height:28px;font-size:12px;">刷新模型</button>
+        <div style="display:flex;gap:6px;">
+          <button id="btn-sheet-open-apihub" class="act-pill neutral" style="height:28px;font-size:12px;">管理 API</button>
+          <button id="btn-sheet-refresh-models" class="act-pill soft" style="height:28px;font-size:12px;">刷新模型</button>
+        </div>
       </div>
 
       <div class="section-eyebrow" style="padding-top:2px;">思考深度</div>
@@ -841,6 +936,18 @@
     </div>
   </div>
 
+  <!-- ── Ctrl+K Quick Command Palette ── -->
+  <div id="cmd-palette" class="sheet-backdrop hidden">
+    <div class="sheet-panel" style="max-width:480px;">
+      <div class="sheet-handle"></div>
+      <div class="search-pill" style="height:42px;margin-bottom:10px;">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="cmd-input" type="search" placeholder="快速跳转：对话 / API 中心 / Skydive / 蜂巢 / Agent…" />
+      </div>
+      <div id="cmd-results" class="group-card" style="margin-bottom:0;max-height:50vh;overflow-y:auto;"></div>
+    </div>
+  </div>
+
   <!-- ── Skydive Fullscreen Lightbox ── -->
   <div id="sky-fs-modal" class="sky-fs-modal hidden">
     <img id="sky-fs-img" alt="全屏画面" />
@@ -878,6 +985,6 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
-  <script src="/app.js?v=0.6.0"></script>
+  <script src="/app.js?v=0.7.0"></script>
 </body>
 </html>

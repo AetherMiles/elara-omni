@@ -66,7 +66,7 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         npm_package="@deepseek-ai/dsh",
         subtitle="DeepSeek Harness 开源插件化引擎",
         supports_acp=True,
-        exec_template=["dsh", "run", "{prompt}"],
+        exec_template=["dsh", "headless", "{prompt}"],
     ),
     AgentDescriptor(
         id="claude",
