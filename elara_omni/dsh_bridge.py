@@ -71,7 +71,9 @@ class DshDeepBridge:
             "active_schedule_count": sum(1 for s in self._schedules if s.get("enabled")),
         }
 
-    def start_dsh_daemon(self, channel: ModelChannel) -> tuple[bool, str]:
+    def start_dsh_daemon(
+        self, channel: ModelChannel, *, patch_path: str = ""
+    ) -> tuple[bool, str]:
         st = self.dsh_status()
         if st["daemon_running"]:
             return True, f"官方 DSH 服务已在运行：{st['daemon_url']}"
@@ -79,7 +81,10 @@ class DshDeepBridge:
             return False, "官方 DSH CLI 尚未完整安装，请先在 Agent 页点击 DSH「安装/重装」。"
 
         env = _build_cli_env(channel.shared_env_vars())
-        cmd = [st["binary_path"], "web", "--port", str(self.dsh_port), "--no-open"]
+        cmd = [st["binary_path"], "--profile", "web"]
+        if patch_path:
+            cmd.extend(["--patch", patch_path])
+        cmd.extend(["--port", str(self.dsh_port), "--no-open"])
         try:
             self._proc = subprocess.Popen(
                 cmd,

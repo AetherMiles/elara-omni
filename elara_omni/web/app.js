@@ -175,13 +175,101 @@
     });
   }
 
+  // ── Radix / Floating-UI Style Custom Elevated Popover (ZERO native grey <select>!) ──
+  function closePopover() {
+    $("elara-popover").classList.add("hidden");
+  }
+
+  function openPopoverMenu(anchorEl, items, currentVal, onSelect) {
+    const pop = $("elara-popover");
+    pop.innerHTML = "";
+    for (const it of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const active = String(it.value) === String(currentVal);
+      btn.className = "popover-item" + (active ? " active" : "");
+      btn.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div class="popover-item-title">${esc(it.label)}</div>
+          ${it.sub ? `<div class="popover-item-sub">${esc(it.sub)}</div>` : ""}
+        </div>
+        ${active ? '<svg class="popover-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>' : ""}
+      `;
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        closePopover();
+        onSelect(it.value, it.label);
+      };
+      pop.appendChild(btn);
+    }
+    pop.classList.remove("hidden");
+    const ar = anchorEl.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    let left = Math.min(window.innerWidth - pr.width - 12, Math.max(12, ar.right - pr.width));
+    let top = ar.bottom + 6;
+    if (top + pr.height > window.innerHeight - 12) {
+      top = Math.max(12, ar.top - pr.height - 6);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function enhanceSelects(root = document) {
+    root.querySelectorAll("select.clean-select, select.clean-input").forEach((sel) => {
+      let btn = sel.nextElementSibling;
+      if (!btn || !btn.classList.contains("select-pill-btn")) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "select-pill-btn" + (sel.classList.contains("clean-input") ? " full" : "");
+        sel.classList.add("native-select-hidden");
+        sel.parentNode.insertBefore(btn, sel.nextSibling);
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          const opts = Array.from(sel.options).map((o) => ({
+            value: o.value, label: o.textContent, sub: o.dataset.sub || "",
+          }));
+          openPopoverMenu(btn, opts, sel.value, (val) => {
+            sel.value = val;
+            syncSelectLabel(sel, btn);
+            sel.dispatchEvent(new Event("change", { bubbles: true }));
+          });
+        };
+      }
+      syncSelectLabel(sel, btn);
+    });
+  }
+
+  function syncSelectLabel(sel, btn) {
+    const opt = sel.options[sel.selectedIndex] || sel.options[0];
+    const lbl = opt ? opt.textContent : "选择";
+    btn.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;">${esc(lbl)}</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`;
+  }
+
+  document.addEventListener("click", (e) => {
+    const pop = $("elara-popover");
+    if (!pop.classList.contains("hidden") && !pop.contains(e.target)) closePopover();
+  });
+
+  const AGENT_SVG = {
+    dsh: '<svg viewBox="0 0 24 24"><path d="M3 14c2-5 6-8 11-7 3 .6 5 2.7 7 5-2 4-6 6-11 6-3 0-5.5-1.3-7-4z"/><circle cx="15" cy="11.5" r="1.2" fill="currentColor"/></svg>',
+    claude: '<svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>',
+    codex: '<svg viewBox="0 0 24 24"><polygon points="12 2 20.5 7 20.5 17 12 22 3.5 17 3.5 7 12 2"/><circle cx="12" cy="12" r="3"/></svg>',
+    gemini: '<svg viewBox="0 0 24 24"><path d="M12 2c1 5.5 4.5 9 10 10-5.5 1-9 4.5-10 10-1-5.5-4.5-9-10-10 5.5-1 9-4.5 10-10z"/></svg>',
+    qwen: '<svg viewBox="0 0 24 24"><polygon points="12 3 20 8 20 16 12 21 4 16 4 8 12 3"/><path d="M12 8v8M8 12h8"/></svg>',
+    opencode: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>',
+  };
+
   function agentAvatarHtml(a, size = 36) {
     if (a.id === "elara") {
       return `<img src="/elara-icon.png" class="brand-avatar" style="width:${size}px;height:${size}px;" alt="ELARA" />`;
     }
     const cls = AGENT_COLOR[a.id] || "ico-slate";
+    const svg = AGENT_SVG[a.id];
+    if (svg) {
+      return `<span class="ico-badge ${cls}" style="width:${size}px;height:${size}px;">${svg}</span>`;
+    }
     const ch = (a.name || "A").slice(0, 1).toUpperCase();
-    return `<span class="ico-badge round ${cls}" style="width:${size}px;height:${size}px;font-weight:800;font-size:${Math.round(size * 0.4)}px;">${esc(ch)}</span>`;
+    return `<span class="ico-badge ${cls}" style="width:${size}px;height:${size}px;font-weight:800;font-size:${Math.round(size * 0.4)}px;">${esc(ch)}</span>`;
   }
 
   async function api(path, opts = {}) {
@@ -331,6 +419,7 @@
     renderConversations();
     renderInspectorPlugins();
     renderInspectorSession();
+    enhanceSelects();
 
     if (!state.activeConvId && state.boot.conversations.length) {
       await selectConversation(state.boot.conversations[0].id);
@@ -338,17 +427,8 @@
   }
 
   function renderAgentPills() {
-    const box = $("agent-pills");
-    box.innerHTML = "";
-    const mk = (id, label) => {
-      const b = document.createElement("button");
-      b.className = "eng-pill" + (state.filterAgent === id ? " active" : "");
-      b.textContent = label;
-      b.onclick = () => { state.filterAgent = id; renderAgentPills(); refreshConversations(); };
-      box.appendChild(b);
-    };
-    mk("", "全部");
-    for (const a of (state.boot?.agents || []).slice(0, 5)) mk(a.id, a.name);
+    const a = (state.boot?.agents || []).find((x) => x.id === state.filterAgent);
+    if ($("filter-agent-lbl")) $("filter-agent-lbl").textContent = a ? a.name : "全部引擎";
   }
 
   async function refreshConversations() {
@@ -429,6 +509,7 @@
     $("insp-perm-sel").value = s.permission_mode || "confirm_writes";
     $("insp-plan-chk").checked = Boolean(s.plan_mode);
     $("insp-preset-sel").value = s.agent_preset || "standard";
+    enhanceSelects($("inspector-pane"));
     updateEngineBadges();
   }
 
@@ -503,7 +584,7 @@
 
   function isErrorContent(txt) {
     const s = String(txt || "");
-    return s.startsWith("❌") || s.includes("Error:") || s.includes("尚未认证") || s.includes("HTTP 401") || s.includes("HTTP 403") || s.includes("at async ");
+    return s.startsWith("❌") || s.includes("Error:") || s.includes("MISSING_CREDENTIAL") || s.includes("ACCOUNT_SIGN_IN_REQUIRED") || s.includes("尚未认证") || s.includes("HTTP 401") || s.includes("HTTP 403") || s.includes("at async ");
   }
 
   function renderCommittedMessages() {
@@ -520,14 +601,15 @@
       }
       let proc = "";
       if (m.steps && m.steps.length) {
+        const allOk = m.steps.every((s) => s.ok !== false);
         const lines = m.steps.map((s) => `<div class="step-row ${s.ok ? "ok" : "err"}">${esc(s.badge)} ${s.ms ? `· ${s.ms}ms` : ""}</div>`).join("");
-        proc = `<details class="process-card" ${collapse ? "" : "open"}><summary>执行过程 · ${m.steps.length} 步 ⌄</summary>${lines}</details>`;
+        proc = `<details class="process-card" ${collapse ? "" : "open"}><summary><span class="p-dot" style="background:${allOk ? "var(--ok)" : "var(--danger)"};"></span>${allOk ? "已完成" : "执行异常"} · ${m.steps.length} 步<span class="p-chev">›</span></summary>${lines}</details>`;
       }
       let bubble = "";
       if (m.role === "user") {
         bubble = `<div class="msg-bubble">${esc(m.content)}</div>`;
       } else if (isErrorContent(m.content)) {
-        const headline = m.content.includes("尚未认证") ? "模型尚未配置认证" : "本次执行遇到异常";
+        const headline = (m.content.includes("尚未认证") || m.content.includes("MISSING_CREDENTIAL")) ? "模型或外部 Agent 尚未完成认证" : "本次执行遇到异常";
         bubble = `
           <div class="err-recovery-card">
             <div class="err-recovery-head">${headline}</div>
@@ -543,11 +625,11 @@
       }
       const tools = m.role === "assistant"
         ? `<div class="msg-tools">
-            <button class="msg-tool-btn" data-copy-msg="${idx}">复制</button>
-            <button class="msg-tool-btn" data-retry-msg="${idx}">重试</button>
-            <button class="msg-tool-btn" data-speak-msg="${idx}">朗读</button>
-            <button class="msg-tool-btn" data-evo-skill="${idx}">进化技能</button>
-            <button class="msg-tool-btn" data-evo-reflect="${idx}">纠偏</button>
+            <button class="msg-tool-btn" data-copy-msg="${idx}"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制</button>
+            <button class="msg-tool-btn" data-retry-msg="${idx}"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>重试</button>
+            <button class="msg-tool-btn" data-speak-msg="${idx}"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>朗读</button>
+            <button class="msg-tool-btn" data-evo-skill="${idx}"><svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>进化技能</button>
+            <button class="msg-tool-btn" data-evo-reflect="${idx}"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>纠偏</button>
           </div>`
         : "";
       html += `<div class="msg ${m.role}">${reasonHtml}${proc}${bubble}${tools}</div>`;
@@ -1017,6 +1099,7 @@
       state.skyIntervalMs = Math.round(st.interval_s * 1000);
       if ($("sky-rate-sel")) $("sky-rate-sel").value = String(st.interval_s);
     }
+    enhanceSelects($("view-skydive"));
     $("btn-sky-watch").textContent = state.skyWatching ? "停止实时看屏" : "开启实时看屏";
     if (st.window_title) $("sky-meta").textContent = `当前前台：${st.window_title} (${st.screen_w}×${st.screen_h}) · 点击画面任意位置可指点坐标`;
     const wRow = $("sky-windows-row");
@@ -1157,6 +1240,7 @@
     $("hub-ch-key").value = "";
     $("hub-ch-proxy").value = c ? c.proxy_url : "";
     $("hub-ch-vision").checked = c ? Boolean(c.supports_vision) : true;
+    enhanceSelects($("hub-custom-card"));
     $("hub-custom-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
@@ -1330,6 +1414,7 @@
 
     $("set-idle-min").value = String(state.boot.settings.idle_reclaim_minutes || 10);
     $("set-max-agents").value = String(state.boot.settings.max_concurrent_agents || 2);
+    enhanceSelects($("view-agents"));
   }
 
   function openChannelEditor(c) {
@@ -1486,7 +1571,7 @@
         </div>`).join("");
       box.innerHTML = `
         <div class="row-title" style="margin-bottom:8px;">定时自动化（DSH Schedules）</div>
-        <div style="display:grid;grid-template-columns:1fr 110px 100px;gap:8px;margin-bottom:8px;">
+        <div style="display:grid;grid-template-columns:1fr 120px 100px;gap:8px;margin-bottom:8px;">
           <input id="sch-name" class="clean-input" placeholder="任务名称（如 每日 AI 简报）" />
           <select id="sch-kind" class="clean-input"><option value="daily">每天定时</option><option value="interval">每隔分钟</option></select>
           <input id="sch-time" class="clean-input" value="09:00" placeholder="09:00 / 60" />
@@ -1497,6 +1582,7 @@
         </div>
         ${rows || '<div class="row-sub">暂无定时任务，添加后后台自动运行并将结果写入对话。</div>'}
       `;
+      enhanceSelects(box);
       $("btn-add-sch").onclick = async () => {
         const prompt = $("sch-prompt").value.trim();
         if (!prompt) { toast("请填写定时执行的指令", "err"); return; }
@@ -1581,11 +1667,12 @@
     $("set-preset").value = s.agent_preset || "standard";
     $("set-cua").checked = Boolean(s.computer_control_enabled);
     $("set-web").checked = Boolean(s.web_search_enabled);
-    $("set-ws").value = s.default_workspace || "";
+    if ($("set-ws-lbl")) $("set-ws-lbl").textContent = s.default_workspace || "C:\\Users\\super-ai";
     $("set-theme").value = s.theme || "mist_blue";
     $("set-collapse").checked = Boolean(s.collapse_process_on_done);
     $("set-ota-url").value = s.ota_manifest_url || "";
     $("about-ver").textContent = `v${state.boot.version} · ${state.boot.host.lan_url}`;
+    enhanceSelects($("view-settings"));
     updateEngineBadges();
   }
 
@@ -1773,6 +1860,7 @@
       openCmdPalette();
     }
     if (e.key === "Escape") {
+      closePopover();
       $("cmd-palette").classList.add("hidden");
       $("sky-fs-modal").classList.add("hidden");
     }
@@ -2002,9 +2090,26 @@
   $("set-max-agents").onchange = (e) => saveSetting({ max_concurrent_agents: Number(e.target.value) });
   $("set-perm").onchange = (e) => saveSetting({ permission_mode: e.target.value });
   $("set-preset").onchange = (e) => saveSetting({ agent_preset: e.target.value });
+  $("btn-filter-agent").onclick = (ev) => {
+    ev.stopPropagation();
+    const items = [
+      { value: "", label: "全部引擎", sub: "显示所有引擎的对话记录" },
+      ...(state.boot?.agents || []).slice(0, 6).map((a) => ({
+        value: a.id, label: a.name, sub: a.installed ? "已就绪" : "未安装",
+      })),
+    ];
+    openPopoverMenu($("btn-filter-agent"), items, state.filterAgent, (val) => {
+      state.filterAgent = val;
+      renderAgentPills();
+      refreshConversations();
+    });
+  };
+  $("btn-set-ws-row").onclick = async () => {
+    const next = await openDialog({ title: "设置默认工作区", input: true, defaultValue: state.boot?.settings?.default_workspace || "", confirmText: "保存" });
+    if (next) { await saveSetting({ default_workspace: next }); renderSettingsPage(); toast("默认工作区已更新", "ok"); }
+  };
   $("set-cua").onchange = (e) => saveSetting({ computer_control_enabled: e.target.checked });
   $("set-web").onchange = (e) => saveSetting({ web_search_enabled: e.target.checked });
-  $("set-ws").onchange = (e) => saveSetting({ default_workspace: e.target.value.trim() });
   $("set-theme").onchange = (e) => { saveSetting({ theme: e.target.value }); toast(e.target.value === "midnight" ? "已切换深海石板深色" : "已切换晨雾蓝浅色"); };
   $("set-collapse").onchange = (e) => saveSetting({ collapse_process_on_done: e.target.checked });
   $("btn-save-ota").onclick = async () => { await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() }); $("update-msg").textContent = "已保存更新源。"; toast("OTA 更新源已保存", "ok"); };

@@ -66,7 +66,7 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         npm_package="@deepseek-ai/dsh",
         subtitle="DeepSeek Harness 开源插件化引擎",
         supports_acp=True,
-        exec_template=["dsh", "headless", "{prompt}"],
+        exec_template=["dsh", "--profile", "headless", "{prompt}"],
     ),
     AgentDescriptor(
         id="claude",
@@ -409,6 +409,7 @@ class AcpAgentHub:
         *,
         on_chunk: Callable[[str], None],
         abort_event: threading.Event,
+        extra_args: list[str] | None = None,
     ) -> tuple[bool, str]:
         """Execute an installed external CLI/ACP agent with shared Model Channel env injection."""
         desc = self.get_descriptor(agent_id)
@@ -418,10 +419,17 @@ class AcpAgentHub:
         if not bin_path:
             return False, f"{desc.name} 尚未安装，请先在「Agent 中心」点击一键安装。"
 
-        tpl = desc.exec_template or [desc.binary, "{prompt}"]
-        cmd = [
-            bin_path if i == 0 else part.replace("{prompt}", prompt) for i, part in enumerate(tpl)
-        ]
+        tpl = list(desc.exec_template or [desc.binary, "{prompt}"])
+        cmd: list[str] = []
+        for i, part in enumerate(tpl):
+            if i == 0:
+                cmd.append(bin_path)
+            elif part == "{prompt}":
+                if extra_args:
+                    cmd.extend(extra_args)
+                cmd.append(prompt)
+            else:
+                cmd.append(part.replace("{prompt}", prompt))
         env = _build_cli_env(channel.shared_env_vars())
 
         collected: list[str] = []
@@ -440,6 +448,8 @@ class AcpAgentHub:
                     proc.terminate()
                     return False, "".join(collected) + "\n⏹ 已中止外部 Agent。"
                 line = _decode_output(raw_line)
+                if line.lstrip().startswith(("[llm-deepseek-account]", "[deepseek-account]")):
+                    continue
                 collected.append(line)
                 on_chunk(line)
             rc = proc.wait(timeout=10)

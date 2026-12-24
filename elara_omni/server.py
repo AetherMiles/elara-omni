@@ -466,7 +466,14 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 return
 
             if path == "/api/dsh/start":
-                dsh_ok, dsh_msg = engine.dsh_bridge.start_dsh_daemon(engine.channels.get_active())
+                ch_cur = engine.channels.get_active()
+                engine.account.sync_to_dsh_credentials(api_keys=ch_cur.shared_env_vars())
+                p_str = (
+                    str(engine.account.dsh_account_patch_path(ch_cur.model))
+                    if (engine.account.is_signed_in() and not ch_cur.api_key.strip())
+                    else ""
+                )
+                dsh_ok, dsh_msg = engine.dsh_bridge.start_dsh_daemon(ch_cur, patch_path=p_str)
                 self._send_json(
                     {
                         "ok": dsh_ok,
@@ -627,6 +634,9 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if path == "/api/channels/sync":
                 targets = engine.channels.sync_external_consumers()
+                engine.account.sync_to_dsh_credentials(
+                    api_keys=engine.channels.get_active().shared_env_vars()
+                )
                 self._send_json({"ok": True, "api_sync": targets})
                 return
 

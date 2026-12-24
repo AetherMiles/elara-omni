@@ -342,6 +342,7 @@ class DeepSeekAccountManager:
                 self._pending = None
                 self._cache_ts = 0.0
                 self._save()
+            self.sync_to_dsh_credentials()
             comp = str(biz.get("authorized_url") or "")
             if comp.startswith(PLATFORM_ORIGIN):
                 sep = "&" if "?" in comp else "?"
@@ -351,6 +352,67 @@ class DeepSeekAccountManager:
             with self._lock:
                 self._pending = None
             return 200, f"DeepSeek 登录交换失败：{exc}"
+
+    def sync_to_dsh_credentials(self, *, api_keys: dict[str, str] | None = None) -> bool:
+        """Write OAuth grant & shared API keys into official `~/.dsh/.credentials.yaml`."""
+        dsh_home = Path.home() / ".dsh"
+        cred_file = dsh_home / ".credentials.yaml"
+        tok = self.get_token()
+        dev_id = str(self._data.get("device_id") or uuid.uuid4())
+        refs = {k: v for k, v in (api_keys or {}).items() if v and v.strip()}
+        if not tok and not refs:
+            return False
+        try:
+            dsh_home.mkdir(parents=True, exist_ok=True)
+            lines = ["version: 1"]
+            if refs:
+                lines.append("refs:")
+                for k, v in refs.items():
+                    safe_v = v.replace("\\", "\\\\").replace('"', '\\"')
+                    lines.append(f'  {k}: "{safe_v}"')
+            if tok:
+                safe_t = tok.replace("\\", "\\\\").replace('"', '\\"')
+                lines.extend(
+                    [
+                        "records:",
+                        "  deepseek-account-platform/default:",
+                        "    kind: grant",
+                        "    payload:",
+                        "      version: 1",
+                        f'      token: "{safe_t}"',
+                        f'      issuer: "{PLATFORM_ORIGIN}"',
+                        "  deepseek-account-platform/device:",
+                        "    kind: grant",
+                        "    payload:",
+                        f'      id: "{dev_id}"',
+                    ]
+                )
+            tmp = cred_file.with_suffix(".yaml.tmp")
+            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            tmp.replace(cred_file)
+            return True
+        except OSError:
+            return False
+
+    def dsh_account_patch_path(self, model: str = "deepseek-flash") -> Path:
+        """Return a small DSH Cordis patch file enabling account auth & route."""
+        patch_file = DATA_DIR / "dsh_account_patch.yml"
+        patch_file.parent.mkdir(parents=True, exist_ok=True)
+        m = model.strip() or "deepseek-flash"
+        patch_file.write_text(
+            "- id: credentials\n"
+            "  disabled: false\n"
+            "- id: authorization\n"
+            "  disabled: false\n"
+            "- id: deepseek-account\n"
+            "  disabled: false\n"
+            "- id: agent-default-model\n"
+            "  config:\n"
+            "    provider: deepseek-account\n"
+            f"    model: {m}\n",
+            encoding="utf-8",
+        )
+        return patch_file
 
     def sign_out(self, proxy_url: str = "") -> None:
         tok = self.get_token()

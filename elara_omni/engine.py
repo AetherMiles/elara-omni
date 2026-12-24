@@ -424,6 +424,14 @@ class OmniEngine:
                         conv_id, {"type": "text_delta", "conv_id": conv_id, "delta": chunk}
                     )
 
+                extra_a: list[str] = []
+                if agent_id == "dsh" and self.account.is_signed_in() and not ch.api_key.strip():
+                    self.account.sync_to_dsh_credentials(api_keys=ch.shared_env_vars())
+                    p_yml = self.account.dsh_account_patch_path(ch.model or "deepseek-flash")
+                    extra_a = ["--patch", str(p_yml)]
+                elif agent_id == "dsh" and ch.api_key.strip():
+                    self.account.sync_to_dsh_credentials(api_keys=ch.shared_env_vars())
+
                 ok, out = self.hub.run_external_agent(
                     agent_id,
                     user_text,
@@ -431,6 +439,7 @@ class OmniEngine:
                     ch,
                     on_chunk=_on_chunk,
                     abort_event=abort_ev,
+                    extra_args=extra_a,
                 )
                 final_text = out or ("执行完成。" if ok else "外部 Agent 执行失败。")
                 steps_log.append(
