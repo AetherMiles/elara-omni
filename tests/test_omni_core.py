@@ -243,6 +243,7 @@ class OmniCoreTests(unittest.TestCase):
         from plugins.devhub_bridge import (
             query_active_memories,
             query_knowledge_and_projects,
+            query_workspace_snapshot,
             query_workspace_summary,
         )
 
@@ -298,6 +299,14 @@ class OmniCoreTests(unittest.TestCase):
             self.assertIn("机器人大脑", summary)
             self.assertIn("可维护有效记忆：1 条", summary)
             self.assertIn("APR-001", summary)
+
+            snap = query_workspace_snapshot(db_path)
+            self.assertTrue(snap["available"])
+            self.assertEqual(snap["active_projects"], 1)
+            self.assertEqual(snap["active_memories"], 1)
+            self.assertEqual(snap["knowledge_topics"], 1)
+            self.assertEqual(snap["pending_approvals"], 1)
+            self.assertFalse(query_workspace_snapshot(Path("/nonexistent/db.sqlite3"))["available"])
 
             ok_m, mem_txt = query_active_memories("", 10, db_path)
             self.assertTrue(ok_m)

@@ -277,10 +277,25 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json(data)
                 return
 
+            if path == "/api/devhub/summary":
+                try:
+                    from plugins.devhub_bridge import query_workspace_snapshot
+
+                    self._send_json(query_workspace_snapshot())
+                except Exception:  # noqa: BLE001
+                    self._send_json({"available": False})
+                return
+
             if path == "/api/bootstrap":
                 s = engine.settings.get()
                 lan = get_lan_ip()
                 pair_url = f"http://{lan}:{port}/?token={s.pairing_token}"
+                try:
+                    from plugins.devhub_bridge import query_workspace_snapshot
+
+                    devhub_snap = query_workspace_snapshot()
+                except Exception:  # noqa: BLE001
+                    devhub_snap = {"available": False}
                 self._send_json(
                     {
                         "version": VERSION,
@@ -313,6 +328,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "tasks": engine.store.list_tasks(),
                         "plugins": engine.registry.loaded_plugins,
                         "plugins_overview": engine.list_plugins_overview(),
+                        "devhub": devhub_snap,
                         "account": engine.account_snapshot(force=False),
                         "dsh_bridge": engine.dsh_bridge.dsh_status(),
                         "schedules": engine.dsh_bridge.list_schedules(),

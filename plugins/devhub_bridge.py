@@ -49,6 +49,57 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
     return row is not None
 
 
+def query_workspace_snapshot(db_path: Path | None = None) -> dict[str, Any]:
+    """Return structured read-only counters for the ELARA Omni UI status strip."""
+    target = db_path or resolve_devhub_db_path()
+    empty: dict[str, Any] = {
+        "available": False,
+        "active_projects": 0,
+        "total_projects": 0,
+        "active_memories": 0,
+        "knowledge_topics": 0,
+        "pending_approvals": 0,
+        "studio_runs": 0,
+    }
+    if target is None or not target.is_file():
+        return empty
+    try:
+        with _connect_readonly(target) as conn:
+            snap = dict(empty, available=True)
+            if _table_exists(conn, "projects_project"):
+                snap["active_projects"] = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM projects_project WHERE status='active'"
+                    ).fetchone()[0]
+                )
+                snap["total_projects"] = int(
+                    conn.execute("SELECT COUNT(*) FROM projects_project").fetchone()[0]
+                )
+            if _table_exists(conn, "projects_memoryentry"):
+                snap["active_memories"] = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM projects_memoryentry WHERE status='active'"
+                    ).fetchone()[0]
+                )
+            if _table_exists(conn, "knowledge_knowledgetopic"):
+                snap["knowledge_topics"] = int(
+                    conn.execute("SELECT COUNT(*) FROM knowledge_knowledgetopic").fetchone()[0]
+                )
+            if _table_exists(conn, "model_api_typedcandidate"):
+                snap["pending_approvals"] = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM model_api_typedcandidate WHERE status='pending'"
+                    ).fetchone()[0]
+                )
+            if _table_exists(conn, "automation_pipelinerun"):
+                snap["studio_runs"] = int(
+                    conn.execute("SELECT COUNT(*) FROM automation_pipelinerun").fetchone()[0]
+                )
+            return snap
+    except Exception:  # noqa: BLE001
+        return empty
+
+
 def query_workspace_summary(db_path: Path | None = None) -> tuple[bool, str]:
     target = db_path or resolve_devhub_db_path()
     if target is None or not target.is_file():

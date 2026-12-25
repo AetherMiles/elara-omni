@@ -476,6 +476,23 @@
       const p = a.getAttribute("data-devhub-path") || "/";
       a.href = resolveDevhubUrl(p);
     });
+    const meta = $("devhub-live-meta");
+    const aprLink = $("devhub-apr-link");
+    const snap = state.boot?.devhub;
+    if (meta && snap) {
+      if (snap.available) {
+        meta.textContent =
+          `进行中项目 ${snap.active_projects} · 有效记忆 ${snap.active_memories} · ` +
+          `知识主题 ${snap.knowledge_topics} · 工坊任务 ${snap.studio_runs}`;
+        if (aprLink) {
+          const pend = Number(snap.pending_approvals || 0);
+          aprLink.textContent = pend > 0 ? `待审 APR (${pend})` : "统一审批队列";
+          aprLink.className = pend > 0 ? "act-pill primary" : "act-pill soft";
+        }
+      } else {
+        meta.textContent = "未检测到本机数据库（可独立直达或配置 HUB_DATA_DIR）";
+      }
+    }
   }
 
   async function sendToDevHubApproval(payload) {
