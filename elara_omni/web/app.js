@@ -454,9 +454,34 @@
     }
   }
 
+  function resolveDevhubUrl(subpath = "", explicitBase = "") {
+    const rawBase = String(explicitBase || state.boot?.settings?.devhub_url || "http://127.0.0.1:8000").trim().replace(/\/+$/, "");
+    let base = rawBase;
+    try {
+      const parsed = new URL(rawBase);
+      const pageHost = (window.location && window.location.hostname) || "";
+      const isLoopbackBase = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1";
+      const isRemoteClient = pageHost && pageHost !== "127.0.0.1" && pageHost !== "localhost" && pageHost !== "::1";
+      if (isLoopbackBase && isRemoteClient) {
+        parsed.hostname = pageHost;
+        base = parsed.toString().replace(/\/+$/, "");
+      }
+    } catch (_) {}
+    const cleanPath = subpath ? (subpath.startsWith("/") ? subpath : `/${subpath}`) : "";
+    return `${base}${cleanPath}`;
+  }
+
+  function syncDevhubLinks() {
+    document.querySelectorAll("a[data-devhub-path]").forEach((a) => {
+      const p = a.getAttribute("data-devhub-path") || "/";
+      a.href = resolveDevhubUrl(p);
+    });
+  }
+
   async function bootstrap() {
     state.boot = await api("/api/bootstrap");
     document.body.dataset.theme = state.boot.settings.theme || "mist_blue";
+    syncDevhubLinks();
     const evo = state.boot.evolution;
     $("evo-badge").textContent = `Lv.${evo.level} ${evo.rank} · ${evo.xp} XP`;
     $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · v${esc(state.boot.version)}`;
@@ -1289,9 +1314,9 @@
       { title: "统一 API 与模型中心", sub: "切换官方账号额度 / API Key / 本地免费 Ollama", run: () => setView("apihub") },
       { title: "切换为本地 Ollama 免费模式（¥0）", sub: "完全免费离线，不消耗任何额度", run: () => setBillingRoute("local_free") },
       { title: "切换为 DeepSeek 官方账号额度", sub: "免 API Key，优先消耗官方赠金", run: () => setBillingRoute("deepseek_account") },
-      { title: "Developer Hub · 项目管理", sub: "打开研发项目、任务与里程碑 (:8000)", run: () => window.open("http://127.0.0.1:8000/projects/", "_blank") },
-      { title: "Developer Hub · AI 快速生图", sub: "打开极光旧梦 / Krea2 / Qwen 生图工坊", run: () => window.open("http://127.0.0.1:8000/studio/image/", "_blank") },
-      { title: "Developer Hub · AI 视频编导", sub: "打开分镜剧本与漫剧视频编导", run: () => window.open("http://127.0.0.1:8000/studio/director/", "_blank") },
+      { title: "Developer Hub · 项目管理", sub: "打开研发项目、任务与里程碑", run: () => window.open(resolveDevhubUrl("/projects/"), "_blank", "noopener") },
+      { title: "Developer Hub · AI 快速生图", sub: "打开极光旧梦 / Krea2 / Qwen 生图工坊", run: () => window.open(resolveDevhubUrl("/studio/image/"), "_blank", "noopener") },
+      { title: "Developer Hub · AI 视频编导", sub: "打开分镜剧本与漫剧视频编导", run: () => window.open(resolveDevhubUrl("/studio/director/"), "_blank", "noopener") },
       { title: "Skydive 实时语音看屏", sub: "远程指点电脑 + 流式逐句语音", run: () => setView("skydive") },
       { title: "蜂巢 · 派发任务", sub: "多 Agent 分工或各想各的", run: () => { setView("hive"); openHiveSheet(); } },
       { title: "Agent 中心 & 官方 DSH 桥接", sub: "管理本机 CLI 与 DSH 守护进程", run: () => setView("agents") },
@@ -1661,7 +1686,7 @@
         <div class="row-sub" style="margin:6px 0 12px;">ComfyUI (${esc(m.comfyui_url)})：${m.comfyui_online ? `在线（运行 ${m.queue_running} / 排队 ${m.queue_pending}）` : "未启动"}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <a class="act-pill primary" style="text-decoration:none;" href="${esc(m.comfyui_url)}" target="_blank">打开 ComfyUI</a>
-          <a class="act-pill soft" style="text-decoration:none;" href="${esc(m.devhub_url)}/studio/image/" target="_blank">打开 AI 生图工坊</a>
+          <a class="act-pill soft" style="text-decoration:none;" href="${esc(resolveDevhubUrl("/studio/image/", m.devhub_url))}" target="_blank" rel="noopener">打开 AI 生图工坊</a>
         </div>
       `;
     }

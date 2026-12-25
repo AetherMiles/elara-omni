@@ -181,6 +181,27 @@ class OmniCoreTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_devhub_root_and_url_env_resolution(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        from elara_omni.config import SettingsStore, resolve_devhub_root
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_hub = Path(td) / "custom-hub"
+            fake_hub.mkdir()
+            with patch.dict(
+                os.environ,
+                {
+                    "ELARA_DEVHUB_ROOT": str(fake_hub),
+                    "ELARA_DEVHUB_URL": "http://192.168.1.99:8018/",
+                },
+                clear=False,
+            ):
+                self.assertEqual(resolve_devhub_root(), fake_hub)
+                store = SettingsStore(Path(td) / "settings.json")
+                self.assertEqual(store.get().devhub_url, "http://192.168.1.99:8018")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,8 +25,23 @@ USER_PLUGINS_DIR = DATA_DIR / "plugins"
 SKILLS_FILE = DATA_DIR / "skills.json"
 LESSONS_FILE = DATA_DIR / "lessons.json"
 MCP_CONFIG_FILE = DATA_DIR / "mcp_servers.json"
-DESKTOP_PROVIDERS_FILE = Path(
-    r"D:\projects\developer-hub\storage\desktop_profile\agent_providers.json"
+
+
+def resolve_devhub_root() -> Path:
+    """Resolve the sibling Developer Hub checkout without hardcoding a Windows drive letter."""
+    for env_key in ("ELARA_DEVHUB_ROOT", "HUB_ROOT"):
+        raw = (os.environ.get(env_key) or "").strip()
+        if raw:
+            return Path(raw).expanduser()
+    sibling = PROJECT_ROOT.parent / "developer-hub"
+    if sibling.exists():
+        return sibling
+    legacy = Path(r"D:\projects\developer-hub")
+    return legacy if legacy.exists() else sibling
+
+
+DESKTOP_PROVIDERS_FILE = (
+    resolve_devhub_root() / "storage" / "desktop_profile" / "agent_providers.json"
 )
 
 CHANNEL_PRESETS: dict[str, dict[str, str]] = {
@@ -208,7 +223,7 @@ class ChannelStore:
         cl_key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
         oa_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
         # Import existing Desktop ELARA keys seamlessly if user already configured them!
-        legacy = Path(r"D:\projects\developer-hub\storage\desktop_profile\agent_providers.json")
+        legacy = resolve_devhub_root() / "storage" / "desktop_profile" / "agent_providers.json"
         if legacy.exists():
             try:
                 old = json.loads(legacy.read_text(encoding="utf-8"))
@@ -481,7 +496,12 @@ class HostSettings:
     max_concurrent_agents: int = 2
     default_workspace: str = str(Path.home())
     comfyui_url: str = "http://127.0.0.1:8188"
-    devhub_url: str = "http://127.0.0.1:8000"
+    devhub_url: str = field(
+        default_factory=lambda: (
+            (os.environ.get("ELARA_DEVHUB_URL") or "").strip().rstrip("/")
+            or "http://127.0.0.1:8000"
+        )
+    )
     pairing_token: str = field(default_factory=lambda: secrets.token_urlsafe(12))
     ota_manifest_url: str = (
         "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json"
@@ -500,7 +520,11 @@ class SettingsStore:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     valid = {k: v for k, v in raw.items() if k in HostSettings.__dataclass_fields__}
-                    return HostSettings(**valid)
+                    settings_obj = HostSettings(**valid)
+                    env_devhub = (os.environ.get("ELARA_DEVHUB_URL") or "").strip().rstrip("/")
+                    if env_devhub and settings_obj.devhub_url == "http://127.0.0.1:8000":
+                        settings_obj.devhub_url = env_devhub
+                    return settings_obj
             except (OSError, ValueError, TypeError):
                 pass
         s = HostSettings()
