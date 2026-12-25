@@ -202,6 +202,37 @@ class OmniCoreTests(unittest.TestCase):
                 store = SettingsStore(Path(td) / "settings.json")
                 self.assertEqual(store.get().devhub_url, "http://192.168.1.99:8018")
 
+    def test_cross_platform_shell_and_devhub_handoff_lifecycle(self) -> None:
+        from elara_omni.server import create_devhub_handoff, get_devhub_handoff
+        from elara_omni.tools import classify_shell_risk, run_platform_shell
+
+        with tempfile.TemporaryDirectory() as td:
+            proc = run_platform_shell("echo omni_cross_platform_ok", Path(td), timeout_s=10)
+            self.assertEqual(proc.returncode, 0)
+            self.assertIn("omni_cross_platform_ok", proc.stdout)
+
+        rk_rm, _ = classify_shell_risk("rm -rf /")
+        rk_mkfs, _ = classify_shell_risk("mkfs.ext4 /dev/sda1")
+        self.assertEqual(rk_rm, "blocked")
+        self.assertEqual(rk_mkfs, "blocked")
+
+        hid, _ = create_devhub_handoff(
+            {
+                "kind": "memory",
+                "title": "Linux 部署避坑",
+                "key": "linux_deploy_tip",
+                "content": "优先用 0600 私有密钥文件加载模型 API Key。",
+                "source_ref": "omni:lesson:l1",
+            }
+        )
+        fetched = get_devhub_handoff(hid)
+        self.assertIsNotNone(fetched)
+        assert fetched is not None
+        self.assertEqual(fetched["kind"], "memory")
+        self.assertEqual(fetched["key"], "linux_deploy_tip")
+        self.assertIsNone(get_devhub_handoff("not-a-valid-hex-id"))
+        self.assertIsNone(get_devhub_handoff("0" * 24))
+
 
 if __name__ == "__main__":
     unittest.main()

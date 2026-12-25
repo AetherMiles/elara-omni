@@ -9,7 +9,9 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import threading
 import urllib.parse
 import urllib.request
@@ -33,10 +35,16 @@ _HARD_BLOCKED_SHELL = (
     "format ",
     "diskpart",
     "rm -rf /",
+    "rm -fr /",
+    "mkfs.",
+    "dd if=",
+    "chmod -r 777 /",
+    ":(){ :|:& };:",
     "del /f /s /q c:\\",
     "rmdir /s /q c:\\",
     "reg delete",
     "shutdown",
+    "reboot",
     "bcdedit",
     "clear-disk",
 )
@@ -49,6 +57,11 @@ _SAFE_SHELL_PREFIXES = (
     "echo ",
     "whoami",
     "hostname",
+    "uname",
+    "uptime",
+    "df ",
+    "free",
+    "which ",
     "systeminfo",
     "nvidia-smi",
     "tasklist",
@@ -137,7 +150,39 @@ def classify_shell_risk(cmd: str) -> tuple[str, str]:
     first = re.split(r"[|;&]", low, maxsplit=1)[0].strip()
     if any(first.startswith(p) for p in _SAFE_SHELL_PREFIXES):
         return "safe", "只读查询命令"
-    return "confirm", "执行 PowerShell 命令"
+    shell_label = "PowerShell" if sys.platform == "win32" else "Shell"
+    return "confirm", f"执行 {shell_label} 命令"
+
+
+def run_platform_shell(
+    cmd: str,
+    cwd: Path,
+    *,
+    timeout_s: int = 25,
+) -> subprocess.CompletedProcess[str]:
+    """Run a shell command cross-platform (PowerShell on Windows, bash/sh on POSIX)."""
+    if sys.platform == "win32":
+        argv = [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            f"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); {cmd}",
+        ]
+    else:
+        bash_bin = shutil.which("bash") or "/bin/sh"
+        argv = [bash_bin, "-lc" if bash_bin.endswith("bash") else "-c", cmd]
+    return subprocess.run(
+        argv,
+        cwd=str(cwd if cwd.exists() else Path.home()),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout_s,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
 
 
 def _resolve(raw: str, cwd: Path) -> Path:
@@ -174,23 +219,7 @@ def _tool_run_shell(args: dict[str, Any], ctx: ToolContext) -> tuple[bool, str]:
     def_t = 180 if ("winget install" in cmd.lower() or "npm install" in cmd.lower()) else 25
     timeout_s = max(2, min(240, int(args.get("timeout_s") or def_t)))
     try:
-        proc = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                f"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); {cmd}",
-            ],
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_s,
-            check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        proc = run_platform_shell(cmd, cwd, timeout_s=timeout_s)
         out = (proc.stdout or "").strip()
         err = (proc.stderr or "").strip()
         parts = [f"exit_code={proc.returncode}"]

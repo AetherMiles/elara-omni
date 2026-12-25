@@ -6,8 +6,11 @@ import argparse
 import json
 import mimetypes
 import queue
-import subprocess
+import re
+import secrets
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import asdict
@@ -22,9 +25,71 @@ from elara_omni.engine import OmniEngine
 from elara_omni.providers import test_channel
 from elara_omni.qr_svg import qr_svg_bytes
 from elara_omni.skydive import synthesize_tts_mp3
-from elara_omni.tools import classify_shell_risk
+from elara_omni.tools import classify_shell_risk, run_platform_shell
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+_HANDOFF_LOCK = threading.Lock()
+_HANDOFF_STORE: dict[str, dict[str, Any]] = {}
+_HANDOFF_TTL_SECONDS = 600.0
+_HANDOFF_MAX_ITEMS = 32
+_HANDOFF_ID_RE = re.compile(r"^[0-9a-f]{24}$")
+
+
+def _prune_handoffs_locked(now: float) -> None:
+    expired = [
+        k
+        for k, v in _HANDOFF_STORE.items()
+        if now - float(v.get("created_ts", 0)) > _HANDOFF_TTL_SECONDS
+    ]
+    for k in expired:
+        _HANDOFF_STORE.pop(k, None)
+    while len(_HANDOFF_STORE) > _HANDOFF_MAX_ITEMS:
+        oldest = min(_HANDOFF_STORE, key=lambda k: float(_HANDOFF_STORE[k].get("created_ts", 0)))
+        _HANDOFF_STORE.pop(oldest, None)
+
+
+def create_devhub_handoff(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Create a short-lived capability-token handoff record for Developer Hub APR review."""
+    kind = str(payload.get("kind") or "knowledge_topic").strip()
+    if kind not in ("memory", "knowledge_topic"):
+        kind = "knowledge_topic"
+    title = str(payload.get("title") or "").strip()[:160]
+    key = str(payload.get("key") or "").strip()[:80]
+    content = str(payload.get("content") or "").strip()[:24000]
+    source_ref = str(payload.get("source_ref") or "elara-omni").strip()[:120]
+    diff_summary = str(payload.get("diff_summary") or "").strip()[:1200]
+    if not content:
+        raise ValueError("交接正文不能为空。")
+    if not title:
+        title = key or content.splitlines()[0][:80]
+    hid = secrets.token_hex(12)
+    now = time.time()
+    item = {
+        "handoff_id": hid,
+        "kind": kind,
+        "title": title,
+        "key": key,
+        "content": content,
+        "source_ref": source_ref,
+        "diff_summary": diff_summary,
+        "created_ts": now,
+    }
+    with _HANDOFF_LOCK:
+        _prune_handoffs_locked(now)
+        _HANDOFF_STORE[hid] = item
+    return hid, item
+
+
+def get_devhub_handoff(handoff_id: str) -> dict[str, Any] | None:
+    if not _HANDOFF_ID_RE.fullmatch(handoff_id):
+        return None
+    now = time.time()
+    with _HANDOFF_LOCK:
+        _prune_handoffs_locked(now)
+        item = _HANDOFF_STORE.get(handoff_id)
+        if item is None:
+            return None
+        return {k: v for k, v in item.items() if k != "created_ts"}
 
 
 def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]:
@@ -173,6 +238,15 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "host_lan_url": f"http://{get_lan_ip()}:{port}",
                     }
                 )
+                return
+
+            if path.startswith("/api/devhub/handoff/"):
+                hid = path[len("/api/devhub/handoff/") :].strip("/")
+                item = get_devhub_handoff(hid)
+                if item is None:
+                    self._send_json({"error": "交接票据不存在或已过期"}, status=404)
+                    return
+                self._send_json(item)
                 return
 
             if not self._check_auth(parsed):
@@ -833,6 +907,21 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json({"conversation": conv})
                 return
 
+            if path == "/api/devhub/handoff":
+                try:
+                    hid, _item = create_devhub_handoff(body)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json(
+                    {
+                        "ok": True,
+                        "handoff_id": hid,
+                        "expires_in": int(_HANDOFF_TTL_SECONDS),
+                    }
+                )
+                return
+
             if path == "/api/terminal/exec":
                 cmd = str(body.get("command") or "").strip()
                 cwd = str(body.get("cwd") or engine.settings.get().default_workspace)
@@ -843,23 +932,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 if rk == "blocked":
                     self._send_json({"ok": False, "output": rsn}, status=400)
                     return
-                proc = subprocess.run(
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-Command",
-                        f"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); {cmd}",
-                    ],
-                    cwd=cwd if Path(cwd).exists() else str(Path.home()),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=30,
-                    check=False,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
+                proc = run_platform_shell(cmd, Path(cwd), timeout_s=30)
                 out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
                 self._send_json(
                     {

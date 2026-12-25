@@ -1,5 +1,5 @@
 // One board per page. Snapshots are read-only and scoped to a conversation.
-window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDialog, openConversation, manage, refresh}) {
+window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDialog, openConversation, manage, refresh, sendToDevHub}) {
   const cr=window.createCommandRoom({$,state,esc,api,toast});
   const ready = () => (state.boot?.agents || []).filter(isHealthy);
   let defaults={}, busy=[];
@@ -91,7 +91,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("hv-patrol").disabled=members.length<2;
     if(members.length<2 && mode==="patrol") changeMode("lobby");
     $("hv-job").innerHTML=job?'<div class="hv-row">'+status(job)+clock(job)+button("chat","打开对话")+
-      (job.status==="running"?(stopping===job.id?"正在停止…":button("stop","停止任务")):button("reflect","记下经验")+button("again","再次派活"))+
+      (job.status==="running"?(stopping===job.id?"正在停止…":button("stop","停止任务")):button("reflect","记下经验")+(sendToDevHub?button("devhub","送入 DevHub 待审"):"")+button("again","再次派活"))+
       '</div><div class="hv-goal">'+esc(job.goal)+'</div><progress aria-label="已完成成员" value="'+done+'" max="'+Math.max(1,members.length)+'"></progress>'+
       (job.note?'<p>'+esc(job.note)+'</p>':""):"";
     $("hv-floor").style.setProperty("--cols",Math.max(1,Math.min(members.length,3)));
@@ -218,6 +218,21 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
         $("evo-badge").textContent="Lv."+r.evolution.level+" "+r.evolution.rank+" · "+r.evolution.xp+" XP";
         toast("已保存，可在派任务时引用","ok");
       }catch{toast("保存失败，请检查连接");}
+    }
+    else if(action==="devhub" && sendToDevHub && mission){
+      const parts = [];
+      if (mission.summary) parts.push("## 综合结论\n\n" + mission.summary);
+      for (const m of (mission.members || [])) {
+        if (m.output) parts.push(`## ${m.name}（${m.role || "成员"}）\n\n${m.output}`);
+      }
+      const body = parts.join("\n\n---\n\n") || mission.goal || "";
+      sendToDevHub({
+        kind: "knowledge_topic",
+        title: `Hive 协作结论：${String(mission.goal || "未命名任务").slice(0, 120)}`,
+        content: body,
+        source_ref: `omni:hive:${mission.id || ""}`,
+        diff_summary: `来自 ELARA Omni Hive 协作（模式：${mission.mode || "divide"}，成员：${(mission.members || []).length} 位）`,
+      });
     }
     else if(action==="again") sheet(mission);
     else if(action.startsWith("assign-")) sheet(lobby||!mission?null:mission,members[i]);

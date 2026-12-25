@@ -478,6 +478,23 @@
     });
   }
 
+  async function sendToDevHubApproval(payload) {
+    try {
+      const r = await api("/api/devhub/handoff", {
+        method: "POST",
+        body: JSON.stringify(payload || {}),
+      });
+      if (!r || !r.handoff_id) throw new Error((r && r.error) || "生成交接票据失败");
+      const url = resolveDevhubUrl(
+        `/ai/approvals/omni-handoff/?id=${encodeURIComponent(r.handoff_id)}`
+      );
+      window.open(url, "_blank", "noopener");
+      toast("已打开 Developer Hub 待审确认页，请人工核对后写入 APR 队列", "ok");
+    } catch (err) {
+      toast("发送至 Developer Hub 失败：" + (err && err.message ? err.message : "请检查连接"), "error");
+    }
+  }
+
   async function bootstrap() {
     state.boot = await api("/api/bootstrap");
     document.body.dataset.theme = state.boot.settings.theme || "mist_blue";
@@ -1017,6 +1034,7 @@
     $, api, esc, state, isHealthy, toast, openDialog, refresh: refreshConversations,
     openConversation(id) { setView("chat"); selectConversation(id); },
     manage() { setView("agents"); },
+    sendToDevHub: sendToDevHubApproval,
   });
   const capabilityLab=window.createCapabilityLab({$,api,esc,toast,openDialog,state});
   const station=window.createStation({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast});
@@ -1592,7 +1610,10 @@
       const lRows = (evo.lessons || []).map((ls) => `
         <div class="group-row no-ico">
           <div class="row-body"><div class="row-title">${esc(ls.lesson)}</div><div class="row-sub">来源：${esc(ls.goal || "纠偏")}</div></div>
-          <button class="act-pill neutral" data-del-ls="${ls.id}">删除</button>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="act-pill soft" data-hub-ls="${esc(ls.id)}">送审入记忆</button>
+            <button class="act-pill neutral" data-del-ls="${esc(ls.id)}">删除</button>
+          </div>
         </div>`).join("");
       box.innerHTML = `
         <div class="row-title">3 层自主进化中心 <span class="tag-pill active">Lv.${evo.stats.level} · ${evo.stats.xp} XP</span></div>
@@ -1609,6 +1630,19 @@
       });
       box.querySelectorAll("[data-del-ls]").forEach((b) => b.onclick = async () => {
         await api(`/api/lessons/${b.dataset.delLs}`, { method: "DELETE" }); openFeatureSubpage("skills");
+      });
+      box.querySelectorAll("[data-hub-ls]").forEach((b) => b.onclick = () => {
+        const ls = (evo.lessons || []).find((x) => String(x.id) === String(b.dataset.hubLs));
+        if (!ls) return;
+        const rawKey = String(ls.id || "omni_lesson").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+        sendToDevHubApproval({
+          kind: "memory",
+          title: `Omni 避坑经验：${String(ls.lesson || "").slice(0, 80)}`,
+          key: `omni_${rawKey}`,
+          content: ls.goal ? `${ls.lesson}\n\n来源场景：${ls.goal}` : String(ls.lesson || ""),
+          source_ref: `omni:lesson:${ls.id || ""}`,
+          diff_summary: "来自 ELARA Omni 3 层进化避坑经验库，待 Owner 审阅后沉淀至可维护记忆。",
+        });
       });
       $("btn-save-mem").onclick = async () => {
         await api("/api/memory", { method: "POST", body: JSON.stringify({ content: $("evo-mem-area").value }) });
@@ -1729,7 +1763,7 @@
     $("set-preset").value = s.agent_preset || "standard";
     $("set-cua").checked = Boolean(s.computer_control_enabled);
     $("set-web").checked = Boolean(s.web_search_enabled);
-    if ($("set-ws-lbl")) $("set-ws-lbl").textContent = s.default_workspace || "C:\\Users\\super-ai";
+    if ($("set-ws-lbl")) $("set-ws-lbl").textContent = s.default_workspace || "~";
     $("set-theme").value = s.theme || "mist_blue";
     $("set-collapse").checked = Boolean(s.collapse_process_on_done);
     $("set-ota-url").value = s.ota_manifest_url || "";
