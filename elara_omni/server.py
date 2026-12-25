@@ -291,6 +291,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                             "lan_url": f"http://{lan}:{port}",
                             "pair_url": pair_url,
                             "pairing_token": s.pairing_token,
+                            "platform": sys.platform,
+                            "shell_name": (
+                                "PowerShell" if sys.platform == "win32" else "Bash / Shell"
+                            ),
                         },
                         "settings": asdict(s),
                         "channels": [c.public_dict() for c in engine.channels.list_channels()],

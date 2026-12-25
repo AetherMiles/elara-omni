@@ -275,9 +275,15 @@ def open_app_or_url(target: str, *, url_arg: str = "", cwd: Path | None = None) 
     p = Path(mapped).expanduser()
     if not p.is_absolute() and cwd is not None:
         p = cwd / p
-    if p.exists() and sys.platform == "win32":
-        os.startfile(str(p))  # noqa: S606
-        return True, f"已打开路径：{p}"
+    if p.exists():
+        if sys.platform == "win32":
+            os.startfile(str(p))  # noqa: S606
+            return True, f"已打开路径：{p}"
+        opener = shutil.which("xdg-open") or shutil.which("open")
+        if opener:
+            subprocess.Popen([opener, str(p)])  # noqa: S603
+            return True, f"已打开路径：{p}"
+        return False, f"路径存在（{p}），但当前系统未安装 xdg-open。"
     resolved = find_windows_app(mapped) or find_windows_app(raw)
     if resolved:
         if resolved.lower().endswith(".exe"):
@@ -300,7 +306,11 @@ def open_app_or_url(target: str, *, url_arg: str = "", cwd: Path | None = None) 
         )
         if proc.returncode == 0:
             return True, f"已启动「{raw}」"
-    return False, f"未找到软件「{raw}」，可用 run_shell 查找安装路径或 winget 安装。"
+        return False, f"未找到软件「{raw}」，可用 run_shell 查找安装路径或 winget 安装。"
+    return (
+        False,
+        f"当前非 Windows 平台，未找到可执行路径「{raw}」；可用 run_shell 检查。",
+    )
 
 
 def _capture_uia_elements(max_elements: int = 40) -> tuple[str, list[UiElem], list[str]]:

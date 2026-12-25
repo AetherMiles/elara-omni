@@ -528,10 +528,15 @@ class ToolRegistry:
 
 def build_omni_registry() -> ToolRegistry:
     reg = ToolRegistry()
+    shell_desc = (
+        "执行 Windows PowerShell 命令（查系统/软件/winget 安装与升级/开发测试/脚本运行）。"
+        if sys.platform == "win32"
+        else "执行本机 Bash / Shell 命令（查系统、git/开发测试、脚本运行；严禁破坏性命令）。"
+    )
     reg.register(
         ToolSpec(
             "run_shell",
-            "执行 Windows PowerShell 命令（查系统/软件/winget 安装与升级/开发测试/脚本运行）。",
+            shell_desc,
             {
                 "type": "object",
                 "properties": {

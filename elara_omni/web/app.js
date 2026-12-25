@@ -1548,10 +1548,13 @@
     }
     if (tool === "files") { await loadFileBrowser(state.boot.settings.default_workspace); return; }
     if (tool === "terminal") {
+      const shellName = state.boot?.host?.shell_name || "Shell";
+      const isWin = (state.boot?.host?.platform || "").startsWith("win");
+      const ph = isWin ? "nvidia-smi / git status / dir" : "git status / ls -la / uname -a";
       box.innerHTML = `
-        <div class="row-title">工作区终端（PowerShell）</div>
+        <div class="row-title">工作区终端（${esc(shellName)}）</div>
         <div style="display:flex;gap:8px;margin-top:10px;">
-          <input id="term-cmd" class="clean-input" placeholder="nvidia-smi / git status / dir" />
+          <input id="term-cmd" class="clean-input" placeholder="${esc(ph)}" />
           <button id="term-run" class="act-pill primary">执行</button>
         </div>
         <pre id="term-out" class="term-box">就绪。</pre>

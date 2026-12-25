@@ -233,6 +233,93 @@ class OmniCoreTests(unittest.TestCase):
         self.assertIsNone(get_devhub_handoff("not-a-valid-hex-id"))
         self.assertIsNone(get_devhub_handoff("0" * 24))
 
+    def test_devhub_readonly_bridge_and_platform_tool_desc(self) -> None:
+        import sqlite3
+        import sys
+        from unittest.mock import patch
+
+        from elara_omni.tools import build_omni_registry
+        from plugins.comfyui_bridge import register_tools as register_comfy
+        from plugins.devhub_bridge import (
+            query_active_memories,
+            query_knowledge_and_projects,
+            query_workspace_summary,
+        )
+
+        reg = build_omni_registry()
+        shell_spec = reg.get("run_shell")
+        assert shell_spec is not None
+        if sys.platform != "win32":
+            self.assertNotIn("PowerShell", shell_spec.description)
+            self.assertIn("Bash", shell_spec.description)
+
+        # Missing DB degrades cleanly
+        ok_miss, msg_miss = query_workspace_summary(Path("/nonexistent/devhub.sqlite3"))
+        self.assertFalse(ok_miss)
+        self.assertIn("HUB_DATA_DIR", msg_miss)
+
+        # Build isolated synthetic SQLite matching Developer Hub schema
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "db.sqlite3"
+            conn = sqlite3.connect(db_path)
+            conn.executescript(
+                """
+                CREATE TABLE projects_project (
+                    id TEXT, name TEXT, summary TEXT, status TEXT, updated_at TEXT
+                );
+                CREATE TABLE projects_memoryentry (
+                    id TEXT, number TEXT, scope TEXT, key TEXT, content TEXT,
+                    status TEXT, updated_at TEXT
+                );
+                CREATE TABLE knowledge_knowledgetopic (
+                    id TEXT, title TEXT, content TEXT, updated_at TEXT
+                );
+                CREATE TABLE model_api_typedcandidate (
+                    id TEXT, number TEXT, candidate_kind TEXT, status TEXT,
+                    title TEXT, created_at TEXT
+                );
+                INSERT INTO projects_project VALUES
+                    ('p1', '机器人大脑', 'ROS2 与 VLA 协同', 'active', '2026-12-24');
+                INSERT INTO projects_memoryentry VALUES
+                    ('m1','MEM-001','global','review_policy','必须人工审批','active','2026-12-24'),
+                    ('m2','MEM-002','global','secret_deleted','已删除','deleted','2026-12-24'),
+                    ('m3','MEM-003','global','stale_rule','已失效','invalidated','2026-12-24');
+                INSERT INTO knowledge_knowledgetopic VALUES
+                    ('k1', 'RoPE 位置编码', '复平面旋转相对位置编码', '2026-12-24');
+                INSERT INTO model_api_typedcandidate VALUES
+                    ('c1', 'APR-001', 'memory', 'pending', '待审经验', '2026-12-24');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            ok_s, summary = query_workspace_summary(db_path)
+            self.assertTrue(ok_s)
+            self.assertIn("机器人大脑", summary)
+            self.assertIn("可维护有效记忆：1 条", summary)
+            self.assertIn("APR-001", summary)
+
+            ok_m, mem_txt = query_active_memories("", 10, db_path)
+            self.assertTrue(ok_m)
+            self.assertIn("review_policy", mem_txt)
+            self.assertNotIn("secret_deleted", mem_txt)
+            self.assertNotIn("stale_rule", mem_txt)
+
+            ok_k, kn_txt = query_knowledge_and_projects("RoPE", 5, db_path)
+            self.assertTrue(ok_k)
+            self.assertIn("RoPE 位置编码", kn_txt)
+
+            # ComfyUI bridge path traversal guard
+            models_dir = Path(td) / "models"
+            models_dir.mkdir()
+            with patch.dict("os.environ", {"HUB_AI_MODELS_DIR": str(models_dir)}):
+                register_comfy(reg)
+                list_spec = reg.get("list_ai_models")
+                assert list_spec is not None
+                ok_trav, msg_trav = list_spec.handler({"subdir": "../.."}, None)
+                self.assertFalse(ok_trav)
+                self.assertIn("禁止访问", msg_trav)
+
 
 if __name__ == "__main__":
     unittest.main()
