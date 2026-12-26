@@ -314,6 +314,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/app.js",
                 "/hive.js",
                 "/command.js",
+                "/planner.js",
                 "/skydive.js",
                 "/features.js",
                 "/evolve.js",
