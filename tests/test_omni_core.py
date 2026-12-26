@@ -159,6 +159,8 @@ class OmniCoreTests(unittest.TestCase):
                 "/skydive.js",
                 "/features.js",
                 "/evolve.js",
+                "/mobile_local_backend.js",
+                "/jsQR.js",
                 "/lab.css",
                 "/api/agents",
                 "/api/agents/capabilities",
@@ -569,9 +571,14 @@ class OmniCoreTests(unittest.TestCase):
         spec.loader.exec_module(mod)
 
         with tempfile.TemporaryDirectory() as td:
-            mob = Path(td)
-            (mob / "package.json").write_text('{"version":"0.13.0"}', encoding="utf-8")
-            (mob / "www").mkdir(parents=True, exist_ok=True)
+            root_fake = Path(td)
+            fake_web = root_fake / "elara_omni" / "web"
+            fake_web.mkdir(parents=True, exist_ok=True)
+            (fake_web / "index.html").write_text("<html>full-ui</html>", encoding="utf-8")
+            (fake_web / "mobile_local_backend.js").write_text("// standalone", encoding="utf-8")
+            mob = root_fake / "mobile_app"
+            mob.mkdir(parents=True, exist_ok=True)
+            (mob / "package.json").write_text('{"version":"0.15.0"}', encoding="utf-8")
             jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
             jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
             jsqr_fake.write_text("window.jsQR=function(){};", encoding="utf-8")
@@ -597,34 +604,33 @@ class OmniCoreTests(unittest.TestCase):
             mod.patch_android_project(mob)
 
             self.assertTrue((mob / "www" / "jsQR.js").is_file())
-            self.assertIn("versionCode 13000", gradle.read_text(encoding="utf-8"))
-            self.assertIn('versionName "0.13.0"', gradle.read_text(encoding="utf-8"))
+            self.assertTrue((mob / "www" / "mobile_local_backend.js").is_file())
+            self.assertIn("full-ui", (mob / "www" / "index.html").read_text(encoding="utf-8"))
+            self.assertIn("versionCode 15000", gradle.read_text(encoding="utf-8"))
+            self.assertIn('versionName "0.15.0"', gradle.read_text(encoding="utf-8"))
             m_out = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.CAMERA", m_out)
             self.assertIn("android.permission.RECORD_AUDIO", m_out)
             self.assertIn("android.permission.QUERY_ALL_PACKAGES", m_out)
+            self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", m_out)
+            self.assertIn("RECOGNIZE_SPEECH", m_out)
             self.assertIn("ElaraAccessibilityService", m_out)
             self.assertIn("adjustResize", m_out)
             s_out = styles.read_text(encoding="utf-8")
             self.assertIn("android:statusBarColor", s_out)
             self.assertIn("android:navigationBarColor", s_out)
-            xml_cfg = (
-                mob
-                / "android"
-                / "app"
-                / "src"
-                / "main"
-                / "res"
-                / "xml"
-                / "elara_accessibility_config.xml"
-            )
-            self.assertTrue(xml_cfg.is_file())
+            xml_dir = mob / "android" / "app" / "src" / "main" / "res" / "xml"
+            self.assertTrue((xml_dir / "elara_accessibility_config.xml").is_file())
+            self.assertTrue((xml_dir / "file_paths.xml").is_file())
             java_dir = mob / "android" / "app" / "src" / "main" / "java" / "ai" / "elara" / "omni"
             act_txt = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
             svc_txt = (java_dir / "ElaraAccessibilityService.java").read_text(encoding="utf-8")
             self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", act_txt)
             self.assertIn("ElaraSystemBars", act_txt)
             self.assertIn("ElaraPhone", act_txt)
+            self.assertIn("ElaraVoice", act_txt)
+            self.assertIn("downloadAndInstallApk", act_txt)
+            self.assertIn("setMediaPlaybackRequiresUserGesture(false)", act_txt)
             self.assertIn("discoverLanHostsJson", act_txt)
             self.assertIn("captureScreenshotBase64", svc_txt)
             self.assertIn("dispatchGesture", svc_txt)

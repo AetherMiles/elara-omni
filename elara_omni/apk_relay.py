@@ -236,16 +236,36 @@ def render_apk_download_page(lan_url: str, cached: dict[str, Any]) -> bytes:
     <div class="badge">Android 最新版 v{esc_ver}</div>
     <div class="meta">局域网高速直下（免手机代理）· {esc_size}</div>
     <div class="notes">{esc_notes}</div>
-    <a class="btn btn-main" href="/download/latest.apk">⬇ 立即下载安装最新 APK</a>
+    <a id="btn-dl-apk" class="btn btn-main" href="/download/latest.apk">⬇ 立即下载安装最新 APK</a>
     <a class="btn btn-soft" href="{esc_lan}">🌐 先用手机浏览器打开网页工作台</a>
     <a class="btn btn-soft" href="{esc_gh}" target="_blank" rel="noopener">
       GitHub Releases 备用下载 ↗
     </a>
-    <div class="tip">
+    <div id="dl-tip" class="tip">
       下载完成后点击通知栏安装包即可直接覆盖升级旧版（保留数据）。
       如在微信内打开，请点右上角「在浏览器中打开」。
     </div>
   </div>
+  <script>
+    (function(){{
+      var btn = document.getElementById('btn-dl-apk');
+      var tip = document.getElementById('dl-tip');
+      window.__elaraApkProgress = function(pct, msg){{
+        if (tip && msg) tip.textContent = msg;
+        if (btn && pct >= 0 && pct < 100) btn.textContent = '⬇ 下载中 ' + pct + '%…';
+        if (btn && pct >= 100) btn.textContent = '✓ 已下载，正在调起安装…';
+        if (btn && pct < 0) btn.textContent = '⬇ 重新下载安装最新 APK';
+      }};
+      if (btn && window.ElaraSystemBars && window.ElaraSystemBars.downloadAndInstallApk) {{
+        btn.addEventListener('click', function(e){{
+          e.preventDefault();
+          var full = location.origin + '/download/latest.apk';
+          btn.textContent = '⬇ 正在启动下载…';
+          window.ElaraSystemBars.downloadAndInstallApk(full);
+        }});
+      }}
+    }})();
+  </script>
 </body>
 </html>"""
     return page.encode("utf-8")

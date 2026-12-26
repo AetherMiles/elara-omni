@@ -1,4 +1,4 @@
-"""Patch generated Capacitor Android project for Edge-to-Edge, QR, LAN & Phone Control."""
+"""Patch Capacitor Android project: Full UI Bundle, Edge-to-Edge, In-App APK, Voice & Phone CUA."""
 
 from __future__ import annotations
 
@@ -17,6 +17,15 @@ ACCESSIBILITY_CONFIG_XML = """<?xml version="1.0" encoding="utf-8"?>
     android:canTakeScreenshot="true"
     android:description="@string/elara_accessibility_desc"
     android:notificationTimeout="120" />
+"""
+
+FILE_PATHS_XML = """<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="my_images" path="Pictures" />
+    <cache-path name="my_cache_images" path="." />
+    <external-files-path name="elara_downloads" path="." />
+    <files-path name="elara_files" path="." />
+</paths>
 """
 
 ACCESSIBILITY_SERVICE_JAVA = """package ai.elara.omni;
@@ -73,7 +82,7 @@ public class ElaraAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        // Keep service bound until user disables it in Android Settings.
+        // Keep bound until disabled by user.
     }
 
     @Override
@@ -326,9 +335,16 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.Window;
@@ -337,18 +353,26 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
@@ -359,17 +383,31 @@ import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_CAMERA = 1001;
+    private static final int REQ_AUDIO = 1002;
+    private static final int REQ_SPEECH = 1003;
     private static final int DISCOVERY_PORT = 8769;
+
     private volatile int insetTopDp = 0;
     private volatile int insetBottomDp = 0;
     private volatile boolean darkTheme = false;
     private volatile boolean immersiveHidden = false;
+    private volatile File pendingInstallApk = null;
+
+    private TextToSpeech ttsEngine = null;
+    private volatile boolean ttsReady = false;
+
+    private final Object recLock = new Object();
+    private volatile boolean recordingWav = false;
+    private AudioRecord audioRecord = null;
+    private ByteArrayOutputStream pcmBuffer = null;
+    private Thread recThread = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureEdgeToEdge();
         setupInsetsAndBridges();
+        initNativeTts();
     }
 
     @Override
@@ -377,6 +415,82 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         applySystemBarAppearance();
         pushInsetsToWeb();
+        File pending = pendingInstallApk;
+        if (pending != null && pending.isFile()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                    || getPackageManager().canRequestPackageInstalls()) {
+                pendingInstallApk = null;
+                launchApkInstaller(pending);
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        stopWavRecordingInternal();
+        if (ttsEngine != null) {
+            try {
+                ttsEngine.stop();
+                ttsEngine.shutdown();
+            } catch (Exception ignored) {
+            }
+            ttsEngine = null;
+        }
+        super.onDestroy();
+    }
+
+    private void initNativeTts() {
+        try {
+            ttsEngine = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS && ttsEngine != null) {
+                    ttsEngine.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                    ttsReady = true;
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void evalJs(final String script) {
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            return;
+        }
+        final WebView wv = this.bridge.getWebView();
+        wv.post(() -> wv.evaluateJavascript(script, null));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == REQ_CAMERA) {
+            evalJs("if(window.__elaraCameraPermResult)window.__elaraCameraPermResult("
+                    + granted + ");");
+        } else if (requestCode == REQ_AUDIO) {
+            evalJs("if(window.__elaraAudioPermResult)window.__elaraAudioPermResult("
+                    + granted + ");");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SPEECH) {
+            String spoken = "";
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> list = data.getStringArrayListExtra(
+                        RecognizerIntent.EXTRA_RESULTS
+                );
+                if (list != null && !list.isEmpty() && list.get(0) != null) {
+                    spoken = list.get(0).trim();
+                }
+            }
+            String q = JSONObject.quote(spoken);
+            evalJs("if(window.__elaraVoiceResult)window.__elaraVoiceResult(" + q + ");");
+        }
     }
 
     private void configureEdgeToEdge() {
@@ -441,29 +555,364 @@ public class MainActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView wv = this.bridge.getWebView();
             wv.setBackgroundColor(Color.parseColor("#EBF1FE"));
+            wv.getSettings().setMediaPlaybackRequiresUserGesture(false);
             wv.addJavascriptInterface(new SystemBarsBridge(), "ElaraSystemBars");
             wv.addJavascriptInterface(new PhoneControlBridge(), "ElaraPhone");
+            wv.addJavascriptInterface(new NativeVoiceBridge(), "ElaraVoice");
+            wv.setDownloadListener((url, ua, cd, mime, len) -> {
+                if (url == null || url.isEmpty()) {
+                    return;
+                }
+                boolean isApk = url.toLowerCase(Locale.ROOT).contains(".apk")
+                        || (mime != null && mime.contains("android.package"));
+                if (isApk) {
+                    downloadAndInstallApk(url);
+                } else {
+                    openExternalUrl(url);
+                }
+            });
         }
     }
 
     private void pushInsetsToWeb() {
-        if (this.bridge == null || this.bridge.getWebView() == null) {
-            return;
-        }
         final int top = insetTopDp;
         final int bottom = insetBottomDp;
-        final WebView wv = this.bridge.getWebView();
-        wv.post(() -> {
-            String js = "try{"
-                    + "document.documentElement.style.setProperty('--native-inset-top','"
-                    + top + "px');"
-                    + "document.documentElement.style.setProperty('--native-inset-bottom','"
-                    + bottom + "px');"
-                    + "if(window.__elaraApplyInsets)window.__elaraApplyInsets("
-                    + top + "," + bottom + ");"
-                    + "}catch(e){}";
-            wv.evaluateJavascript(js, null);
+        String js = "try{"
+                + "document.documentElement.style.setProperty('--native-inset-top','"
+                + top + "px');"
+                + "document.documentElement.style.setProperty('--native-inset-bottom','"
+                + bottom + "px');"
+                + "if(window.__elaraApplyInsets)window.__elaraApplyInsets("
+                + top + "," + bottom + ");"
+                + "}catch(e){}";
+        evalJs(js);
+    }
+
+    private void pushApkProgress(int pct, String msg) {
+        evalJs("if(window.__elaraApkProgress)window.__elaraApkProgress("
+                + pct + "," + JSONObject.quote(msg) + ");");
+    }
+
+    private void openExternalUrl(final String url) {
+        runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Exception ignored) {
+            }
         });
+    }
+
+    private void launchApkInstaller(final File apkFile) {
+        runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        && !getPackageManager().canRequestPackageInstalls()) {
+                    pendingInstallApk = apkFile;
+                    pushApkProgress(100, "请在系统设置中允许安装此应用，返回后将自动继续安装");
+                    Intent perm = new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())
+                    );
+                    perm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(perm);
+                    return;
+                }
+                Uri uri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        apkFile
+                );
+                Intent install = new Intent(Intent.ACTION_VIEW);
+                install.setDataAndType(uri, "application/vnd.android.package-archive");
+                install.addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK
+                );
+                startActivity(install);
+                pushApkProgress(100, "已调起系统安装器");
+            } catch (Exception e) {
+                pushApkProgress(-1, "调起安装器失败：" + e.getMessage());
+            }
+        });
+    }
+
+    private void downloadAndInstallApk(final String rawUrl) {
+        new Thread(() -> {
+            pushApkProgress(1, "正在连接安装包下载地址…");
+            HttpURLConnection conn = null;
+            File tmp = new File(getCacheDir(), "elara_update.apk.part");
+            File dest = new File(getCacheDir(), "elara_update.apk");
+            try {
+                String current = rawUrl;
+                for (int hop = 0; hop < 6; hop++) {
+                    conn = (HttpURLConnection) new URL(current).openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(45000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", "ELARA-Omni-Android/0.15");
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) {
+                            throw new RuntimeException("重定向地址为空");
+                        }
+                        current = new URL(new URL(current), loc).toString();
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        throw new RuntimeException("HTTP " + code);
+                    }
+                    break;
+                }
+                if (conn == null) {
+                    throw new RuntimeException("无法建立下载连接");
+                }
+                long total = conn.getContentLengthLong();
+                long done = 0L;
+                long lastEmit = 0L;
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastEmit > 140L) {
+                            lastEmit = now;
+                            int pct = total > 0
+                                    ? Math.min(99, (int) ((done * 100L) / total))
+                                    : 50;
+                            String mb = String.format(Locale.US, "%.1f MB", done / 1048576.0);
+                            pushApkProgress(pct, "正在下载安装包 " + pct + "% (" + mb + ")…");
+                        }
+                    }
+                }
+                if (done < 50000L) {
+                    throw new RuntimeException("安装包不完整，请重试");
+                }
+                if (dest.exists()) {
+                    dest.delete();
+                }
+                if (!tmp.renameTo(dest)) {
+                    throw new RuntimeException("保存安装包失败");
+                }
+                pushApkProgress(100, "下载完成，正在调起安装…");
+                launchApkInstaller(dest);
+            } catch (Exception e) {
+                tmp.delete();
+                pushApkProgress(-1, "下载失败：" + e.getMessage() + "，正在改用系统浏览器打开…");
+                openExternalUrl(rawUrl);
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    private byte[] wrapPcmToWav(byte[] pcm, int sampleRate) {
+        int totalDataLen = pcm.length + 36;
+        int byteRate = sampleRate * 2;
+        byte[] header = new byte[44];
+        header[0] = 'R'; header[1] = 'I'; header[2] = 'F'; header[3] = 'F';
+        header[4] = (byte) (totalDataLen & 0xff);
+        header[5] = (byte) ((totalDataLen >> 8) & 0xff);
+        header[6] = (byte) ((totalDataLen >> 16) & 0xff);
+        header[7] = (byte) ((totalDataLen >> 24) & 0xff);
+        header[8] = 'W'; header[9] = 'A'; header[10] = 'V'; header[11] = 'E';
+        header[12] = 'f'; header[13] = 'm'; header[14] = 't'; header[15] = ' ';
+        header[16] = 16; header[17] = 0; header[18] = 0; header[19] = 0;
+        header[20] = 1; header[21] = 0;
+        header[22] = 1; header[23] = 0;
+        header[24] = (byte) (sampleRate & 0xff);
+        header[25] = (byte) ((sampleRate >> 8) & 0xff);
+        header[26] = (byte) ((sampleRate >> 16) & 0xff);
+        header[27] = (byte) ((sampleRate >> 24) & 0xff);
+        header[28] = (byte) (byteRate & 0xff);
+        header[29] = (byte) ((byteRate >> 8) & 0xff);
+        header[30] = (byte) ((byteRate >> 16) & 0xff);
+        header[31] = (byte) ((byteRate >> 24) & 0xff);
+        header[32] = 2; header[33] = 0;
+        header[34] = 16; header[35] = 0;
+        header[36] = 'd'; header[37] = 'a'; header[38] = 't'; header[39] = 'a';
+        header[40] = (byte) (pcm.length & 0xff);
+        header[41] = (byte) ((pcm.length >> 8) & 0xff);
+        header[42] = (byte) ((pcm.length >> 16) & 0xff);
+        header[43] = (byte) ((pcm.length >> 24) & 0xff);
+        byte[] wav = new byte[44 + pcm.length];
+        System.arraycopy(header, 0, wav, 0, 44);
+        System.arraycopy(pcm, 0, wav, 44, pcm.length);
+        return wav;
+    }
+
+    private String stopWavRecordingInternal() {
+        byte[] pcm = new byte[0];
+        synchronized (recLock) {
+            recordingWav = false;
+            if (audioRecord != null) {
+                try {
+                    audioRecord.stop();
+                } catch (Exception ignored) {
+                }
+                try {
+                    audioRecord.release();
+                } catch (Exception ignored) {
+                }
+                audioRecord = null;
+            }
+            if (recThread != null) {
+                try {
+                    recThread.join(600L);
+                } catch (Exception ignored) {
+                }
+                recThread = null;
+            }
+            if (pcmBuffer != null) {
+                pcm = pcmBuffer.toByteArray();
+                pcmBuffer = null;
+            }
+        }
+        if (pcm.length < 1600) {
+            return "";
+        }
+        return Base64.encodeToString(wrapPcmToWav(pcm, 16000), Base64.NO_WRAP);
+    }
+
+    private final class NativeVoiceBridge {
+        @JavascriptInterface
+        public boolean hasAudioPermission() {
+            return ContextCompat.checkSelfPermission(
+                    MainActivity.this, Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public boolean requestAudioPermission() {
+            boolean ok = hasAudioPermission();
+            if (!ok) {
+                runOnUiThread(() -> ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        REQ_AUDIO
+                ));
+            }
+            return ok;
+        }
+
+        @JavascriptInterface
+        public boolean hasSystemSpeechRecognizer() {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            return i.resolveActivity(getPackageManager()) != null;
+        }
+
+        @JavascriptInterface
+        public boolean startSystemSpeechRecognition() {
+            if (!hasAudioPermission()) {
+                requestAudioPermission();
+                return false;
+            }
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            );
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "请对 ELARA 说话…");
+            if (intent.resolveActivity(getPackageManager()) == null) {
+                return false;
+            }
+            runOnUiThread(() -> {
+                try {
+                    startActivityForResult(intent, REQ_SPEECH);
+                } catch (Exception ignored) {
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean startWavRecord() {
+            if (!hasAudioPermission()) {
+                requestAudioPermission();
+                return false;
+            }
+            synchronized (recLock) {
+                if (recordingWav) {
+                    return true;
+                }
+                int minBuf = AudioRecord.getMinBufferSize(
+                        16000,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                );
+                int bufSize = Math.max(minBuf * 2, 8192);
+                try {
+                    audioRecord = new AudioRecord(
+                            MediaRecorder.AudioSource.MIC,
+                            16000,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            bufSize
+                    );
+                    if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                        audioRecord.release();
+                        audioRecord = null;
+                        return false;
+                    }
+                    pcmBuffer = new ByteArrayOutputStream();
+                    recordingWav = true;
+                    audioRecord.startRecording();
+                    final AudioRecord ar = audioRecord;
+                    final ByteArrayOutputStream out = pcmBuffer;
+                    recThread = new Thread(() -> {
+                        byte[] chunk = new byte[4096];
+                        while (recordingWav && out.size() < 2_500_000) {
+                            int n = ar.read(chunk, 0, chunk.length);
+                            if (n > 0) {
+                                out.write(chunk, 0, n);
+                            }
+                        }
+                    });
+                    recThread.start();
+                    return true;
+                } catch (Exception e) {
+                    recordingWav = false;
+                    return false;
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public String stopWavRecordBase64() {
+            return stopWavRecordingInternal();
+        }
+
+        @JavascriptInterface
+        public void speak(final String text) {
+            if (text == null || text.trim().isEmpty()) {
+                return;
+            }
+            runOnUiThread(() -> {
+                if (ttsEngine != null && ttsReady) {
+                    ttsEngine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "elara_tts");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopSpeak() {
+            runOnUiThread(() -> {
+                if (ttsEngine != null) {
+                    try {
+                        ttsEngine.stop();
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
     }
 
     private final class SystemBarsBridge {
@@ -512,10 +961,29 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
-        public boolean requestCameraPermission() {
-            boolean granted = ContextCompat.checkSelfPermission(
+        public void downloadAndInstallApk(final String url) {
+            if (url != null && !url.trim().isEmpty()) {
+                MainActivity.this.downloadAndInstallApk(url.trim());
+            }
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(final String url) {
+            if (url != null && !url.trim().isEmpty()) {
+                MainActivity.this.openExternalUrl(url.trim());
+            }
+        }
+
+        @JavascriptInterface
+        public boolean hasCameraPermission() {
+            return ContextCompat.checkSelfPermission(
                     MainActivity.this, Manifest.permission.CAMERA
             ) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public boolean requestCameraPermission() {
+            boolean granted = hasCameraPermission();
             if (!granted) {
                 runOnUiThread(() -> ActivityCompat.requestPermissions(
                         MainActivity.this,
@@ -797,14 +1265,34 @@ public class MainActivity extends BridgeActivity {
 """
 
 
+def _sync_full_web_ui(mobile_dir: Path) -> None:
+    """Copy the ENTIRE full elara_omni/web UI into mobile_app/www so standalone == full UI."""
+    web_src = mobile_dir.parent / "elara_omni" / "web"
+    www_dst = mobile_dir / "www"
+    if not web_src.is_dir():
+        return
+    www_dst.mkdir(parents=True, exist_ok=True)
+    for item in web_src.iterdir():
+        dst = www_dst / item.name
+        if item.is_dir():
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(item, dst)
+        else:
+            shutil.copy2(item, dst)
+
+
 def patch_android_project(mobile_dir: Path) -> None:
-    """Apply version, permissions, offline jsQR, transparent bars, LAN discovery & phone control."""
+    """Bundle full web UI + jsQR and patch Android project for APK install, voice & phone CUA."""
     version = json.loads((mobile_dir / "package.json").read_text(encoding="utf-8"))["version"]
     major, minor, patch = map(int, version.split("."))
     code = major * 1000000 + minor * 1000 + patch
 
+    _sync_full_web_ui(mobile_dir)
+
     jsqr_src = mobile_dir / "node_modules" / "jsqr" / "dist" / "jsQR.js"
     if jsqr_src.is_file():
+        (mobile_dir / "www").mkdir(parents=True, exist_ok=True)
         shutil.copy2(jsqr_src, mobile_dir / "www" / "jsQR.js")
 
     gradle = mobile_dir / "android" / "app" / "build.gradle"
@@ -829,6 +1317,7 @@ def patch_android_project(mobile_dir: Path) -> None:
         "android.permission.RECORD_AUDIO",
         "android.permission.CAMERA",
         "android.permission.QUERY_ALL_PACKAGES",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
     ):
         if perm not in m_txt:
             m_txt = m_txt.replace(
@@ -842,6 +1331,9 @@ def patch_android_project(mobile_dir: Path) -> None:
             "        <intent>\n"
             '            <action android:name="android.intent.action.MAIN" />\n'
             '            <category android:name="android.intent.category.LAUNCHER" />\n'
+            "        </intent>\n"
+            "        <intent>\n"
+            '            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />\n'
             "        </intent>\n"
             "    </queries>\n\n    "
         )
@@ -872,6 +1364,7 @@ def patch_android_project(mobile_dir: Path) -> None:
     (xml_dir / "elara_accessibility_config.xml").write_text(
         ACCESSIBILITY_CONFIG_XML, encoding="utf-8"
     )
+    (xml_dir / "file_paths.xml").write_text(FILE_PATHS_XML, encoding="utf-8")
 
     strings = res_dir / "values" / "strings.xml"
     if strings.is_file():

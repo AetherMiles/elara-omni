@@ -599,9 +599,17 @@
     const evo = state.boot.evolution;
     const verTag = buildVersionTag(state.boot);
     $("evo-badge").textContent = `Lv.${evo.level} ${evo.rank} · ${evo.xp} XP`;
-    $("host-sub").innerHTML = `<span class="live-dot"></span><span class="host-sub-txt">运行中 · ${esc(verTag)}</span>`;
+    const hostTitleEl = document.querySelector("#btn-nav-host .host-title");
+    if (hostTitleEl && window.__ELARA_STANDALONE__) {
+      hostTitleEl.innerHTML = '手机独立版 <span id="sb-bal-mini" class="bal-mini hidden"></span>';
+    }
+    $("host-sub").innerHTML = `<span class="live-dot"></span><span class="host-sub-txt">${window.__ELARA_STANDALONE__ ? "点此联动电脑 · " : "运行中 · "}${esc(verTag)}</span>`;
     $("host-sub").title = `运行中 · ${verTag}`;
     $("insp-ver-val").textContent = `ELARA ${verTag}`;
+    if (window.ElaraSystemBars && !state._otaCheckedOnce) {
+      state._otaCheckedOnce = true;
+      setTimeout(() => checkAndPromptOta({ silent: true }), 1800);
+    }
 
     const defA = state.boot.agents.find((x) => x.id === state.boot.settings.default_agent && isHealthy(x));
     state.selectedAgentId = defA ? defA.id : "elara";
@@ -1579,7 +1587,11 @@
 
   document.querySelectorAll(".sb-nav-btn").forEach((b) => { b.onclick = () => {setView(b.dataset.nav); if(b.dataset.nav==="chat" && !state.activeConvId && state.boot?.conversations?.length) selectConversation(state.boot.conversations[0].id);}; });
   $("btn-nav-features").onclick = () => setView("features");
-  $("btn-nav-settings").onclick = $("btn-nav-host").onclick = () => setView("settings");
+    $("btn-nav-settings").onclick = () => setView("settings");
+    $("btn-nav-host").onclick = () => {
+      if (window.ElaraSystemBars) openHostLinkSheet();
+      else setView("settings");
+    };
   $("btn-set-go-agents").onclick = () => setView("agents");
   $("btn-set-open-models").onclick = openModelSheet;
   $("btn-agent-go-hive").onclick = () => setView("hive");
@@ -2028,7 +2040,7 @@
     };
   }
   if ($("btn-mobile-relink")) {
-    $("btn-mobile-relink").onclick = () => window.ElaraSystemBars?.openLauncher?.();
+    $("btn-mobile-relink").onclick = () => openHostLinkSheet();
   }
   $("btn-copy-pair").onclick = async () => {
     await navigator.clipboard.writeText(state.boot.host.pair_url);
@@ -2098,27 +2110,283 @@
       setTimeout(() => location.reload(), 2600);
     };
   }
-  $("btn-check-update").onclick = async () => {
-    const r = await api("/api/version/check");
-    const dlUrl = r.lan_apk_url || r.apk_url;
-    if (r.has_update && dlUrl) {
-      $("ota-badge").textContent = `v${r.latest_version}`;
-      $("ota-badge").className = "tag-pill active";
-      $("update-msg").innerHTML = `发现新版本 <b>v${esc(r.latest_version)}</b> · <a href="${esc(dlUrl)}" target="_blank">点击下载 APK</a>`;
-      $("ota-sheet-ver").textContent = `ELARA Omni v${r.latest_version}`;
-      $("ota-sheet-meta").textContent = `当前 v${r.current_version} · 建议更新`;
-      $("ota-sheet-notes").textContent = r.notes || "包含最新体验优化与修复。";
-      $("btn-ota-sheet-go").href = dlUrl;
-      $("ota-update-sheet").classList.remove("hidden");
-    } else {
-      $("update-msg").textContent = `当前已是最新版本 v${r.current_version}`;
-      toast(`已是最新版本 v${r.current_version}`);
+  window.__elaraApkProgress = (pct, msg) => {
+    const pEl = $("ota-sheet-progress");
+    const btn = $("btn-ota-sheet-go");
+    if (pEl) {
+      pEl.classList.remove("hidden");
+      pEl.textContent = msg || `下载进度 ${pct}%`;
+    }
+    if (btn) {
+      if (pct >= 0 && pct < 100) btn.textContent = `下载中 ${pct}%…`;
+      else if (pct >= 100) btn.textContent = "正在调起安装…";
+      else btn.textContent = "重新下载更新";
+    }
+  };
+
+  async function checkAndPromptOta({ silent = false } = {}) {
+    try {
+      const r = await api("/api/version/check");
+      const dlUrl = r.lan_apk_url || r.apk_url;
+      if (r.has_update && dlUrl) {
+        if ($("ota-badge")) {
+          $("ota-badge").textContent = `v${r.latest_version}`;
+          $("ota-badge").className = "tag-pill active";
+        }
+        if ($("update-msg")) {
+          $("update-msg").innerHTML = `发现新版本 <b>v${esc(r.latest_version)}</b> · 点击即可更新`;
+        }
+        $("ota-sheet-ver").textContent = `ELARA Omni v${r.latest_version}`;
+        $("ota-sheet-meta").textContent = `当前 v${r.current_version} · 点击立即下载安装包`;
+        $("ota-sheet-notes").textContent = r.notes || "包含最新体验优化与修复。";
+        $("ota-sheet-progress")?.classList.add("hidden");
+        $("btn-ota-sheet-go").textContent = "立即更新";
+        $("btn-ota-sheet-go").href = dlUrl;
+        $("btn-ota-sheet-go").dataset.apkUrl = dlUrl;
+        $("ota-update-sheet").classList.remove("hidden");
+      } else if (!silent) {
+        if ($("update-msg")) $("update-msg").textContent = `当前已是最新版本 v${r.current_version}`;
+        toast(`已是最新版本 v${r.current_version}`);
+      }
+    } catch {
+      if (!silent) toast("检查更新失败，请检查网络连接", "err");
+    }
+  }
+
+  $("btn-check-update").onclick = () => checkAndPromptOta({ silent: false });
+  $("btn-ota-sheet-go").onclick = (e) => {
+    const url = $("btn-ota-sheet-go").dataset.apkUrl || $("btn-ota-sheet-go").href;
+    if (!url || url === "#") { e.preventDefault(); return; }
+    if (window.ElaraSystemBars?.downloadAndInstallApk) {
+      e.preventDefault();
+      $("ota-sheet-progress")?.classList.remove("hidden");
+      if ($("ota-sheet-progress")) $("ota-sheet-progress").textContent = "正在启动应用内高速下载…";
+      $("btn-ota-sheet-go").textContent = "下载中…";
+      window.ElaraSystemBars.downloadAndInstallApk(url);
     }
   };
   $("btn-ota-sheet-later").onclick = () => $("ota-update-sheet").classList.add("hidden");
   $("ota-update-sheet").onclick = (e) => {
     if (e.target === $("ota-update-sheet")) $("ota-update-sheet").classList.add("hidden");
   };
+
+  // ── Unified Mobile <-> PC Host Linkage & Fixed Zero-Play-Icon QR Scanner ──
+  let hlQrStream = null;
+  let hlQrTimer = null;
+  const loadSavedHosts = () => { try { return JSON.parse(localStorage.getItem("elara_hosts") || "[]"); } catch { return []; } };
+  const saveSavedHosts = (list) => localStorage.setItem("elara_hosts", JSON.stringify(list));
+
+  function stopHostQr() {
+    if (hlQrTimer) { clearInterval(hlQrTimer); hlQrTimer = null; }
+    if (hlQrStream) { hlQrStream.getTracks().forEach((t) => t.stop()); hlQrStream = null; }
+    if ($("hl-qr-video")) $("hl-qr-video").srcObject = null;
+    $("hl-qr-box")?.classList.add("hidden");
+  }
+
+  function decodeQrFromCanvas(canvas) {
+    if (typeof window.jsQR !== "function") return "";
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return "";
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const hit = window.jsQR(data.data, data.width, data.height, { inversionAttempts: "dontInvert" });
+    return hit && hit.data ? String(hit.data) : "";
+  }
+
+  async function connectPcHostUrl(rawUrl, label = "我的 Windows 主机") {
+    const cleaned = String(rawUrl || "").trim();
+    if (!cleaned) { if ($("hl-status")) $("hl-status").textContent = "请先扫码或输入电脑地址"; return; }
+    let u;
+    try { u = new URL(cleaned.includes("://") ? cleaned : `http://${cleaned}`); } catch {
+      if ($("hl-status")) $("hl-status").textContent = "❌ 地址格式不正确";
+      return;
+    }
+    let tok = u.searchParams.get("token") || "";
+    if (!tok) {
+      const prev = loadSavedHosts().find((h) => h.token);
+      if (prev) tok = prev.token;
+    }
+    const fullUrl = tok ? `${u.origin}/?token=${encodeURIComponent(tok)}` : u.origin;
+    if ($("hl-status")) $("hl-status").textContent = `正在连接 ${u.origin} …`;
+    try {
+      const r = await fetch(`${u.origin}/api/health`, { cache: "no-store" });
+      const d = await r.json();
+      if (!d.ok) throw new Error("主机未就绪");
+      const list = loadSavedHosts().filter((h) => h.origin !== u.origin);
+      list.unshift({ name: label, origin: u.origin, token: tok, fullUrl, version: d.version || "" });
+      saveSavedHosts(list.slice(0, 6));
+      stopHostQr();
+      toast(`已连接电脑主机 v${d.version || ""}，正在切换…`, "ok");
+      location.href = fullUrl;
+    } catch {
+      if ($("hl-status")) $("hl-status").textContent = `❌ 无法连接 ${u.origin}（可能电脑 IP 已变化，点「📡 搜局域网主机」自动找回）`;
+    }
+  }
+
+  function renderSavedHostsInSheet() {
+    const box = $("hl-saved-list");
+    if (!box) return;
+    const hosts = loadSavedHosts();
+    if (!hosts.length) {
+      box.innerHTML = '<div class="group-row no-ico"><div class="row-sub">暂无已保存电脑主机，点上方扫码或搜局域网即可配对。</div></div>';
+      return;
+    }
+    box.innerHTML = "";
+    for (const h of hosts) {
+      const row = document.createElement("div");
+      row.className = "group-row no-ico";
+      row.innerHTML = `<div class="row-body"><div class="row-title">${esc(h.name)}</div><div class="row-sub">${esc(h.origin)}${h.version ? ` · v${esc(h.version)}` : ""}</div></div><div class="row-tail"><button class="act-pill neutral" data-hl-del="1">删</button><button class="act-pill primary" data-hl-enter="1">进入</button></div>`;
+      row.querySelector("[data-hl-enter]").onclick = () => connectPcHostUrl(h.fullUrl, h.name);
+      row.querySelector("[data-hl-del]").onclick = () => {
+        saveSavedHosts(loadSavedHosts().filter((x) => x.origin !== h.origin));
+        renderSavedHostsInSheet();
+      };
+      box.appendChild(row);
+    }
+  }
+
+  function scanLanHostsInSheet({ manual = false } = {}) {
+    if (!window.ElaraSystemBars?.discoverLanHostsJson) {
+      if (manual && $("hl-status")) $("hl-status").textContent = "请在 Android App 中使用局域网自动发现。";
+      return;
+    }
+    if (manual && $("hl-status")) $("hl-status").textContent = "📡 正在扫描同 Wi-Fi 下的电脑主机…";
+    setTimeout(() => {
+      try {
+        const list = JSON.parse(window.ElaraSystemBars.discoverLanHostsJson() || "[]");
+        if (!list.length) {
+          if (manual && $("hl-status")) $("hl-status").textContent = "未发现同 Wi-Fi 电脑主机，请确认电脑已运行 ELARA Omni。";
+          return;
+        }
+        $("hl-lan-card")?.classList.remove("hidden");
+        const box = $("hl-lan-list");
+        box.innerHTML = "";
+        for (const h of list) {
+          const r = document.createElement("div");
+          r.className = "group-row no-ico";
+          r.innerHTML = `<div class="row-body"><div class="row-title">${esc(h.host || "Windows 主机")} · v${esc(h.version || "")}</div><div class="row-sub">${esc(h.lan_url)}</div></div><button class="act-pill primary">一键直连</button>`;
+          r.querySelector("button").onclick = () => connectPcHostUrl(h.lan_url, h.host || "Windows 主机");
+          box.appendChild(r);
+        }
+        if (manual && $("hl-status")) $("hl-status").textContent = `✓ 发现 ${list.length} 台电脑主机，点「一键直连」免输登录！`;
+      } catch {}
+    }, 60);
+  }
+
+  async function launchHostQrCamera() {
+    if (window.ElaraSystemBars?.hasCameraPermission && !window.ElaraSystemBars.hasCameraPermission()) {
+      window.__elaraCameraPermResult = (granted) => {
+        window.__elaraCameraPermResult = null;
+        if (granted) launchHostQrCamera();
+        else if ($("hl-status")) $("hl-status").textContent = "未授予相机权限，可使用「🖼 相册截图扫码」或「📡 搜局域网主机」。";
+      };
+      window.ElaraSystemBars.requestCameraPermission();
+      if ($("hl-status")) $("hl-status").textContent = "请在系统弹窗中允许相机权限…";
+      return;
+    }
+    stopHostQr();
+    $("hl-qr-box")?.classList.remove("hidden");
+    if ($("hl-qr-status")) $("hl-qr-status").textContent = "正在启动相机…";
+    if (!navigator.mediaDevices?.getUserMedia) {
+      if ($("hl-qr-status")) $("hl-qr-status").textContent = "当前环境不支持网页相机，请点「🖼 相册截图扫码」。";
+      return;
+    }
+    try {
+      hlQrStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 960 }, height: { ideal: 960 } },
+        audio: false,
+      });
+      const video = $("hl-qr-video");
+      video.srcObject = hlQrStream;
+      await video.play();
+      const det = ("BarcodeDetector" in window) ? new window.BarcodeDetector({ formats: ["qr_code"] }) : null;
+      if ($("hl-qr-status")) $("hl-qr-status").textContent = "将电脑配对二维码放入方框内自动识别…";
+      const canvas = $("hl-qr-canvas");
+      hlQrTimer = setInterval(async () => {
+        if (video.readyState < 2 || !video.videoWidth) return;
+        try {
+          if (det) {
+            const codes = await det.detect(video);
+            if (codes && codes.length && codes[0].rawValue) {
+              connectPcHostUrl(codes[0].rawValue);
+              return;
+            }
+          }
+        } catch {}
+        try {
+          const w = Math.min(640, video.videoWidth);
+          const h = Math.round((video.videoHeight / video.videoWidth) * w);
+          canvas.width = w; canvas.height = h;
+          canvas.getContext("2d", { willReadFrequently: true }).drawImage(video, 0, 0, w, h);
+          const found = decodeQrFromCanvas(canvas);
+          if (found) connectPcHostUrl(found);
+        } catch {}
+      }, 240);
+    } catch {
+      stopHostQr();
+      if ($("hl-status")) $("hl-status").textContent = "启动相机失败，请改用「🖼 相册截图扫码」或「📡 搜局域网主机」。";
+    }
+  }
+
+  function openHostLinkSheet() {
+    closeOverlays();
+    const isSa = Boolean(window.__ELARA_STANDALONE__);
+    if ($("hl-mode-title")) $("hl-mode-title").textContent = isSa ? "当前：手机独立全功能版" : "当前：已联动电脑主机";
+    if ($("hl-mode-sub")) {
+      $("hl-mode-sub").textContent = isSa
+        ? "不连电脑照样拥有完整界面与手机自控；扫码可随时切入电脑工作台"
+        : `正在连接 ${location.origin} · 随时可切回手机独立版`;
+    }
+    $("btn-hl-standalone")?.classList.toggle("hidden", isSa || !window.ElaraSystemBars?.openLauncher);
+    renderSavedHostsInSheet();
+    $("host-link-sheet")?.classList.remove("hidden");
+    scanLanHostsInSheet({ manual: false });
+  }
+
+  $("btn-hl-close")?.addEventListener("click", () => { stopHostQr(); $("host-link-sheet")?.classList.add("hidden"); });
+  $("host-link-sheet")?.addEventListener("click", (e) => {
+    if (e.target === $("host-link-sheet")) { stopHostQr(); $("host-link-sheet").classList.add("hidden"); }
+  });
+  $("btn-hl-standalone")?.addEventListener("click", () => window.ElaraSystemBars?.openLauncher?.());
+  $("btn-hl-scan")?.addEventListener("click", launchHostQrCamera);
+  $("btn-hl-discover")?.addEventListener("click", () => scanLanHostsInSheet({ manual: true }));
+  $("btn-hl-lan-scan")?.addEventListener("click", () => scanLanHostsInSheet({ manual: true }));
+  $("btn-hl-go")?.addEventListener("click", () => connectPcHostUrl($("hl-url-in")?.value || ""));
+  $("btn-hl-album")?.addEventListener("click", () => $("hl-qr-file")?.click());
+  $("hl-qr-file")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      const bmp = await createImageBitmap(f);
+      if ("BarcodeDetector" in window) {
+        try {
+          const codes = await new window.BarcodeDetector({ formats: ["qr_code"] }).detect(bmp);
+          if (codes && codes.length && codes[0].rawValue) { connectPcHostUrl(codes[0].rawValue); return; }
+        } catch {}
+      }
+      const canvas = $("hl-qr-canvas");
+      const sc = Math.min(1, 1000 / Math.max(bmp.width, bmp.height));
+      canvas.width = Math.max(1, Math.round(bmp.width * sc));
+      canvas.height = Math.max(1, Math.round(bmp.height * sc));
+      canvas.getContext("2d", { willReadFrequently: true }).drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const hit = decodeQrFromCanvas(canvas);
+      if (hit) connectPcHostUrl(hit);
+      else if ($("hl-status")) $("hl-status").textContent = "图片中未识别到二维码，请换清晰截图重试。";
+    } catch {
+      if ($("hl-status")) $("hl-status").textContent = "识别图片失败，请改用粘贴链接。";
+    }
+  });
+  $("btn-hl-paste")?.addEventListener("click", async () => {
+    try {
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (!txt) { toast("剪贴板为空"); return; }
+      if ($("hl-url-in")) $("hl-url-in").value = txt;
+      if (txt.startsWith("http://") || txt.startsWith("https://")) connectPcHostUrl(txt);
+    } catch {
+      $("hl-url-in")?.focus();
+      toast("请长按输入框粘贴配对链接");
+    }
+  });
   $("btn-auth-submit").onclick = async () => {
     state.token = $("auth-token-input").value.trim();
     localStorage.setItem("elara_token", state.token);

@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.14.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.15.0" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
   <link rel="stylesheet" href="/lab.css?v=12" />
@@ -1034,7 +1034,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.14.0</div>
+                  <div id="about-ver" class="row-sub">v0.15.0</div>
                 </div>
               </div>
             </div>
@@ -1126,7 +1126,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.14.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.15.0</div>
           </div>
         </div>
       </div>
@@ -1392,10 +1392,65 @@
         </div>
       </div>
       <div id="ota-sheet-notes" class="ota-notes-panel"></div>
+      <div id="ota-sheet-progress" class="row-sub hidden" style="margin-top:8px;color:var(--accent);font-weight:600;"></div>
       <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-top:12px;">
         <button id="btn-ota-sheet-later" class="act-pill neutral" style="height:40px;">稍后</button>
         <a id="btn-ota-sheet-go" class="act-pill primary" style="height:40px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;" href="#" target="_blank" rel="noopener">立即更新</a>
       </div>
+    </div>
+  </div>
+
+  <!-- ── Unified Mobile <-> PC Host Linkage & Fixed Offline QR Scanner Sheet ── -->
+  <div id="host-link-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel" style="max-width:460px;">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title">
+        <span>电脑联动 &amp; 扫码配对</span>
+        <button id="btn-hl-close" class="act-pill neutral" style="height:28px;font-size:12px;">关闭</button>
+      </div>
+      <div id="hl-mode-bar" class="group-card" style="margin-bottom:10px;">
+        <div class="group-row no-ico">
+          <div class="row-body">
+            <div id="hl-mode-title" class="row-title">当前运行模式</div>
+            <div id="hl-mode-sub" class="row-sub">支持独立手机运行与无缝联动 Windows 主机</div>
+          </div>
+          <button id="btn-hl-standalone" class="act-pill soft hidden" style="height:30px;font-size:12px;">切回手机独立版</button>
+        </div>
+      </div>
+
+      <div id="hl-lan-card" class="group-card pad hidden" style="margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div class="row-title">📡 同 Wi-Fi 自动发现电脑主机</div>
+          <button id="btn-hl-lan-scan" class="act-pill neutral" style="height:26px;font-size:12px;">刷新</button>
+        </div>
+        <div id="hl-lan-list"></div>
+      </div>
+
+      <div id="hl-qr-box" class="hidden" style="margin-bottom:10px;">
+        <div class="qr-live-stage">
+          <video id="hl-qr-video" playsinline autoplay muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+          <div class="qr-live-frame"><div class="qr-live-line"></div></div>
+        </div>
+        <canvas id="hl-qr-canvas" class="hidden"></canvas>
+        <div id="hl-qr-status" class="row-sub" style="text-align:center;margin-top:6px;">将电脑配对二维码放入方框内…</div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <button id="btn-hl-scan" class="act-pill primary" style="height:38px;">📷 扫一扫配对电脑</button>
+        <button id="btn-hl-discover" class="act-pill soft" style="height:38px;">📡 搜局域网主机</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+        <button id="btn-hl-album" class="act-pill neutral" style="height:34px;">🖼 相册截图扫码</button>
+        <button id="btn-hl-paste" class="act-pill neutral" style="height:34px;">📋 粘贴配对链接</button>
+      </div>
+      <input id="hl-qr-file" type="file" accept="image/*" class="hidden" />
+
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <input id="hl-url-in" class="clean-input" placeholder="http://192.168.x.x:8765/?token=..." />
+        <button id="btn-hl-go" class="act-pill primary" style="white-space:nowrap;">连接</button>
+      </div>
+      <div id="hl-status" class="row-sub" style="margin-bottom:10px;"></div>
+      <div id="hl-saved-list" class="group-card" style="margin-bottom:0;"></div>
     </div>
   </div>
 
@@ -1413,12 +1468,14 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
-  <script src="/command.js?v=13"></script>
-  <script src="/hive.js?v=13"></script>
-  <script src="/lab.js?v=13"></script>
-  <script src="/skydive.js?v=17"></script>
-  <script src="/features.js?v=17"></script>
-  <script src="/evolve.js?v=17"></script>
-  <script src="/app.js?v=17"></script>
+  <script src="/jsQR.js"></script>
+  <script src="/mobile_local_backend.js?v=18"></script>
+  <script src="/command.js?v=14"></script>
+  <script src="/hive.js?v=14"></script>
+  <script src="/lab.js?v=14"></script>
+  <script src="/skydive.js?v=18"></script>
+  <script src="/features.js?v=18"></script>
+  <script src="/evolve.js?v=18"></script>
+  <script src="/app.js?v=18"></script>
 </body>
 </html>

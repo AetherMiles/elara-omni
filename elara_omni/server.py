@@ -193,6 +193,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/skydive.js",
                 "/features.js",
                 "/evolve.js",
+                "/mobile_local_backend.js",
                 "/station.css",
                 "/lab.js",
                 "/lab.css",
@@ -215,6 +216,19 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         extra_headers={"Cache-Control": "no-store, must-revalidate"},
                     )
                     return
+
+            if path == "/jsQR.js":
+                jsqr_p = (
+                    Path(__file__).resolve().parent.parent
+                    / "mobile_app"
+                    / "node_modules"
+                    / "jsqr"
+                    / "dist"
+                    / "jsQR.js"
+                )
+                raw_js = jsqr_p.read_bytes() if jsqr_p.is_file() else b"/* jsQR offline bundle */"
+                self._send_bytes(raw_js, "application/javascript; charset=utf-8")
+                return
 
             if path == "/oauth/callback":
                 code = (qs.get("code") or [""])[0]
@@ -995,6 +1009,23 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json({"ok": True})
                 return
 
+            if path == "/api/stt":
+                b64 = str(body.get("audio_b64") or "").strip()
+                ext = "".join(c for c in str(body.get("ext") or "wav") if c.isalnum())[:8] or "wav"
+                if not b64:
+                    self._send_json({"ok": False, "error": "未收到音频数据"}, status=400)
+                    return
+                ok_stt, txt_stt = _transcribe_audio_offline(b64, ext)
+                self._send_json(
+                    {
+                        "ok": ok_stt,
+                        "text": txt_stt if ok_stt else "",
+                        "error": "" if ok_stt else txt_stt,
+                    },
+                    status=200 if ok_stt else 503,
+                )
+                return
+
             if path == "/api/tts":
                 audio = synthesize_tts_mp3(
                     str(body.get("text") or ""),
@@ -1558,6 +1589,47 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             self._send_json({"error": "Not Found"}, status=404)
 
     return OmniHandler
+
+
+_STT_LOCK = threading.Lock()
+_STT_MODEL: Any = None
+
+
+def _transcribe_audio_offline(audio_b64: str, ext: str = "wav") -> tuple[bool, str]:
+    """Transcribe WAV/WebM/M4A voice recording offline via local faster-whisper."""
+    import base64
+    import tempfile
+
+    try:
+        raw = base64.b64decode(audio_b64)
+    except ValueError:
+        return False, "音频解码失败"
+    if len(raw) < 400:
+        return False, "录音太短，请按住说话后再松开"
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return False, "本机未安装 faster-whisper，请在手机开启系统语音或安装 faster-whisper"
+
+    global _STT_MODEL
+    with _STT_LOCK:
+        if _STT_MODEL is None:
+            _STT_MODEL = WhisperModel("base", device="cpu", compute_type="int8")
+        model = _STT_MODEL
+
+    with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tf:
+        tf.write(raw)
+        tmp_path = Path(tf.name)
+    try:
+        segs, _ = model.transcribe(str(tmp_path), language="zh", vad_filter=True)
+        text = "".join(s.text for s in segs).strip()
+        if not text:
+            return False, "未识别到清晰语音，请靠近麦克风重试"
+        return True, text
+    except Exception as exc:  # noqa: BLE001
+        return False, f"语音转文字失败：{type(exc).__name__} · {exc}"
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def _start_lan_discovery_beacon(http_port: int, udp_port: int = 8769) -> None:

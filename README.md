@@ -1,8 +1,15 @@
-# ELARA Omni (v0.14.0)
+# ELARA Omni (v0.15.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.15.0 手机端 100% 完整同款全功能界面（不阉割）+ 原生应用内下载安装 + 离线语音全通 + 扫码零播放图标
+
+- **手机独立版 = 100% 完整工作台（不再阉割，`mobile_local_backend.js` + `patch_android.py`）**：Android APK 直接打包整套 `elara_omni/web/` 完整前端与内置虚拟引擎，离线/5G 不连电脑照样拥有一模一样的 **工作台、对话（流式 Markdown + 手机无障碍自控工具循环）、蜂巢多角色协作、Skydive 手机操控、API 与模型、自主进化、全部功能、设置、双向跟手侧滑与双主题**；随时点左下角卡片或「电脑联动」一键扫码/自动发现接入电脑工作台。
+- **原生应用内进度条下载并调起系统安装 APK（彻底解决点更新没反应）**：`MainActivity.java` 注册 `WebView.setDownloadListener`、多跳转 `HttpURLConnection` 下载器、`FileProvider` 与 `REQUEST_INSTALL_PACKAGES`，点击「立即更新」或下载页按钮实时展示下载进度并在完成后自动弹出 Android 系统安装器。
+- **全机型可用语音系统（解决国产 ROM 语音完全用不了）**：新增原生 Android `ElaraVoice`（系统语音识别 Intent + 原生 16kHz WAV 录音 + 离线中文 `TextToSpeech` 播报）与电脑主机离线 `faster-whisper` 端点 `POST /api/stt`，支持手机 App 与桌面浏览器零 Google 依赖精准中文语音识别与播报。
+- **彻底修复扫码相机灰底大播放图标**：开启 `setMediaPlaybackRequiresUserGesture(false)`、透明 `<video>` poster、确定性相机权限回调 `onRequestPermissionsResult` 与离线 `jsQR` 双引擎。
 
 ## v0.14.0 独立手机端 AI App 双模运行 + 浏览器扫码局域网高速下包与主机一键更新
 
@@ -44,7 +51,7 @@
 4. **3 层自主进化引擎 + 顶流零闪烁交互**：轨迹记忆、避坑反思经验、一键技能结晶（Lv/XP）、`memory.md` + `mem0` 结构化事实记忆；晨雾蓝 / 深海石板双主题（与桌面工作台双向换肤同步）、零闪烁 rAF 流式排版、全站 Radix 悬浮下拉菜单、Sonner 轻提示与 `Ctrl+K` / `Ctrl+N` / `Ctrl+/` 快捷键。
 5. **手机扫码直连 + Android APK 自动构建与 OTA 推送更新**：
    - 本地零依赖生成离线配对二维码，同 Wi-Fi 或 Tailscale 手机扫码秒连；
-   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.14.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.14.0) 与 `latest.json` 应用内 OTA 更新清单（独立手机 AI 模式 + 手机无障碍自控 + 局域网免梯子扫码下包 + 离线全机型扫码 + Edge-to-Edge 全屏）。
+   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.15.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.15.0) 与 `latest.json` 应用内 OTA 更新清单（100% 完整同款全功能独立界面 + 原生应用内进度条下载安装 + 离线语音全通 + 修复扫码黑屏 + 无障碍手机自控 + 真全屏）。
 
 ## 快速启动
 ```powershell

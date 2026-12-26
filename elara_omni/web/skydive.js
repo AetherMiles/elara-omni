@@ -18,6 +18,7 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
       try { state.ttsAudio.pause(); state.ttsAudio.currentTime = 0; } catch {}
       state.ttsAudio = null;
     }
+    try { window.ElaraVoice?.stopSpeak?.(); } catch {}
     setSkyOrbState(state.skyListening ? "listening" : "idle", state.skyListening ? "聆听中" : "待命");
   }
 
@@ -47,6 +48,11 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     while (state.ttsQueue.length) {
       const seg = state.ttsQueue.shift();
       setSkyOrbState("speaking", "播报中");
+      if (window.__ELARA_STANDALONE__ && window.ElaraVoice?.speak) {
+        try { window.ElaraVoice.speak(seg); } catch {}
+        await new Promise((r) => setTimeout(r, Math.min(4500, Math.max(900, seg.length * 165))));
+        continue;
+      }
       const headers = { "Content-Type": "application/json" };
       if (state.token) headers["X-Elara-Token"] = state.token;
       try {
@@ -55,15 +61,23 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
           headers,
           body: JSON.stringify({ text: seg, voice: $("sky-voice-sel")?.value || "xiaoyi" }),
         });
-        if (!res.ok) continue;
+        if (!res.ok || res.status === 204) {
+          if (window.ElaraVoice?.speak) window.ElaraVoice.speak(seg);
+          continue;
+        }
         const url = URL.createObjectURL(await res.blob());
         await new Promise((resolve) => {
           const audio = new Audio(url);
           state.ttsAudio = audio;
           audio.onended = audio.onerror = () => { URL.revokeObjectURL(url); resolve(); };
-          audio.play().catch(resolve);
+          audio.play().catch(() => {
+            if (window.ElaraVoice?.speak) window.ElaraVoice.speak(seg);
+            resolve();
+          });
         });
-      } catch {}
+      } catch {
+        if (window.ElaraVoice?.speak) window.ElaraVoice.speak(seg);
+      }
     }
     state.ttsBusy = false;
     setSkyOrbState(state.skyListening ? "listening" : "idle", state.skyListening ? "聆听中" : "待命");
@@ -75,21 +89,152 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     enqueueTts(text.slice(0, 220));
   }
 
-  function startVoiceListen({ forSkydive = false } = {}) {
+  let nativeWavActive = false;
+  let webRec = null;
+  let webRecChunks = [];
+  let webRecStream = null;
+  let pendingVoiceForSkydive = false;
+
+  function dispatchVoiceText(spoken, forSkydive) {
+    const clean = String(spoken || "").trim();
+    if (!clean) return;
+    if (forSkydive) {
+      if ($("sky-voice-status")) $("sky-voice-status").textContent = `已识别并发送：${clean}`;
+      const isPhone = state.skyTargetMode === "phone";
+      sendPrompt(isPhone ? `[手机操控任务] ${clean}` : clean, {
+        attachScreen: !isPhone,
+        showInSkydive: true,
+      });
+    } else {
+      sendPrompt(clean);
+    }
+  }
+
+  function setVoiceBusyUI(on, forSkydive, label) {
+    state.skyListening = on;
+    $("btn-chat-mic")?.classList.toggle("live", on);
+    if ($("btn-sky-mic")) $("btn-sky-mic").textContent = on ? (label || "停止录音并发送") : "开始全双工语音";
+    if ($("sky-voice-status") && forSkydive) {
+      $("sky-voice-status").textContent = on ? (label || "正在录音…再次点击发送") : "待命中：支持原生语音与离线 Whisper 识别";
+    }
+    setSkyOrbState(on ? "listening" : "idle", on ? "聆听中" : "待命");
+  }
+
+  window.__elaraVoiceResult = (txt) => {
+    setVoiceBusyUI(false, pendingVoiceForSkydive);
+    if (txt && String(txt).trim()) {
+      dispatchVoiceText(txt, pendingVoiceForSkydive);
+    } else {
+      toast("未识别到语音内容，请再说一次");
+    }
+  };
+
+  async function transcribeViaHostStt(b64, ext, forSkydive) {
+    toast("正在本地离线转写语音…");
+    try {
+      const r = await api("/api/stt", { method: "POST", body: JSON.stringify({ audio_b64: b64, ext }) });
+      if (r.ok && r.text) {
+        dispatchVoiceText(r.text, forSkydive);
+      } else {
+        toast(r.error || "未能识别到清晰语音", "err");
+      }
+    } catch {
+      toast("语音转文字服务暂不可用", "err");
+    }
+  }
+
+  async function startVoiceListen({ forSkydive = false } = {}) {
     stopTtsAudio();
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      toast("当前浏览器不支持原生语音识别，推荐使用 Edge / Chrome 或手机 App", "err");
+    pendingVoiceForSkydive = forSkydive;
+
+    // 1) Stop any active recording and transcribe immediately
+    if (nativeWavActive && window.ElaraVoice?.stopWavRecordBase64) {
+      nativeWavActive = false;
+      setVoiceBusyUI(false, forSkydive);
+      const b64 = window.ElaraVoice.stopWavRecordBase64();
+      if (!b64) { toast("录音太短，请说话后再点停止"); return; }
+      await transcribeViaHostStt(b64, "wav", forSkydive);
+      return;
+    }
+    if (webRec && webRec.state === "recording") {
+      webRec.stop();
+      setVoiceBusyUI(false, forSkydive);
       return;
     }
     if (state.recognizer) {
       try { state.recognizer.stop(); } catch {}
       state.recognizer = null;
-      state.skyListening = false;
-      $("btn-sky-mic").textContent = "开始全双工语音";
-      $("btn-chat-mic").classList.remove("live");
-      $("sky-voice-status").textContent = "已停止聆听";
-      setSkyOrbState("idle", "待命");
+      setVoiceBusyUI(false, forSkydive);
+      return;
+    }
+
+    // 2) Tier 1: Android Native Voice Bridge (works on Xiaomi HyperOS / HarmonyOS / China ROMs!)
+    if (window.ElaraVoice) {
+      if (!window.ElaraVoice.hasAudioPermission()) {
+        window.__elaraAudioPermResult = (granted) => {
+          window.__elaraAudioPermResult = null;
+          if (granted) startVoiceListen({ forSkydive });
+          else toast("未授予麦克风权限，无法使用语音输入", "err");
+        };
+        window.ElaraVoice.requestAudioPermission();
+        toast("请在弹窗中允许麦克风权限");
+        return;
+      }
+      if (!window.__ELARA_STANDALONE__ && window.ElaraVoice.startWavRecord) {
+        if (window.ElaraVoice.startWavRecord()) {
+          nativeWavActive = true;
+          setVoiceBusyUI(true, forSkydive, "🎙 正在录音…再次点击发送");
+          toast("正在录音…说完再点一次麦克风发送");
+          return;
+        }
+      }
+      if (window.ElaraVoice.hasSystemSpeechRecognizer?.()) {
+        setVoiceBusyUI(true, forSkydive, "🎙 正在呼出系统语音识别…");
+        if (window.ElaraVoice.startSystemSpeechRecognition()) return;
+        setVoiceBusyUI(false, forSkydive);
+      }
+      if (window.__ELARA_STANDALONE__) {
+        toast("当前手机未装系统语音识别引擎，请点键盘语音键说话，或联动电脑启用离线 Whisper 语音", "err");
+        return;
+      }
+    }
+
+    // 3) Tier 2: Browser MediaRecorder -> PC Local Offline faster-whisper (/api/stt)
+    if (!window.__ELARA_STANDALONE__ && window.MediaRecorder && navigator.mediaDevices?.getUserMedia) {
+      try {
+        webRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        webRecChunks = [];
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "");
+        webRec = mime ? new MediaRecorder(webRecStream, { mimeType: mime }) : new MediaRecorder(webRecStream);
+        webRec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) webRecChunks.push(ev.data); };
+        webRec.onstop = async () => {
+          const stream = webRecStream; webRecStream = null;
+          if (stream) stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(webRecChunks, { type: webRec?.mimeType || "audio/webm" });
+          webRec = null; webRecChunks = [];
+          const buf = await blob.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 8192) {
+            bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          }
+          await transcribeViaHostStt(btoa(bin), "webm", forSkydive);
+        };
+        webRec.start();
+        setVoiceBusyUI(true, forSkydive, "🎙 正在录音…再次点击发送");
+        toast("正在录音…说完再点一次麦克风发送");
+        return;
+      } catch {
+        // Fall through to Web Speech API if microphone capture rejected
+      }
+    }
+
+    // 4) Tier 3: Standard Web Speech API fallback
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      toast("当前环境未授予麦克风权限或不支持语音识别", "err");
       return;
     }
     const rec = new SR();
@@ -97,15 +242,7 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     rec.interimResults = true;
     rec.continuous = forSkydive;
     state.recognizer = rec;
-    state.skyListening = true;
-    if (forSkydive) {
-      $("btn-sky-mic").textContent = "停止语音（说话自动打断）";
-      $("sky-voice-status").textContent = "正在全双工聆听…直接说出指令";
-      setSkyOrbState("listening", "聆听中");
-    } else {
-      $("btn-chat-mic").classList.add("live");
-    }
-
+    setVoiceBusyUI(true, forSkydive, "停止语音（说话自动打断）");
     rec.onresult = (ev) => {
       stopTtsAudio();
       let finalTxt = "";
@@ -115,29 +252,11 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
         else interim += ev.results[i][0].transcript;
       }
       if (interim && forSkydive) $("sky-voice-status").textContent = `听到：${interim}`;
-      if (finalTxt.trim()) {
-        if (forSkydive) {
-          $("sky-voice-status").textContent = `已发送：${finalTxt.trim()}`;
-          const isPhone = state.skyTargetMode === "phone";
-          sendPrompt(isPhone ? `[手机操控任务] ${finalTxt.trim()}` : finalTxt.trim(), {
-            attachScreen: !isPhone,
-            showInSkydive: true,
-          });
-        } else {
-          sendPrompt(finalTxt.trim());
-        }
-      }
+      if (finalTxt.trim()) dispatchVoiceText(finalTxt.trim(), forSkydive);
     };
     rec.onerror = rec.onend = () => {
-      if (state.skyListening && forSkydive) {
-        try { rec.start(); } catch {}
-        return;
-      }
       state.recognizer = null;
-      state.skyListening = false;
-      $("btn-sky-mic").textContent = "开始全双工语音";
-      $("btn-chat-mic").classList.remove("live");
-      setSkyOrbState("idle", "待命");
+      setVoiceBusyUI(false, forSkydive);
     };
     rec.start();
   }
@@ -336,6 +455,7 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     }
   }
   bindPhoneControls();
+  if (window.__ELARA_STANDALONE__) setSkyTargetMode("phone");
 
   function startSkydivePoll() {
     if (state.skyTimer) clearInterval(state.skyTimer);

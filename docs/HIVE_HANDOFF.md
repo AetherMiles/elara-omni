@@ -1,6 +1,13 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.14.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.14.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.15.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.15.0)
+
+## v0.15.0 手机完整全功能不阉割版 + 原生应用内 APK 安装 + 全通语音 + 零图标扫码 · 2026-12-26
+
+- **手机独立版 = 100% 完整工作台（`mobile_local_backend.js` / `patch_android.py`）**：`patch_android.py` 直接将整套 `elara_omni/web/` 完整前端与 `jsQR.js` 打包入 Android APK；独立运行时由 `mobile_local_backend.js` 拦截 `/api/*` 与 `/api/stream` 在手机本地提供完整流式对话、手机无障碍 ReAct 工具循环、多角色蜂巢协作、Skydive 手机自控、API 渠道管理、自主进化与进化记忆，界面与功能与完整版完全一致；内嵌 `#host-link-sheet` 支持随时扫码/局域网自动发现切换至电脑主机或切回手机独立版。
+- **原生应用内下载与调起安装 APK（`MainActivity.java` / `apk_relay.py`）**：新增 `REQUEST_INSTALL_PACKAGES`、`file_paths.xml` 共享 `FileProvider`、`WebView.setDownloadListener` 与 `ElaraSystemBars.downloadAndInstallApk(url)`，点击「立即更新」或下载页按钮实时展示百分比进度并直接调起 Android 安装器。
+- **三层全通语音系统（`MainActivity.java` / `server.py` / `skydive.js`）**：新增 Android 原生 `ElaraVoice`（`RecognizerIntent` + `AudioRecord` 16kHz WAV 录音 + 原生中文 `TextToSpeech`）与主机端离线 `POST /api/stt`（本地 `faster-whisper`），同时支持浏览器 `MediaRecorder` 录音转文字，彻底告别国产 ROM 缺少 Google 语音服务导致语音不可用。
+- **彻底修复扫码相机灰底播放图标**：`setMediaPlaybackRequiresUserGesture(false)` + 透明 `<video>` poster + `onRequestPermissionsResult` 权限就绪后再启动 `getUserMedia`。
 
 ## v0.14.0 手机端独立 App 双模运行、浏览器扫码高速下包与主机一键更新 · 2026-12-26
 
@@ -78,5 +85,5 @@ python -m unittest discover -s tests -v
 node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
 ```
 
-- Android APK 随 `v0.14.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 14000`，含独立手机 AI 模式、无障碍手机自控、离线 `jsQR` 扫码、局域网自动发现、Edge-to-Edge 全屏、`ELARA-Omni-v0.14.0.apk`、`latest.json` 与 `SHA256SUMS`）。
+- Android APK 随 `v0.15.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 15000`，内含 100% 完整工作台前端、原生应用内 APK 下载安装、原生语音与离线 Whisper、修复扫码相机、`ELARA-Omni-v0.15.0.apk`、`latest.json` 与 `SHA256SUMS`）。
 - 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。
