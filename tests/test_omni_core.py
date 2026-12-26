@@ -579,7 +579,7 @@ class OmniCoreTests(unittest.TestCase):
             (fake_web / "mobile_local_backend.js").write_text("// standalone", encoding="utf-8")
             mob = root_fake / "mobile_app"
             mob.mkdir(parents=True, exist_ok=True)
-            (mob / "package.json").write_text('{"version":"0.18.0"}', encoding="utf-8")
+            (mob / "package.json").write_text('{"version":"0.18.1"}', encoding="utf-8")
             (mob / "elara-debug.p12").write_bytes(b"MOCKPKCS12")
             jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
             jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
@@ -614,8 +614,8 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue((mob / "www" / "mobile_local_backend.js").is_file())
             self.assertIn("full-ui", (mob / "www" / "index.html").read_text(encoding="utf-8"))
             g_out = gradle.read_text(encoding="utf-8")
-            self.assertIn("versionCode 18000", g_out)
-            self.assertIn('versionName "0.18.0"', g_out)
+            self.assertIn("versionCode 18001", g_out)
+            self.assertIn('versionName "0.18.1"', g_out)
             self.assertIn("signingConfigs", g_out)
             self.assertIn('storeFile file("elara-debug.p12")', g_out)
             self.assertTrue((mob / "android" / "app" / "elara-debug.p12").is_file())
@@ -652,6 +652,7 @@ class OmniCoreTests(unittest.TestCase):
             self.assertIn("ElaraAuth", act_txt)
             self.assertIn("startLoopbackCallback", act_txt)
             self.assertIn("findRecognitionService", act_txt)
+            self.assertNotIn("\r", act_txt)
             self.assertIn("setAlarmJson", act_txt)
             self.assertIn("mediaControlJson", act_txt)
             self.assertIn("downloadToPhone", act_txt)

@@ -2033,10 +2033,10 @@ public class MainActivity extends BridgeActivity {
                                         : "<!doctype html><html><body>OK</body></html>";
                                 byte[] bodyBytes = html.getBytes(StandardCharsets.UTF_8);
                                 OutputStream out = sock.getOutputStream();
-                                String hdr = "HTTP/1.1 200 OK\r\n"
-                                        + "Content-Type: text/html; charset=utf-8\r\n"
-                                        + "Content-Length: " + bodyBytes.length + "\r\n"
-                                        + "Connection: close\r\n\r\n";
+                                String hdr = "HTTP/1.1 200 OK\\r\\n"
+                                        + "Content-Type: text/html; charset=utf-8\\r\\n"
+                                        + "Content-Length: " + bodyBytes.length + "\\r\\n"
+                                        + "Connection: close\\r\\n\\r\\n";
                                 out.write(hdr.getBytes(StandardCharsets.US_ASCII));
                                 out.write(bodyBytes);
                                 out.flush();
