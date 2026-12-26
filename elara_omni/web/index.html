@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.13.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.14.0" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
   <link rel="stylesheet" href="/lab.css?v=12" />
@@ -954,7 +954,23 @@
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button id="btn-copy-pair" class="act-pill primary">复制直连链接</button>
                     <button id="btn-rotate-token" class="act-pill neutral">重置配对码</button>
-                    <button id="btn-mobile-relink" class="act-pill soft hidden">📷 扫码切换主机</button>
+                    <button id="btn-mobile-relink" class="act-pill soft hidden">📱 返回手机独立模式 / 扫码换主机</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="group-card pad">
+              <div class="qr-wrap">
+                <img id="apk-qr-img" class="qr-img" alt="手机扫码下载 APK" />
+                <div style="flex:1;min-width:180px;">
+                  <div class="row-title" style="margin-bottom:4px;">📱 手机浏览器扫码下载 / 更新 App <span id="apk-cache-pill" class="tag-pill">检测中</span></div>
+                  <div id="apk-cache-sub" class="row-sub" style="margin-bottom:8px;">手机相机或浏览器扫码直接经由电脑局域网高速下载安装最新 Android APK（免手机代理、支持独立运行与联动电脑）。</div>
+                  <div id="apk-url-code" style="font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--ink-faint);word-break:break-all;margin-bottom:10px;"></div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button id="btn-sync-apk" class="act-pill primary">⬇ 同步最新 APK 到本机</button>
+                    <button id="btn-copy-apk-url" class="act-pill neutral">复制下载页链接</button>
+                    <a id="btn-open-apk-page" class="act-pill soft" style="text-decoration:none;" href="/download/app" target="_blank" rel="noopener">打开下载页 ↗</a>
                   </div>
                 </div>
               </div>
@@ -987,6 +1003,17 @@
 
             <div class="section-eyebrow">更新与关于</div>
             <div class="group-card" data-setting-group>
+              <div class="group-row" data-kw="主机 更新 终端 git pull restart">
+                <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
+                <div class="row-body">
+                  <div class="row-title">更新本机主机终端（Git Pull）</div>
+                  <div id="host-update-msg" class="row-sub">检查远端最新代码并安全快进更新本机服务</div>
+                </div>
+                <div class="row-tail">
+                  <button id="btn-host-update-check" class="act-pill soft">检查</button>
+                  <button id="btn-host-update-apply" class="act-pill primary hidden">更新并重启</button>
+                </div>
+              </div>
               <div class="group-row clickable" id="btn-check-update" data-kw="更新 ota apk">
                 <span class="ico-badge round ico-green"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></span>
                 <div class="row-body">
@@ -1007,7 +1034,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.13.0</div>
+                  <div id="about-ver" class="row-sub">v0.14.0</div>
                 </div>
               </div>
             </div>
@@ -1099,7 +1126,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.13.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.14.0</div>
           </div>
         </div>
       </div>
@@ -1389,9 +1416,9 @@
   <script src="/command.js?v=13"></script>
   <script src="/hive.js?v=13"></script>
   <script src="/lab.js?v=13"></script>
-  <script src="/skydive.js?v=16"></script>
-  <script src="/features.js?v=16"></script>
-  <script src="/evolve.js?v=16"></script>
-  <script src="/app.js?v=16"></script>
+  <script src="/skydive.js?v=17"></script>
+  <script src="/features.js?v=17"></script>
+  <script src="/evolve.js?v=17"></script>
+  <script src="/app.js?v=17"></script>
 </body>
 </html>

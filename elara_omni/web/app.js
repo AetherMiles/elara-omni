@@ -1493,8 +1493,10 @@
       state.lastQrToken = pairTok;
       const tok = state.token ? `?token=${encodeURIComponent(state.token)}&v=${encodeURIComponent(pairTok)}` : `?v=${encodeURIComponent(pairTok)}`;
       $("pair-qr-img").src = `/api/pair-qr.svg${tok}`;
+      if ($("apk-qr-img")) $("apk-qr-img").src = `/api/apk-qr.svg${tok}`;
     }
     $("pair-url-code").textContent = state.boot.host.pair_url;
+    refreshApkRelayCard().catch(() => {});
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
     $("set-preset").value = s.agent_preset || "standard";
@@ -1512,6 +1514,23 @@
     $("about-ver").textContent = `${buildVersionTag(state.boot)} · ${state.boot.host.lan_url}`;
     enhanceSelects($("view-settings"));
     updateEngineBadges();
+  }
+
+  async function refreshApkRelayCard() {
+    if (!$("apk-cache-pill")) return;
+    const st = await api("/api/apk/status");
+    const dlUrl = st.download_page_url || `${state.boot.host.lan_url}/download/app`;
+    if ($("apk-url-code")) $("apk-url-code").textContent = dlUrl;
+    if ($("btn-open-apk-page")) $("btn-open-apk-page").href = dlUrl;
+    if (st.cached) {
+      const mb = (Number(st.size_bytes || 0) / 1048576).toFixed(1);
+      $("apk-cache-pill").textContent = `已缓存 v${st.version} · ${mb} MB`;
+      $("apk-cache-pill").className = "tag-pill ok";
+      $("apk-cache-sub").textContent = `手机相机或浏览器扫码直下最新 APK（局域网免梯子，更新时间 ${st.updated_at || ""}）。`;
+    } else {
+      $("apk-cache-pill").textContent = "未缓存 · 点击同步";
+      $("apk-cache-pill").className = "tag-pill";
+    }
   }
 
   async function saveSetting(patch) {
@@ -2021,16 +2040,75 @@
     await bootstrap(); renderSettingsPage();
     toast("已重置配对码与二维码", "ok");
   };
+  if ($("btn-sync-apk")) {
+    $("btn-sync-apk").onclick = async () => {
+      $("btn-sync-apk").disabled = true;
+      $("btn-sync-apk").textContent = "同步拉取中…";
+      try {
+        const r = await api("/api/apk/sync", { method: "POST", body: JSON.stringify({ force: true }) });
+        toast(r.message || r.error || "同步完成", r.ok ? "ok" : "err");
+        await refreshApkRelayCard();
+      } catch {
+        toast("同步 APK 失败，请检查电脑代理或网络", "err");
+      } finally {
+        $("btn-sync-apk").disabled = false;
+        $("btn-sync-apk").textContent = "⬇ 同步最新 APK 到本机";
+      }
+    };
+  }
+  if ($("btn-copy-apk-url")) {
+    $("btn-copy-apk-url").onclick = async () => {
+      const url = $("apk-url-code")?.textContent?.trim() || `${state.boot.host.lan_url}/download/app`;
+      await navigator.clipboard.writeText(url);
+      toast("手机下载页链接已复制", "ok");
+    };
+  }
+  if ($("btn-host-update-check")) {
+    $("btn-host-update-check").onclick = async () => {
+      $("host-update-msg").textContent = "正在通过 git fetch 检查远端更新…";
+      const r = await api("/api/host/update-check");
+      if (!r.ok) {
+        $("host-update-msg").textContent = r.error || "检查失败";
+        toast(r.error || "检查主机更新失败", "err");
+        return;
+      }
+      if (r.has_update) {
+        $("host-update-msg").textContent = `发现 ${r.behind_count} 个新提交 (${r.current_commit} → ${r.remote_commit})：${(r.commits || [])[0] || ""}`;
+        $("btn-host-update-apply")?.classList.remove("hidden");
+        toast(`发现主机新版本（落后 ${r.behind_count} 个提交）`, "ok");
+      } else {
+        $("host-update-msg").textContent = `本机终端已是最新 (${r.current_commit}${r.dirty ? "*" : ""})`;
+        $("btn-host-update-apply")?.classList.add("hidden");
+        toast("本机主机终端已是最新");
+      }
+    };
+  }
+  if ($("btn-host-update-apply")) {
+    $("btn-host-update-apply").onclick = async () => {
+      const ok = await openDialog({
+        title: "更新并重启本机主机终端",
+        body: "将执行 git pull --ff-only origin main 并自动重启 ELARA Omni 服务（若存在未提交本地改动会自动中止，绝不覆盖）。",
+        confirmText: "确认更新并重启",
+      });
+      if (!ok) return;
+      const r = await api("/api/host/self-update", { method: "POST", body: JSON.stringify({ confirmed: true }) });
+      if (!r.ok) { toast(r.error || "更新失败", "err"); $("host-update-msg").textContent = r.error || "更新失败"; return; }
+      toast(`主机代码已更新至 ${r.new_commit}，正在重启服务…`, "ok");
+      await api("/api/host/restart", { method: "POST", body: JSON.stringify({ confirmed: true }) });
+      setTimeout(() => location.reload(), 2600);
+    };
+  }
   $("btn-check-update").onclick = async () => {
     const r = await api("/api/version/check");
-    if (r.has_update && r.apk_url) {
+    const dlUrl = r.lan_apk_url || r.apk_url;
+    if (r.has_update && dlUrl) {
       $("ota-badge").textContent = `v${r.latest_version}`;
       $("ota-badge").className = "tag-pill active";
-      $("update-msg").innerHTML = `发现新版本 <b>v${esc(r.latest_version)}</b> · <a href="${esc(r.apk_url)}" target="_blank">点击下载 APK</a>`;
+      $("update-msg").innerHTML = `发现新版本 <b>v${esc(r.latest_version)}</b> · <a href="${esc(dlUrl)}" target="_blank">点击下载 APK</a>`;
       $("ota-sheet-ver").textContent = `ELARA Omni v${r.latest_version}`;
       $("ota-sheet-meta").textContent = `当前 v${r.current_version} · 建议更新`;
       $("ota-sheet-notes").textContent = r.notes || "包含最新体验优化与修复。";
-      $("btn-ota-sheet-go").href = r.apk_url;
+      $("btn-ota-sheet-go").href = dlUrl;
       $("ota-update-sheet").classList.remove("hidden");
     } else {
       $("update-msg").textContent = `当前已是最新版本 v${r.current_version}`;

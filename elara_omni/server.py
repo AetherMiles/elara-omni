@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import queue
 import re
 import secrets
@@ -21,6 +22,13 @@ from pathlib import Path
 from typing import Any
 
 from elara_omni import BUILD_CHANNEL, VERSION
+from elara_omni.apk_relay import (
+    APK_RELAY,
+    apply_host_update,
+    check_host_update,
+    fetch_remote_manifest,
+    render_apk_download_page,
+)
 from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
 from elara_omni.phone_bridge import PHONE_BRIDGE
@@ -231,6 +239,39 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     "text/html; charset=utf-8",
                     status=status_c,
                     extra_headers={"Cache-Control": "no-store"},
+                )
+                return
+
+            if path == "/download/app":
+                lan = get_lan_ip()
+                lan_url = f"http://{lan}:{port}"
+                info = APK_RELAY.cached_info()
+                self._send_bytes(
+                    render_apk_download_page(lan_url, info),
+                    "text/html; charset=utf-8",
+                    extra_headers={"Cache-Control": "no-store"},
+                )
+                return
+
+            if path == "/download/latest.apk":
+                apk_path, fname = APK_RELAY.cached_apk_path()
+                if not apk_path:
+                    s = engine.settings.get()
+                    APK_RELAY.sync_latest(s.ota_manifest_url)
+                    apk_path, fname = APK_RELAY.cached_apk_path()
+                if not apk_path or not apk_path.is_file():
+                    self._send_json(
+                        {"error": "暂未拉取到最新 APK，请稍候或在电脑端点击「同步最新 APK」"},
+                        status=503,
+                    )
+                    return
+                self._send_bytes(
+                    apk_path.read_bytes(),
+                    "application/vnd.android.package-archive",
+                    extra_headers={
+                        "Content-Disposition": f'attachment; filename="{fname}"',
+                        "Cache-Control": "no-store",
+                    },
                 )
                 return
 
@@ -570,6 +611,27 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_bytes(qr_svg_bytes(pair_url), "image/svg+xml; charset=utf-8")
                 return
 
+            if path == "/api/apk-qr.svg":
+                dl_url = f"http://{get_lan_ip()}:{port}/download/app"
+                self._send_bytes(qr_svg_bytes(dl_url), "image/svg+xml; charset=utf-8")
+                return
+
+            if path == "/api/apk/status":
+                lan_url = f"http://{get_lan_ip()}:{port}"
+                self._send_json(
+                    {
+                        "host_version": VERSION,
+                        "download_page_url": f"{lan_url}/download/app",
+                        "direct_apk_url": f"{lan_url}/download/latest.apk",
+                        **APK_RELAY.cached_info(),
+                    }
+                )
+                return
+
+            if path == "/api/host/update-check":
+                self._send_json(check_host_update())
+                return
+
             if path == "/api/skydive/status":
                 self._send_json(engine.skydive.status())
                 return
@@ -642,26 +704,26 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 return
 
             if path == "/api/version/check":
-                # OTA Update manifest check (for Phase 4 Android APK + Web Hot-Update)
                 s = engine.settings.get()
                 latest = VERSION
                 download_url = ""
                 notes = "当前已是最新稳定版本。"
-                if s.ota_manifest_url.startswith(("http://", "https://")):
-                    try:
-                        with urllib.request.urlopen(s.ota_manifest_url, timeout=4.0) as r:  # noqa: S310
-                            m = json.loads(r.read().decode("utf-8", "ignore"))
-                        latest = str(m.get("version") or VERSION)
-                        download_url = str(m.get("apk_url") or "")
-                        notes = str(m.get("notes") or "")
-                    except Exception:  # noqa: BLE001
-                        pass
+                m = fetch_remote_manifest(s.ota_manifest_url)
+                if m:
+                    latest = str(m.get("version") or VERSION)
+                    download_url = str(m.get("apk_url") or "")
+                    notes = str(m.get("notes") or "")
+                lan_url = f"http://{get_lan_ip()}:{port}"
+                cached = APK_RELAY.cached_info()
                 self._send_json(
                     {
                         "current_version": VERSION,
                         "latest_version": latest,
                         "has_update": latest != VERSION,
                         "apk_url": download_url,
+                        "lan_apk_url": f"{lan_url}/download/latest.apk",
+                        "lan_download_page": f"{lan_url}/download/app",
+                        "lan_cached_version": cached.get("version", ""),
                         "notes": notes,
                     }
                 )
@@ -1404,6 +1466,39 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if path == "/api/phone/stop":
                 self._send_json(PHONE_BRIDGE.emergency_stop())
+                return
+
+            if path == "/api/apk/sync":
+                s = engine.settings.get()
+                res_sync = APK_RELAY.sync_latest(
+                    s.ota_manifest_url, force=bool(body.get("force", False))
+                )
+                lan_url = f"http://{get_lan_ip()}:{port}"
+                res_sync["download_page_url"] = f"{lan_url}/download/app"
+                res_sync["direct_apk_url"] = f"{lan_url}/download/latest.apk"
+                self._send_json(res_sync, status=200 if res_sync.get("ok") else 502)
+                return
+
+            if path == "/api/host/self-update":
+                try:
+                    res_up = apply_host_update(confirmed=bool(body.get("confirmed", False)))
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                    return
+                self._send_json(res_up, status=200 if res_up.get("ok") else 409)
+                return
+
+            if path == "/api/host/restart":
+                if not body.get("confirmed"):
+                    self._send_json({"ok": False, "error": "重启主机需要显式确认"}, status=400)
+                    return
+                self._send_json({"ok": True, "message": "主机将在 1 秒内重启以加载新版本…"})
+
+                def _do_restart() -> None:
+                    time.sleep(0.7)
+                    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+                threading.Thread(target=_do_restart, daemon=True).start()
                 return
 
             if path == "/api/settings":

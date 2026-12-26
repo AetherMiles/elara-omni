@@ -164,6 +164,9 @@ class OmniCoreTests(unittest.TestCase):
                 "/api/agents/capabilities",
                 "/api/self-evolve/catalog",
                 "/api/phone/status",
+                "/api/apk/status",
+                "/api/apk-qr.svg",
+                "/download/app",
                 "/station.css",
                 "/api/hive/recipes",
                 "/api/hive/dashboard",
@@ -708,6 +711,40 @@ class OmniCoreTests(unittest.TestCase):
             r_post = pb.execute("tap", {"x": 50, "y": 50}, timeout_s=2.0)
             self.assertFalse(r_post["ok"])
             self.assertIn("急停", r_post["message"])
+
+    def test_apk_relay_download_page_and_host_update_guard(self) -> None:
+        from elara_omni.apk_relay import ApkRelay, apply_host_update, render_apk_download_page
+
+        with tempfile.TemporaryDirectory() as td:
+            relay = ApkRelay(Path(td) / "apk_cache")
+            self.assertFalse(relay.cached_info()["cached"])
+
+            relay.cache_dir.mkdir(parents=True, exist_ok=True)
+            fake_apk = relay.cache_dir / "ELARA-Omni-v0.14.0.apk"
+            fake_apk.write_bytes(b"PK\x03\x04" + b"0" * 4096)
+            relay.meta_file.write_text(
+                json.dumps(
+                    {
+                        "version": "0.14.0",
+                        "filename": fake_apk.name,
+                        "size_bytes": fake_apk.stat().st_size,
+                        "sha256": "abc",
+                        "notes": "独立手机模式 + 扫码直下",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            info = relay.cached_info()
+            self.assertTrue(info["cached"])
+            self.assertEqual(info["version"], "0.14.0")
+
+            page = render_apk_download_page("http://192.168.1.5:8765", info).decode("utf-8")
+            self.assertIn("/download/latest.apk", page)
+            self.assertIn("v0.14.0", page)
+
+        with self.assertRaises(ValueError):
+            apply_host_update(confirmed=False)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,14 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.13.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.13.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.14.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.14.0)
+
+## v0.14.0 手机端独立 App 双模运行、浏览器扫码高速下包与主机一键更新 · 2026-12-26
+
+- **手机端正式独立 App + 无缝联动电脑双模架构（`mobile_app/www/index.html`）**：
+  - 新增原生底部三标签（`💬 独立助手` / `💻 电脑联动` / `⚙ 设置`）：不连电脑也可独立配置 DeepSeek/OpenAI/自定义 API Key 进行对话、语音输入与原生无障碍手机操控（内置本地 ReAct 工具循环、权限开关与敏感操作拦截），同时随时一键扫码或局域网自动发现进入电脑端完整多 Agent 工作台。
+- **浏览器扫码局域网高速下载 APK + 主机终端一键自更新（`apk_relay.py` / `server.py` / `index.html` / `app.js`）**：
+  - 新增 `GET /download/app`（手机浏览器落地页）、`GET /download/latest.apk`（局域网直下免代理）、`GET /api/apk-qr.svg`、`GET /api/apk/status`、`POST /api/apk/sync`（自动走电脑代理拉取并校验缓存最新 Release APK），在电脑端设置页提供独立「手机浏览器扫码下载/更新 App」二维码；
+  - 新增 `GET /api/host/update-check`、`POST /api/host/self-update`（强制 `confirmed=true` + 未提交改动保护 + `git pull --ff-only`）与 `POST /api/host/restart`（确认重启主机）。
 
 ## v0.13.0 手机本机自主操控、局域网自动发现与全机型离线扫码 · 2026-12-26
 
@@ -70,5 +78,5 @@ python -m unittest discover -s tests -v
 node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
 ```
 
-- Android APK 随 `v0.13.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 13000`，含无障碍手机操控服务、离线 `jsQR` 扫码、局域网自动发现、Edge-to-Edge 全屏、`ELARA-Omni-v0.13.0.apk`、`latest.json` 与 `SHA256SUMS`）。
+- Android APK 随 `v0.14.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 14000`，含独立手机 AI 模式、无障碍手机自控、离线 `jsQR` 扫码、局域网自动发现、Edge-to-Edge 全屏、`ELARA-Omni-v0.14.0.apk`、`latest.json` 与 `SHA256SUMS`）。
 - 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。

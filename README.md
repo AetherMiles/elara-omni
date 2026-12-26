@@ -1,8 +1,17 @@
-# ELARA Omni (v0.13.0)
+# ELARA Omni (v0.14.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.14.0 独立手机端 AI App 双模运行 + 浏览器扫码局域网高速下包与主机一键更新
+
+- **手机端双模运行（独立 App ↔ 电脑联动，`mobile_app/www/index.html`）**：
+  - **独立助手模式（无需电脑开机）**：手机 App 内置独立 ReAct Agent 工具循环与本地会话存储，在「⚙ 设置」填入 DeepSeek / 硅基流动 / OpenAI / 自定义中转 Key 后，出门用 5G 也能直接对话、语音输入并调用原生无障碍服务操控自己的手机（打开应用、读屏、点击滑动与输入，受本地权限与敏感支付护栏保护）；
+  - **无缝联动电脑模式**：切换「💻 电脑联动」一键扫码或同 Wi-Fi 自动发现主机，接入电脑端多 Agent 蜂巢、Skydive 双控、DevHub 审批与本地免费 Ollama，随时可切回手机独立模式。
+- **手机浏览器扫码局域网高速下载 APK + 本机主机终端一键更新（`apk_relay.py` / `server.py`）**：
+  - 电脑端通过主机代理将最新 `ELARA-Omni-vX.Y.Z.apk` 缓存至 `data/apk_cache/`，并在「设置 → 手机直连」提供专用 **「📱 手机浏览器扫码下载 / 更新 App」** 二维码（指向 `http://<lan_ip>:8765/download/app` → `/download/latest.apk`），手机免代理满速局域网直接覆盖升级；
+  - 设置页新增 **「更新本机主机终端（Git Pull）」**（检查远端提交 + 脏工作区防护 + 确认快进拉取并自动重启服务）。
 
 ## v0.13.0 手机本机无障碍自主操控、局域网自动发现重连与全机型离线扫码
 
@@ -35,7 +44,7 @@
 4. **3 层自主进化引擎 + 顶流零闪烁交互**：轨迹记忆、避坑反思经验、一键技能结晶（Lv/XP）、`memory.md` + `mem0` 结构化事实记忆；晨雾蓝 / 深海石板双主题（与桌面工作台双向换肤同步）、零闪烁 rAF 流式排版、全站 Radix 悬浮下拉菜单、Sonner 轻提示与 `Ctrl+K` / `Ctrl+N` / `Ctrl+/` 快捷键。
 5. **手机扫码直连 + Android APK 自动构建与 OTA 推送更新**：
    - 本地零依赖生成离线配对二维码，同 Wi-Fi 或 Tailscale 手机扫码秒连；
-   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.13.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.13.0) 与 `latest.json` 应用内 OTA 更新清单（手机无障碍自主操控 + 局域网自动发现 + 离线全机型扫码 + Edge-to-Edge 全屏）。
+   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.14.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.14.0) 与 `latest.json` 应用内 OTA 更新清单（独立手机 AI 模式 + 手机无障碍自控 + 局域网免梯子扫码下包 + 离线全机型扫码 + Edge-to-Edge 全屏）。
 
 ## 快速启动
 ```powershell
