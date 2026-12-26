@@ -984,6 +984,71 @@ class OmniCoreTests(unittest.TestCase):
         self.assertIn("ACTION_TOGGLE_TASK", mod.PLAN_WIDGET_PROVIDER_JAVA)
         self.assertIn("setAndAllowWhileIdle", mod.REMINDER_RECEIVER_JAVA)
 
+    def test_telemetry_cache_hit_never_exceeds_100_and_planner_tools(self) -> None:
+        from elara_omni.tools import ToolContext, build_omni_registry
+
+        eng = OmniEngine()
+        with tempfile.TemporaryDirectory() as td:
+            eng.store = OmniStore(Path(td) / "tele.sqlite3")
+            conv = eng.store.create_conversation(title="遥测精度测试")
+            eng.store.add_message(conv["id"], "user", "你好")
+            # Simulate legacy Anthropic bug where cache_read (27150) > non-cached input (2500)
+            eng.store.add_message(
+                conv["id"],
+                "assistant",
+                "你好！",
+                meta={
+                    "prompt_tokens": 2500,
+                    "completion_tokens": 400,
+                    "cache_hit_tokens": 27150,
+                    "elapsed_ms": 1200,
+                },
+            )
+            eng.store.add_message(conv["id"], "user", "第二轮")
+            eng.store.add_message(
+                conv["id"],
+                "assistant",
+                "收到！",
+                meta={
+                    "prompt_tokens": 30000,
+                    "completion_tokens": 500,
+                    "cache_hit_tokens": 24000,
+                    "context_tokens": 30500,
+                    "elapsed_ms": 1000,
+                },
+            )
+            tele = eng.get_telemetry(conv["id"])
+            self.assertLessEqual(tele["cache_hit_pct"], 100)
+            self.assertGreaterEqual(tele["cache_hit_pct"], 80)
+            # Current context_used reflects latest turn (30.5K), NOT sum of all turns (60K+)
+            self.assertEqual(tele["context_used"], 30500)
+            self.assertEqual(tele["total_tokens"], (2500 + 27150 + 400) + (30000 + 500))
+
+            # Chat-to-planner tools (plan_add / plan_list / plan_update)
+            reg = build_omni_registry()
+            ctx = ToolContext(
+                cwd=Path(td), abort_event=threading.Event(), state={"store": eng.store}
+            )
+            r_add = reg.get("plan_add").handler(  # type: ignore[union-attr]
+                {
+                    "title": "现代分析技术上课",
+                    "due_date": "2026-12-26",
+                    "due_time": "18:40",
+                    "duration_min": 90,
+                    "repeat": "weekly",
+                },
+                ctx,
+            )
+            self.assertTrue(r_add.ok)
+            self.assertTrue(ctx.state.get("plans_dirty"))
+            r_list = reg.get("plan_list").handler({}, ctx)  # type: ignore[union-attr]
+            self.assertIn("现代分析技术上课", r_list.text)
+            r_upd = reg.get("plan_update").handler(  # type: ignore[union-attr]
+                {"id_or_title": "现代分析技术", "due_time": "19:00", "status": "done"}, ctx
+            )
+            self.assertTrue(r_upd.ok)
+            self.assertEqual(eng.store.list_plans()[0]["status"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()

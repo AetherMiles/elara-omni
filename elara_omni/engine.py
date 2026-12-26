@@ -232,6 +232,7 @@ class OmniEngine:
         prompt_tok = 0
         comp_tok = 0
         hit_tok = 0
+        last_ctx = 0
         mod_files = 0
         for m in msgs:
             st = m.get("steps") or []
@@ -241,20 +242,39 @@ class OmniEngine:
                     mod_files += 1
             meta = m.get("meta") or {}
             elapsed_ms += int(meta.get("elapsed_ms") or 0)
-            prompt_tok += int(meta.get("prompt_tokens") or 0)
-            comp_tok += int(meta.get("completion_tokens") or 0)
-            hit_tok += int(meta.get("cache_hit_tokens") or 0)
+            m_p = int(meta.get("prompt_tokens") or 0)
+            m_c = int(meta.get("completion_tokens") or 0)
+            m_h = int(meta.get("cache_hit_tokens") or 0)
+            # Normalize legacy Anthropic messages where cache_read wasn't added into prompt_tokens
+            if m_h > m_p:
+                m_p = m_p + m_h
+            m_h = min(m_h, m_p)
+            prompt_tok += m_p
+            comp_tok += m_c
+            hit_tok += m_h
+            m_ctx = int(meta.get("context_tokens") or 0)
+            if m_ctx > 0:
+                last_ctx = m_ctx
+            elif m_p > 0:
+                last_ctx = m_p + m_c
         live = self._telemetry.get(conv_id) or {}
-        if live:
-            prompt_tok = max(prompt_tok, int(live.get("prompt_tokens") or 0))
-            comp_tok = max(comp_tok, int(live.get("completion_tokens") or 0))
-            elapsed_ms = max(elapsed_ms, int(live.get("elapsed_ms") or 0))
+        if live and conv_id in self._aborts:
+            l_p = int(live.get("prompt_tokens") or 0)
+            l_c = int(live.get("completion_tokens") or 0)
+            l_h = min(int(live.get("cache_hit_tokens") or 0), l_p)
+            prompt_tok += l_p
+            comp_tok += l_c
+            hit_tok += l_h
+            elapsed_ms += int(live.get("elapsed_ms") or 0)
+            if int(live.get("context_tokens") or 0) > 0:
+                last_ctx = int(live["context_tokens"])
         ch = self.channels.get_active()
         ctx_max = 1_048_576 if "flash" in ch.model.lower() else 131_072
-        ctx_used = max(prompt_tok, sum(len(str(m.get("content") or "")) for m in msgs) // 2)
+        est_ctx = sum(len(str(m.get("content") or "")) for m in msgs) // 2
+        ctx_used = last_ctx if last_ctx > 0 else est_ctx
         total_tok = prompt_tok + comp_tok
         tps = int((comp_tok * 1000) / elapsed_ms) if (elapsed_ms > 200 and comp_tok > 0) else 0
-        hit_pct = int((hit_tok * 100) / prompt_tok) if prompt_tok > 0 else 0
+        hit_pct = min(100, round((hit_tok * 100) / prompt_tok)) if prompt_tok > 0 else 0
         return {
             "rounds": rounds,
             "elapsed_s": round(elapsed_ms / 1000.0, 1),
@@ -659,6 +679,7 @@ class OmniEngine:
                     "prompt_tokens": int(run_meta.get("prompt_tokens") or 0),
                     "completion_tokens": int(run_meta.get("completion_tokens") or 0),
                     "cache_hit_tokens": int(run_meta.get("cache_hit_tokens") or 0),
+                    "context_tokens": int(run_meta.get("context_tokens") or 0),
                     "memory_candidates": mem_cands,
                 },
             )
@@ -674,6 +695,16 @@ class OmniEngine:
                 elapsed_ms=int((time.monotonic() - t_start) * 1000),
             )
             self.store.update_conversation(conv_id, status="idle", unread=1)
+            t_state = self._tool_states.get(conv_id) or {}
+            if t_state.pop("plans_dirty", False):
+                self.bus.publish(
+                    conv_id,
+                    {
+                        "type": "plans_updated",
+                        "conv_id": conv_id,
+                        "plans": self.store.list_plans(),
+                    },
+                )
             self.bus.publish(
                 conv_id,
                 {
@@ -789,6 +820,7 @@ class OmniEngine:
         ]
         s = self.settings.get()
         state = self._tool_states.setdefault(conv_id, {})
+        state["store"] = self.store
         if (
             attach_screen
             and s.computer_control_enabled
@@ -828,7 +860,7 @@ class OmniEngine:
 
         steps_log: list[dict[str, Any]] = []
         final_text = ""
-        tot_p, tot_c, tot_hit, tot_ms = 0, 0, 0, 0
+        tot_p, tot_c, tot_hit, tot_ms, last_ctx = 0, 0, 0, 0, 0
         file_events: list[tuple[str, str, bool]] = []
         recent_sigs: list[str] = []
         cfg_steps = getattr(s, "max_tool_steps", None)
@@ -893,13 +925,17 @@ class OmniEngine:
                 )[:4000]
             tot_p += resp.prompt_tokens
             tot_c += resp.completion_tokens
-            tot_hit += resp.cache_hit_tokens
+            tot_hit += min(resp.cache_hit_tokens, resp.prompt_tokens)
             tot_ms += resp.elapsed_ms
+            if resp.prompt_tokens > 0:
+                last_ctx = resp.prompt_tokens + resp.completion_tokens
             self._telemetry[conv_id] = {
                 "prompt_tokens": tot_p,
                 "completion_tokens": tot_c,
                 "cache_hit_tokens": tot_hit,
+                "context_tokens": last_ctx,
                 "elapsed_ms": tot_ms,
+                "reasoning": str(self._telemetry.get(conv_id, {}).get("reasoning") or ""),
             }
             if resp.error:
                 finish_files()

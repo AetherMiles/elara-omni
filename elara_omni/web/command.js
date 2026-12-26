@@ -199,16 +199,17 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
     const boot=state.boot;
     if(!boot)return;
     const agents=boot.agents.filter(isHealthy);
+    const authed=agents.filter(a=>a.auth?.authenticated);
     const omniPend=boot.pending_approvals?.length||0;
     const dhPend=boot.devhub?.available?Number(boot.devhub.pending_approvals||0):0;
-    $("st-count").textContent=agents.length;
-    $("st-agents").textContent=agents.map(a=>a.name).join(" · ")||"去 Agent 中心添加";
+    $("st-count").textContent=authed.length?`${authed.length} / ${agents.length}`:String(agents.length);
+    $("st-agents").textContent=(authed.length?authed:agents).map(a=>a.name).join(" · ")||"去 Agent 中心添加";
     $("st-approvals").textContent=omniPend+dhPend;
     if($("st-approvals-sub")){
       $("st-approvals-sub").textContent=
         omniPend&&dhPend?`Omni ${omniPend} · DevHub ${dhPend} ↗`:
         dhPend?`DevHub 待审 ${dhPend} 项 ↗`:
-        omniPend?`Omni 待确认 ${omniPend} 项 ↗`:"查看请求 ↗";
+        omniPend?`Omni 待确认 ${omniPend} 项 ↗`:"当前全部已处理";
     }
     $("st-model").textContent=route();
     $("st-model-id").textContent=model();
@@ -217,13 +218,24 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
     $("st-channel").textContent=route()+"　/　"+model();
     $("st-activity").innerHTML=boot.conversations.slice(0,5).map(c=>
       '<button data-cid="'+esc(c.id)+'"><b>'+esc(c.title)+'</b><small>'+esc(c.updated_at.slice(5,16).replace("T"," "))+'　›</small></button>').join("")||"<p>从一条新对话开始。</p>";
+    const tb=$("st-today-box");
+    if(tb){
+      const active=(boot.plans||[]).filter(p=>p.status!=="done").map(p=>{
+        let m={}; try{if(String(p.notes||"").startsWith("{"))m=JSON.parse(p.notes);}catch{}
+        return {id:p.id,title:p.title,kind:m.kind||"task",time:m.due_time||"",bucket:m.bucket||"inbox"};
+      }).filter(x=>x.kind==="task").slice(0,5);
+      tb.innerHTML=active.length
+        ? active.map(x=>'<button data-open-pln="1"><b>'+esc(x.title)+'</b>'+(x.time?'<span class="st-today-time">'+esc(x.time)+'</span>':'<small>'+(x.bucket==="evening"?"今晚":x.bucket==="today"?"今天":"收件箱")+'</small>')+'</button>').join("")
+        : "<p>今天日程很清爽，点右上角记一条自然语言规划。</p>";
+    }
   }
   async function home(){
     stats();
     try{
       const [d,r]=await Promise.all([api("/api/hive/dashboard"),api("/api/hive/recipes")]);
       $("st-live").textContent=d.recent.filter(m=>m.status==="running").length;
-      $("st-skills").textContent=r.recipes.length;
+      const skillTotal=(state.boot?.skills?.length||0)+(r.recipes?.length||0);
+      $("st-skills").textContent=String(skillTotal);
       $("st-feed").innerHTML=d.recent.slice(0,4).map(t=>'<button data-mission="'+esc(t.id)+'"><b>'+esc(t.title.slice(5))+'</b><small>'+
         ({done:"已完成",partial:"待复核",failed:"失败",running:"执行中",stopped:"已停止",interrupted:"已中断"}[t.status]||"已归档")+'　›</small></button>').join("")||
         "<p>派出第一项任务后，交付记录会出现在这里。</p>";
@@ -258,6 +270,8 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
     else toast("暂无待处理的审批");
   };
   $("st-skills-link").onclick=()=>{launch();$("hv-lessons").open=true;};
+  $("st-plans-link")?.addEventListener("click",()=>setView("companion"));
+  $("st-today-box")?.addEventListener("click",e=>{if(e.target.closest("[data-open-pln]"))setView("companion");});
   function filter(){
     const q=$("st-search").value.trim().toLowerCase();
     let n=0;

@@ -360,11 +360,20 @@ def _call_channel_once(
                     et = ev.get("type")
                     if et == "message_start":
                         u = (ev.get("message") or {}).get("usage") or {}
-                        p_tok = int(u.get("input_tokens") or p_tok)
-                        hit_tok = int(u.get("cache_read_input_tokens") or hit_tok)
+                        non_cached = int(u.get("input_tokens") or 0)
+                        cache_read = int(u.get("cache_read_input_tokens") or 0)
+                        cache_create = int(u.get("cache_creation_input_tokens") or 0)
+                        total_in = non_cached + cache_read + cache_create
+                        if total_in > 0:
+                            p_tok = total_in
+                        if cache_read > 0:
+                            hit_tok = min(cache_read, p_tok) if p_tok else cache_read
                     elif et == "message_delta":
                         u = ev.get("usage") or {}
                         c_tok = int(u.get("output_tokens") or c_tok)
+                        if "cache_read_input_tokens" in u and not hit_tok:
+                            cr = int(u.get("cache_read_input_tokens") or 0)
+                            hit_tok = min(cr, p_tok) if p_tok else cr
                     elif et == "content_block_start":
                         cb = ev.get("content_block") or {}
                         if cb.get("type") == "tool_use":
@@ -433,6 +442,8 @@ def _call_channel_once(
             headers={"Content-Type": "application/json"},
         )
         full_text = ""
+        p_tok_o = 0
+        c_tok_o = 0
         tcs_ollama: list[ToolCall] = []
         try:
             with build_opener(url).open(req, timeout=ch.timeout_s) as resp:
@@ -463,13 +474,19 @@ def _call_channel_once(
                                 )
                             )
                     if ev.get("done"):
+                        p_tok_o = int(ev.get("prompt_eval_count") or 0)
+                        c_tok_o = int(ev.get("eval_count") or 0)
                         break
         except Exception as exc:  # noqa: BLE001
             return ProviderResponse(
                 error=f"本地 Ollama 调用失败：{exc}", elapsed_ms=int((time.monotonic() - t0) * 1000)
             )
         return ProviderResponse(
-            text=full_text, tool_calls=tcs_ollama, elapsed_ms=int((time.monotonic() - t0) * 1000)
+            text=full_text,
+            tool_calls=tcs_ollama,
+            elapsed_ms=int((time.monotonic() - t0) * 1000),
+            prompt_tokens=p_tok_o,
+            completion_tokens=c_tok_o or max(1, len(full_text) // 2),
         )
 
     # OpenAI-compatible (DeepSeek Flash / Chat / GPT-4o / OpenRouter / Custom Relays)
@@ -505,7 +522,11 @@ def _call_channel_once(
                 usage = raw_j.get("usage") or {}
                 p_tok = int(usage.get("prompt_tokens") or 0)
                 c_tok = int(usage.get("completion_tokens") or 0)
-                hit_tok = int(usage.get("prompt_cache_hit_tokens") or 0)
+                det = usage.get("prompt_tokens_details") or {}
+                raw_hit = usage.get("prompt_cache_hit_tokens")
+                if raw_hit is None and isinstance(det, dict):
+                    raw_hit = det.get("cached_tokens")
+                hit_tok = min(int(raw_hit or 0), p_tok) if p_tok else 0
                 msg = ((raw_j.get("choices") or [{}])[0]).get("message") or {}
                 txt = str(msg.get("content") or "")
                 if txt and on_text_delta:
@@ -543,7 +564,12 @@ def _call_channel_once(
                     u = ev["usage"]
                     p_tok = int(u.get("prompt_tokens") or p_tok)
                     c_tok = int(u.get("completion_tokens") or c_tok)
-                    hit_tok = int(u.get("prompt_cache_hit_tokens") or hit_tok)
+                    det = u.get("prompt_tokens_details") or {}
+                    raw_hit = u.get("prompt_cache_hit_tokens")
+                    if raw_hit is None and isinstance(det, dict):
+                        raw_hit = det.get("cached_tokens")
+                    if raw_hit is not None:
+                        hit_tok = min(int(raw_hit or 0), p_tok) if p_tok else int(raw_hit or 0)
                 delta = ((ev.get("choices") or [{}])[0]).get("delta") or {}
                 r_tok = delta.get("reasoning_content")
                 if isinstance(r_tok, str) and r_tok:

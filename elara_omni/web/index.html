@@ -11,11 +11,11 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.20.0" />
-  <link rel="stylesheet" href="/voice.css?v=24" />
-  <link rel="stylesheet" href="/planner.css?v=24" />
+  <link rel="stylesheet" href="/styles.css?v=0.21.0" />
+  <link rel="stylesheet" href="/voice.css?v=25" />
+  <link rel="stylesheet" href="/planner.css?v=25" />
   <link rel="stylesheet" href="/hive.css?v=12" />
-  <link rel="stylesheet" href="/station.css?v=10" />
+  <link rel="stylesheet" href="/station.css?v=25" />
   <link rel="stylesheet" href="/lab.css?v=12" />
 </head>
 <body data-theme="mist_blue">
@@ -149,7 +149,7 @@
           <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
           <div class="st-sky">
             <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
-            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.20.0</small>
+            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.21.0</small>
             <h2>今天想和团队做什么？</h2>
             <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
             <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
@@ -163,7 +163,8 @@
           </div>
           <div class="st-columns">
             <article><header class="st-head"><h3>最近对话</h3><button id="st-chat">＋ 新对话</button></header><div id="st-activity"></div></article>
-            <article><header class="st-head"><h3>团队任务</h3><button id="st-skills-link"><span id="st-skills">—</span> 个技能版本 ↗</button></header><div id="st-feed"></div></article>
+            <article><header class="st-head"><h3>今日规划</h3><button id="st-plans-link">进入规划 ↗</button></header><div id="st-today-box"></div></article>
+            <article><header class="st-head"><h3>团队任务</h3><button id="st-skills-link"><span id="st-skills">—</span> 项技能 ↗</button></header><div id="st-feed"></div></article>
           </div>
         </div></div>
       </section>
@@ -248,45 +249,157 @@
         </div>
       </section>
 
-      <!-- ══ VIEW 1.5: DOT / MUSE COMPANION & NATURAL-LANGUAGE SMART PLANNER ══ -->
+      <!-- ══ VIEW 1.5: SUPER PRODUCTIVITY + SUNSAMA + THINGS 3 + MUSE COMPANION & PLANNER ══ -->
       <section id="view-companion" class="view-pane hidden">
         <div class="scroll-view">
-          <div class="page-wrap">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+          <div class="page-wrap pln-page-wrap">
+            <!-- Header Bar with Crisp Lucide Vector Actions -->
+            <header class="pln-top-bar">
               <div>
                 <h1 class="page-title" style="margin:0;">伴侣与规划</h1>
-                <p class="page-subtitle" style="margin:2px 0 0;">自然语言智能日程 · Dot/Muse 个人伴侣 · 手机桌面小组件实时显示</p>
+                <p id="pln-date-sub" class="page-subtitle" style="margin:3px 0 0;">自然语言排程 · 时间块 · 专注计时 · 个人伴侣</p>
               </div>
-              <button type="button" id="btn-pln-pin-widget" class="act-pill soft" style="height:32px;font-size:12.5px;">📌 放到手机桌面</button>
-            </div>
-
-            <div id="cmp-tab-bar" class="effort-row" style="margin-bottom:14px;">
-              <button type="button" class="effort-btn active" data-cmp-tab="planner">📥 规划</button>
-              <button type="button" class="effort-btn" data-cmp-tab="goals">🎯 目标</button>
-              <button type="button" class="effort-btn" data-cmp-tab="ideas">💡 点子</button>
-              <button type="button" class="effort-btn" data-cmp-tab="companion">✨ 伴侣</button>
-            </div>
-
-            <!-- Tab 1: Things 3 / Super Productivity Chinese NLP Smart Planner -->
-            <div id="cmp-pane-planner">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin:0 4px 8px;">
-                <span style="font-size:14px;font-weight:700;">收件箱与日程</span>
-                <span id="pln-inbox-count" class="row-sub" style="margin:0;">0 项待整理</span>
+              <div class="pln-top-actions">
+                <button type="button" id="btn-pln-ai-plan" class="act-pill primary" style="height:33px;font-size:12.5px;">
+                  <svg class="pln-ico" viewBox="0 0 24 24"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z"/></svg>
+                  AI 排今天
+                </button>
+                <button type="button" id="btn-pln-export-ics" class="act-pill neutral" style="height:33px;font-size:12.5px;" title="导出标准 .ics 导入系统日历">
+                  <svg class="pln-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M12 14v4M9.5 16.5L12 19l2.5-2.5"/></svg>
+                  导出日历
+                </button>
+                <button type="button" id="btn-pln-pin-widget" class="act-pill soft" style="height:33px;font-size:12.5px;">
+                  <svg class="pln-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg>
+                  桌面小组件
+                </button>
               </div>
-              <div class="pln-capture-box">
-                <div class="pln-capture-row">
-                  <span class="pln-plus">＋</span>
-                  <textarea id="pln-quick-input" class="pln-capture-input" rows="2" placeholder="输入自然语言自动识别时间（例：今天晚上18:40张老师上课记得带笔和纸 #学习）"></textarea>
-                  <button type="button" id="btn-pln-add" class="act-pill primary" style="height:32px;font-size:12.5px;flex-shrink:0;">添加</button>
+            </header>
+
+            <!-- Proactive Companion Daily Briefing Strip + Progress Ring & Workload Budget -->
+            <div class="pln-brief-strip">
+              <img src="/elara-icon.png" class="pln-brief-avatar" alt="ELARA" />
+              <div class="pln-brief-body">
+                <div class="pln-brief-head">
+                  <span id="pln-brief-title" class="pln-brief-title">嗨，艾拉拉已为你准备好今天的节奏</span>
+                  <span id="pln-devhub-pill" class="tag-pill active hidden"></span>
                 </div>
-                <div id="pln-nlp-preview" class="pln-nlp-preview hidden"></div>
+                <div id="pln-brief-sub" class="pln-brief-sub">正在梳理今日日程与专注负荷…</div>
+                <div class="pln-load-wrap">
+                  <div class="pln-load-bar"><div id="pln-load-fill" class="pln-load-fill" style="width:8%;"></div></div>
+                  <span id="pln-load-lbl" class="pln-load-lbl">已排 0h / 8h</span>
+                </div>
               </div>
+              <div class="pln-ring-box" title="今日完成进度">
+                <svg class="pln-ring-svg" viewBox="0 0 44 44">
+                  <circle class="pln-ring-track" cx="22" cy="22" r="18"></circle>
+                  <circle id="pln-ring-arc" class="pln-ring-arc" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1"></circle>
+                </svg>
+                <span id="pln-ring-pct" class="pln-ring-pct">0%</span>
+              </div>
+            </div>
 
-              <div id="pln-sections"></div>
+            <!-- Crisp Lucide Segmented Tabs (Zero Emoji Clutter) -->
+            <div id="cmp-tab-bar" class="pln-seg-bar">
+              <button type="button" class="pln-seg-btn active" data-cmp-tab="planner">
+                <svg class="pln-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                日程规划
+              </button>
+              <button type="button" class="pln-seg-btn" data-cmp-tab="goals">
+                <svg class="pln-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
+                目标追踪
+              </button>
+              <button type="button" class="pln-seg-btn" data-cmp-tab="ideas">
+                <svg class="pln-ico" viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/></svg>
+                灵感点子
+              </button>
+              <button type="button" class="pln-seg-btn" data-cmp-tab="companion">
+                <svg class="pln-ico" viewBox="0 0 24 24"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z"/></svg>
+                伴侣与记忆
+              </button>
+            </div>
 
-              <div class="pln-foot-bar">
-                <span class="row-sub" style="margin:0;">提示：有具体时间的任务可一键 ⏰ 设手机系统闹钟，并自动同步桌面小组件</span>
-                <button type="button" id="btn-pln-shutdown" class="act-pill neutral" style="height:32px;font-size:12.5px;">🌙 每日收尾</button>
+            <!-- Tab 1: Dual-Column Smart Planner + 7-Day Strip + Time-Blocking Timeline + Focus Pomodoro -->
+            <div id="cmp-pane-planner">
+              <div id="pln-week-strip" class="pln-week-strip"></div>
+
+              <div class="pln-workspace-grid">
+                <div class="pln-main-col">
+                  <!-- Soft Elevated Mist-Glass NLP Capture Bar -->
+                  <div class="pln-capture-box">
+                    <div class="pln-capture-row">
+                      <span class="pln-plus-ico">
+                        <svg class="pln-ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                      </span>
+                      <textarea id="pln-quick-input" class="pln-capture-input" rows="1" placeholder="直接说或写：今天晚上18:40张老师上课 90分钟 #学习 !重要 · 每周二"></textarea>
+                      <button type="button" id="btn-pln-add" class="act-pill primary" style="height:32px;font-size:12.5px;flex-shrink:0;">记录</button>
+                    </div>
+                    <div id="pln-nlp-preview" class="pln-nlp-preview hidden"></div>
+                    <div class="pln-quick-bar">
+                      <span id="pln-inbox-count" class="pln-meta-tag">0 项待整理</span>
+                      <div class="pln-preset-row">
+                        <button type="button" class="pln-preset-chip" data-pln-sample="今天晚上18:40张老师的现代分析技术上课 90分钟 #学习 !重要">课表提醒</button>
+                        <button type="button" class="pln-preset-chip" data-pln-sample="明天上午9点半项目代码评审 45分钟 #研发">会议排程</button>
+                        <button type="button" class="pln-preset-chip" data-pln-sample="每天晚上22:30复盘与阅读 30分钟 #习惯">每日习惯</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Optional Developer Hub Synced Projects & Approvals Ribbon -->
+                  <div id="pln-devhub-card" class="pln-devhub-card hidden"></div>
+
+                  <!-- Smart Buckets List -->
+                  <div id="pln-sections"></div>
+                </div>
+
+                <!-- Right Column: Super Productivity Focus Pomodoro + Open-Sunsama Time-Blocking Rail -->
+                <aside class="pln-side-col">
+                  <div id="pln-focus-card" class="pln-side-card">
+                    <div class="pln-side-head">
+                      <span class="pln-side-title">
+                        <svg class="pln-ico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6"/></svg>
+                        番茄专注计时
+                      </span>
+                      <span id="pln-focus-today" class="tag-pill ok">今日 0 分钟</span>
+                    </div>
+                    <div id="pln-focus-task" class="pln-focus-task">未绑定任务 · 点任意任务右侧 ▶ 开始专注</div>
+                    <div class="pln-focus-clock-row">
+                      <div id="pln-focus-clock" class="pln-focus-clock">25:00</div>
+                      <div class="pln-focus-durs">
+                        <button type="button" class="pln-dur-pill" data-focus-min="15">15m</button>
+                        <button type="button" class="pln-dur-pill active" data-focus-min="25">25m</button>
+                        <button type="button" class="pln-dur-pill" data-focus-min="45">45m</button>
+                        <button type="button" class="pln-dur-pill" data-focus-min="60">60m</button>
+                      </div>
+                    </div>
+                    <div class="pln-focus-btns">
+                      <button type="button" id="btn-focus-toggle" class="act-pill primary" style="flex:1;height:34px;">开始专注</button>
+                      <button type="button" id="btn-focus-reset" class="act-pill neutral" style="height:34px;">重置</button>
+                      <button type="button" id="btn-focus-done" class="act-pill soft hidden" style="height:34px;">完成任务</button>
+                    </div>
+                  </div>
+
+                  <div class="pln-side-card">
+                    <div class="pln-side-head">
+                      <span id="pln-tl-title" class="pln-side-title">
+                        <svg class="pln-ico" viewBox="0 0 24 24"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></svg>
+                        今日时间轴
+                      </span>
+                      <span id="pln-tl-conflict" class="tag-pill warn hidden">时间冲突</span>
+                    </div>
+                    <div id="pln-timeline" class="pln-timeline"></div>
+                  </div>
+
+                  <div class="pln-side-card pln-shutdown-card">
+                    <div class="pln-side-head" style="margin-bottom:6px;">
+                      <span class="pln-side-title">
+                        <svg class="pln-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                        每日收尾仪式
+                      </span>
+                    </div>
+                    <div id="pln-shutdown-sub" class="row-sub" style="margin:0 0 10px;">将今日未完成事项一键顺延至明天，并沉淀复盘小结到长期记忆。</div>
+                    <button type="button" id="btn-pln-shutdown" class="act-pill soft" style="width:100%;height:34px;">进入每日收尾</button>
+                  </div>
+                </aside>
               </div>
             </div>
 
@@ -309,36 +422,124 @@
               <div id="cmp-ideas-list"></div>
             </div>
 
-            <!-- Tab 4: Dot / Muse Companion Persona & Proactive Briefing -->
+            <!-- Tab 4: Dot / Muse Companion Persona + Graphiti-Style Structured Memory Cards -->
             <div id="cmp-pane-companion" class="hidden">
-              <div class="group-card pad">
-                <div class="cmp-persona-hero">
-                  <img src="/elara-icon.png" class="cmp-cloud-mascot" alt="Companion" />
-                  <div class="row-body">
-                    <div id="cmp-greet-title" class="row-title" style="font-size:16px;">嗨，我是你的个人智能体「艾拉拉」</div>
-                    <div id="cmp-proactive-msg" class="row-sub" style="margin-top:4px;font-size:13px;color:var(--ink-muted);">正在为你梳理今日状态与日程节奏…</div>
+              <div class="pln-workspace-grid">
+                <div class="pln-main-col">
+                  <div class="group-card pad">
+                    <div class="cmp-persona-hero">
+                      <img src="/elara-icon.png" class="cmp-cloud-mascot" alt="Companion" />
+                      <div class="row-body">
+                        <div id="cmp-greet-title" class="row-title" style="font-size:16px;">嗨，我是你的个人智能体「艾拉拉」</div>
+                        <div id="cmp-proactive-msg" class="row-sub" style="margin-top:4px;font-size:13px;color:var(--ink-muted);">正在为你梳理今日状态与日程节奏…</div>
+                      </div>
+                    </div>
+                    <button type="button" id="btn-cmp-proactive-go" class="act-pill primary" style="width:100%;height:38px;">让伴侣帮我规划今天的节奏</button>
+                  </div>
+
+                  <div class="section-eyebrow">个性与称呼（自动融入全部对话与桌面小组件）</div>
+                  <div class="group-card pad">
+                    <div id="cmp-name-pills" class="pill-wrap-row" style="margin-bottom:12px;"></div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+                      <input id="cmp-user-call" class="clean-input" placeholder="你希望我怎么称呼你？（选填）" />
+                      <select id="cmp-style-sel" class="clean-input">
+                        <option value="dot_warm">温暖主动（Dot 风格）</option>
+                        <option value="muse_coach">成长教练（Muse 风格）</option>
+                        <option value="crisp_pro">干练高效管家</option>
+                      </select>
+                    </div>
+                    <button type="button" id="btn-cmp-save-persona" class="act-pill soft">保存伴侣个性设置</button>
                   </div>
                 </div>
-                <button type="button" id="btn-cmp-proactive-go" class="act-pill primary" style="width:100%;height:38px;">✨ 让伴侣帮我规划今天的节奏</button>
-              </div>
 
-              <div class="section-eyebrow">你想怎么称呼我？（随时可改）</div>
-              <div class="group-card pad">
-                <div id="cmp-name-pills" class="pill-wrap-row" style="margin-bottom:12px;"></div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
-                  <input id="cmp-user-call" class="clean-input" placeholder="你希望我怎么称呼你？（选填）" />
-                  <select id="cmp-style-sel" class="clean-input">
-                    <option value="dot_warm">温暖主动（Dot 风格）</option>
-                    <option value="muse_coach">成长教练（Muse 风格）</option>
-                    <option value="crisp_pro">干练高效管家</option>
-                  </select>
-                </div>
-                <button type="button" id="btn-cmp-save-persona" class="act-pill soft">保存伴侣个性设置</button>
+                <!-- Structured Long-Term Memory Cards (Graphiti / Mem0 Inspired) -->
+                <aside class="pln-side-col">
+                  <div class="pln-side-card">
+                    <div class="pln-side-head" style="margin-bottom:8px;">
+                      <span class="pln-side-title">
+                        <svg class="pln-ico" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                        结构化长期记忆
+                      </span>
+                      <button type="button" id="btn-mem-add-card" class="act-pill soft" style="height:26px;font-size:11.5px;">＋ 记一条</button>
+                    </div>
+                    <input id="mem-card-search" class="clean-input" style="height:34px;font-size:13px;margin-bottom:8px;" placeholder="筛选记忆卡片…" />
+                    <div id="mem-cards-list" class="mem-cards-list"></div>
+                  </div>
+                </aside>
               </div>
             </div>
           </div>
         </div>
       </section>
+
+      <!-- Vikunja-Style Task Detail Edit Sheet -->
+      <div id="pln-detail-sheet" class="sheet-backdrop hidden">
+        <div class="sheet-panel" style="max-width:480px;">
+          <div class="sheet-handle"></div>
+          <div class="sheet-title">
+            <span>任务详情</span>
+            <button type="button" id="btn-pd-close" class="act-pill neutral" style="height:28px;font-size:12px;">关闭</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <input id="pd-title" class="clean-input" placeholder="任务标题" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div>
+                <div class="row-sub" style="margin:0 0 4px;">日期</div>
+                <input id="pd-date" type="date" class="clean-input" />
+              </div>
+              <div>
+                <div class="row-sub" style="margin:0 0 4px;">开始时间</div>
+                <input id="pd-time" type="time" class="clean-input" />
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+              <div>
+                <div class="row-sub" style="margin:0 0 4px;">预计时长</div>
+                <select id="pd-dur" class="clean-input">
+                  <option value="15">15 分钟</option>
+                  <option value="30">30 分钟</option>
+                  <option value="45">45 分钟</option>
+                  <option value="60">1 小时</option>
+                  <option value="90">1.5 小时</option>
+                  <option value="120">2 小时</option>
+                </select>
+              </div>
+              <div>
+                <div class="row-sub" style="margin:0 0 4px;">重复周期</div>
+                <select id="pd-repeat" class="clean-input">
+                  <option value="none">不重复</option>
+                  <option value="daily">每天</option>
+                  <option value="weekdays">工作日</option>
+                  <option value="weekly">每周</option>
+                </select>
+              </div>
+              <div>
+                <div class="row-sub" style="margin:0 0 4px;">优先级</div>
+                <select id="pd-pri" class="clean-input">
+                  <option value="normal">普通</option>
+                  <option value="high">重要优先</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <div class="row-sub" style="margin:0 0 4px;">子任务清单 (Checklist)</div>
+              <div id="pd-subtasks" class="pd-subtasks"></div>
+              <div style="display:flex;gap:6px;margin-top:6px;">
+                <input id="pd-sub-input" class="clean-input" style="height:34px;font-size:13px;" placeholder="添加一步子任务，回车确认…" />
+                <button type="button" id="btn-pd-sub-add" class="act-pill soft" style="height:34px;">添加</button>
+              </div>
+            </div>
+            <div>
+              <div class="row-sub" style="margin:0 0 4px;">备注</div>
+              <textarea id="pd-note" class="clean-input" rows="2" placeholder="补充地点、资料链接或准备事项…"></textarea>
+            </div>
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;">
+              <button type="button" id="btn-pd-focus" class="act-pill soft">▶ 进入番茄专注</button>
+              <button type="button" id="btn-pd-save" class="act-pill primary">保存更改</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- ══ VIEW 2: HIVE ══ -->
       <section id="view-hive" class="view-pane hidden">
@@ -1675,14 +1876,15 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=24"></script>
-  <script src="/command.js?v=17"></script>
+  <script src="/mobile_local_backend.js?v=25"></script>
+  <script src="/ui_popovers.js?v=25"></script>
+  <script src="/command.js?v=25"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=24"></script>
-  <script src="/skydive.js?v=24"></script>
-  <script src="/features.js?v=24"></script>
-  <script src="/evolve.js?v=24"></script>
-  <script src="/app.js?v=24"></script>
+  <script src="/planner.js?v=25"></script>
+  <script src="/skydive.js?v=25"></script>
+  <script src="/features.js?v=25"></script>
+  <script src="/evolve.js?v=25"></script>
+  <script src="/app.js?v=25"></script>
 </body>
 </html>

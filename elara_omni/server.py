@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import mimetypes
 import os
@@ -314,6 +315,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/voice.css",
                 "/planner.css",
                 "/app.js",
+                "/ui_popovers.js",
                 "/hive.js",
                 "/command.js",
                 "/planner.js",
@@ -658,6 +660,71 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "dsh_bridge": engine.dsh_bridge.dsh_status(),
                         "schedules": engine.dsh_bridge.list_schedules(),
                     }
+                )
+                return
+
+            if path == "/api/plans/export.ics":
+                lines = [
+                    "BEGIN:VCALENDAR",
+                    "VERSION:2.0",
+                    "PRODID:-//ELARA Omni//Smart Planner//ZH",
+                    "CALSCALE:GREGORIAN",
+                ]
+                now_stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
+                for pl in engine.store.list_plans():
+                    if pl.get("status") == "done":
+                        continue
+                    meta_p: dict[str, Any] = {}
+                    try:
+                        rn = str(pl.get("notes") or "")
+                        if rn.startswith("{"):
+                            meta_p = json.loads(rn)
+                    except ValueError:
+                        pass
+                    dd = str(meta_p.get("due_date") or "").strip()
+                    if not dd:
+                        continue
+                    dt_t = str(meta_p.get("due_time") or "").strip()
+                    dur_m = max(15, int(meta_p.get("duration_min") or 45))
+                    summary = str(pl.get("title") or "日程").replace("\n", " ").replace(";", " ")
+                    lines.extend(
+                        ["BEGIN:VEVENT", f"UID:{pl['id']}@elara.omni", f"DTSTAMP:{now_stamp}"]
+                    )
+                    if dt_t and ":" in dt_t:
+                        try:
+                            st_dt = datetime.datetime.strptime(f"{dd} {dt_t}", "%Y-%m-%d %H:%M")
+                            en_dt = st_dt + datetime.timedelta(minutes=dur_m)
+                            lines.append(f"DTSTART:{st_dt.strftime('%Y%m%dT%H%M00')}")
+                            lines.append(f"DTEND:{en_dt.strftime('%Y%m%dT%H%M00')}")
+                        except ValueError:
+                            lines.append(f"DTSTART;VALUE=DATE:{dd.replace('-', '')}")
+                    else:
+                        lines.append(f"DTSTART;VALUE=DATE:{dd.replace('-', '')}")
+                    rep = str(meta_p.get("repeat") or "none")
+                    if rep == "daily":
+                        lines.append("RRULE:FREQ=DAILY")
+                    elif rep == "weekdays":
+                        lines.append("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
+                    elif rep == "weekly":
+                        lines.append("RRULE:FREQ=WEEKLY")
+                    lines.extend(
+                        [
+                            f"SUMMARY:{summary}",
+                            "BEGIN:VALARM",
+                            "TRIGGER:-PT10M",
+                            "ACTION:DISPLAY",
+                            f"DESCRIPTION:{summary}",
+                            "END:VALARM",
+                            "END:VEVENT",
+                        ]
+                    )
+                lines.append("END:VCALENDAR")
+                self._send_bytes(
+                    "\r\n".join(lines).encode("utf-8"),
+                    "text/calendar; charset=utf-8",
+                    extra_headers={
+                        "Content-Disposition": 'attachment; filename="elara-schedule.ics"'
+                    },
                 )
                 return
 

@@ -1,6 +1,12 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.20.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.20.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.21.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.21.0)
+
+## v0.21.0 伴侣与规划高质感重构 + 晨雾工作台协调重塑 + 遥测命中精准修复与下拉零偏移 · 2026-12-26
+
+- **伴侣与规划全面大改版（`planner.js` / `planner.css` / `index.html` / `tools.py` / `server.py` / `mobile_local_backend.js`）**：融合 Super Productivity（番茄专注计时 + 8h 负荷预算）、Open-Sunsama（左任务流 + 右 24h 时间轴 + `.ics` 导出）、Zero Calendar（自动时间冲突检测）、Vikunja（任务详情抽屉：子任务清单/时长/重复周期自动顺延）与 Graphiti（结构化长期记忆卡片）；接入本机 Developer Hub 项目/待审同步条，并新增 `plan_list`/`plan_add`/`plan_update` 对话直控日程工具与 `GET /api/plans/export.ics`。
+- **工作台协调重塑与真实统计（`station.css` / `command.js`）**：深蓝横幅改为与全局一致的晨雾毛玻璃光晕卡（暗黑主题同步适配），去掉丑陋拉伸角，首页补齐今日规划卡、精准显示「已认证 / 已安装」成员数与技能配方总数。
+- **根治 Token 命中率 `1086%` 异常与下拉二次点击偏移（`providers.py` / `engine.py` / `ui_popovers.js`）**：修正 Anthropic/DeepSeek 官方账号 `cache_read_input_tokens` 统计口径、拆分当前上下文与累计消耗，从 `app.js` 抽离 `ui_popovers.js` 并以 `offsetWidth`/`offsetHeight` 计算零偏移弹层定位。
 
 ## v0.20.0 稳定流畅、多模态识图、Mem0 自动记忆与工程解耦三大升级包 · 2026-12-26
 

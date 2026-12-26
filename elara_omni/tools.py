@@ -624,6 +624,145 @@ class ToolRegistry:
         return loaded
 
 
+def _get_plan_store(ctx: ToolContext) -> Any:
+    st = ctx.state.get("store")
+    if st is not None:
+        return st
+    from elara_omni.store import OmniStore
+
+    st = OmniStore()
+    ctx.state["store"] = st
+    return st
+
+
+def _tool_plan_list(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    st = _get_plan_store(ctx)
+    inc_done = bool(args.get("include_done", False))
+    rows = st.list_plans()
+    lines: list[str] = []
+    for p in rows:
+        if not inc_done and p.get("status") == "done":
+            continue
+        meta: dict[str, Any] = {}
+        try:
+            raw_n = str(p.get("notes") or "")
+            if raw_n.startswith("{"):
+                meta = json.loads(raw_n)
+        except ValueError:
+            pass
+        kind = meta.get("kind", "task")
+        when = f"{meta.get('due_date', '')} {meta.get('due_time', '')}".strip() or meta.get(
+            "bucket", "inbox"
+        )
+        dur = f"{meta.get('duration_min', 45)}m" if meta.get("due_time") else ""
+        rep = meta.get("repeat", "none")
+        rep_s = f" 重复:{rep}" if rep and rep != "none" else ""
+        lines.append(
+            f"- [{p.get('id')}] ({kind}/{p.get('status')}) {when} {dur}{rep_s} | {p.get('title')}"
+        )
+    if not lines:
+        return ToolOutcome(True, "当前暂无待办规划。")
+    return ToolOutcome(True, "当前规划列表：\n" + "\n".join(lines[:30]))
+
+
+def _tool_plan_add(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    import datetime
+
+    title = str(args.get("title") or "").strip()
+    if not title:
+        return ToolOutcome(False, "请提供规划标题 title。")
+    due_date = str(args.get("due_date") or "").strip()
+    due_time = str(args.get("due_time") or "").strip()
+    dur = max(10, min(480, int(args.get("duration_min") or 45)))
+    repeat = str(args.get("repeat") or "none").strip()
+    if repeat not in ("none", "daily", "weekdays", "weekly"):
+        repeat = "none"
+    pri = "high" if str(args.get("priority") or "").lower() in ("high", "重要", "高") else "normal"
+    today_s = datetime.date.today().isoformat()
+    if due_time and not due_date:
+        due_date = today_s
+    bucket = str(args.get("bucket") or "").strip()
+    if not bucket:
+        if due_date == today_s:
+            hr = int(due_time.split(":")[0]) if ":" in due_time else 10
+            bucket = "evening" if hr >= 18 else "today"
+        elif due_date:
+            bucket = "upcoming"
+        else:
+            bucket = "inbox"
+    tags = [str(t).lstrip("#").strip() for t in (args.get("tags") or []) if str(t).strip()]
+    meta = {
+        "kind": str(args.get("kind") or "task"),
+        "bucket": bucket,
+        "due_date": due_date,
+        "due_time": due_time,
+        "duration_min": dur,
+        "repeat": repeat,
+        "priority": pri,
+        "tags": tags[:6],
+        "subtasks": [],
+        "note": str(args.get("note") or "").strip(),
+    }
+    st = _get_plan_store(ctx)
+    pl = st.add_plan(title[:160], notes=json.dumps(meta, ensure_ascii=False))
+    ctx.state["plans_dirty"] = True
+    when = f"{due_date} {due_time}".strip() or bucket
+    return ToolOutcome(True, f"已新增规划 [{pl['id']}]：{title}（{when} · {dur} 分钟）")
+
+
+def _tool_plan_update(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    target = str(args.get("id_or_title") or args.get("id") or "").strip()
+    if not target:
+        return ToolOutcome(False, "请提供要修改的规划 ID 或标题关键词 id_or_title。")
+    st = _get_plan_store(ctx)
+    rows = st.list_plans()
+    found = next((p for p in rows if p.get("id") == target), None)
+    if found is None:
+        low = target.lower()
+        found = next((p for p in rows if low in str(p.get("title") or "").lower()), None)
+    if found is None:
+        return ToolOutcome(False, f"未找到匹配「{target}」的规划。")
+    meta: dict[str, Any] = {}
+    try:
+        raw_n = str(found.get("notes") or "")
+        if raw_n.startswith("{"):
+            meta = json.loads(raw_n)
+    except ValueError:
+        pass
+    new_title = str(args.get("title") or "").strip() or None
+    new_status = str(args.get("status") or "").strip() or None
+    if args.get("due_date"):
+        meta["due_date"] = str(args["due_date"]).strip()
+    if args.get("due_time"):
+        meta["due_time"] = str(args["due_time"]).strip()
+    if args.get("duration_min"):
+        meta["duration_min"] = max(10, min(480, int(args["duration_min"])))
+    if args.get("repeat") in ("none", "daily", "weekdays", "weekly"):
+        meta["repeat"] = str(args["repeat"])
+    if args.get("priority") in ("normal", "high"):
+        meta["priority"] = str(args["priority"])
+    if args.get("bucket"):
+        meta["bucket"] = str(args["bucket"]).strip()
+    st.update_plan(
+        found["id"],
+        status=new_status,
+        title=new_title,
+        notes=json.dumps(meta, ensure_ascii=False),
+    )
+    ctx.state["plans_dirty"] = True
+    time_part = (
+        f"（时间：{meta.get('due_date', '')} {meta.get('due_time', '')}）"
+        if meta.get("due_time")
+        else ""
+    )
+    return ToolOutcome(
+        True,
+        f"已更新规划 [{found['id']}]：{new_title or found['title']}"
+        + (f"（状态：{new_status}）" if new_status else "")
+        + time_part,
+    )
+
+
 def build_omni_registry() -> ToolRegistry:
     reg = ToolRegistry()
     shell_desc = (
@@ -894,6 +1033,63 @@ def build_omni_registry() -> ToolRegistry:
             },
             "safe",
             _tool_phone_apps,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "plan_list",
+            "查看用户当前「伴侣与规划」中的日程、待办、目标与点子列表。",
+            {
+                "type": "object",
+                "properties": {"include_done": {"type": "boolean"}},
+                "required": [],
+            },
+            "safe",
+            _tool_plan_list,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "plan_add",
+            "向用户的「伴侣与规划」直接添加日程或待办（自动同步手机桌面小组件与锁屏提醒）。",
+            {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "due_date": {"type": "string", "description": "YYYY-MM-DD"},
+                    "due_time": {"type": "string", "description": "HH:MM 24小时制"},
+                    "duration_min": {"type": "integer"},
+                    "repeat": {"type": "string", "enum": ["none", "daily", "weekdays", "weekly"]},
+                    "priority": {"type": "string", "enum": ["normal", "high"]},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "note": {"type": "string"},
+                },
+                "required": ["title"],
+            },
+            "safe",
+            _tool_plan_add,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "plan_update",
+            "修改已有日程的时间、时长、标题或标记完成（按 ID 或标题关键词匹配）。",
+            {
+                "type": "object",
+                "properties": {
+                    "id_or_title": {"type": "string"},
+                    "status": {"type": "string", "enum": ["todo", "done"]},
+                    "title": {"type": "string"},
+                    "due_date": {"type": "string"},
+                    "due_time": {"type": "string"},
+                    "duration_min": {"type": "integer"},
+                    "repeat": {"type": "string", "enum": ["none", "daily", "weekdays", "weekly"]},
+                    "priority": {"type": "string", "enum": ["normal", "high"]},
+                },
+                "required": ["id_or_title"],
+            },
+            "safe",
+            _tool_plan_update,
         )
     )
     reg.load_plugins()

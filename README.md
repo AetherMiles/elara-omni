@@ -1,8 +1,20 @@
-# ELARA Omni (v0.20.0)
+# ELARA Omni (v0.21.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.21.0 伴侣与规划高质感全面重构 + 晨雾工作台协调重塑 + 遥测精准修复与下拉零偏移
+
+- **伴侣与规划高质感大改版（融合 Super Productivity / Open-Sunsama / Zero Calendar / Vikunja / QwenPaw 精华）**：
+  - 清除杂乱彩色 Emoji，全线切换 1.75px 纤细 Lucide 线性矢量图标；上线 **伴侣主动晨间/晚间简报条 + 环形今日完成度进度 + 8h 负荷预算条 + 7 天互动周条**；
+  - 桌面端升级 **左侧任务流 + 右侧 24h 时间轴（Time-Blocking）与番茄专注计时器** 双栏工作台（手机端自动折叠自适应，零溢出）；
+  - 点击任意任务打开 **Vikunja 风格详情抽屉**（编辑日期时间、预计时长 `15–120m`、重复周期 `每天/工作日/每周`、子任务清单 Checklist 与备注），支持重复日程完成后自动生成下一次、时间冲突红标高亮、标准 `.ics` 日历离线导出、**Graphiti 风格结构化长期记忆卡片** 与本机 **Developer Hub 项目/待审同步条**；
+  - 新增聊天 Agent 原生规划工具（`plan_list` / `plan_add` / `plan_update`，双端同步），在对话中一句话即可增改日程并实时刷新页面、手机桌面小组件与锁屏提醒。
+- **工作台首屏协调重塑（`station.css` / `command.js` / `index.html`）**：告别生硬深蓝横幅与错位拉伸角，升级为与整体晨雾蓝玻璃一致的 **Mist-Aurora 光晕英雄卡**（暗黑极夜主题自动切换深海曜石玻璃），首页新增 **今日规划** 卡片并精准统计「已认证 / 已安装」成员数与「技能 + 配方」总数。
+- **根治 Token 缓存命中率 `1086%` 虚高与下拉菜单二次点击偏移**：
+  - [providers.py](elara_omni/providers.py) 修复 Anthropic / DeepSeek 官方账号协议中 `input_tokens` 未计入 `cache_read_input_tokens` 导致的超 100% 命中率与分母偏小问题，并区分「当前上下文窗口占用」与「会话累计消耗 tokens」（兼容自动修正历史旧会话）；
+  - [ui_popovers.js](elara_omni/web/ui_popovers.js)（自 `app.js` 拆出独立模块）改用未变换布局尺寸 `offsetWidth`/`offsetHeight` 计算定位并支持点击同一触发器平滑收起，彻底消除下拉菜单点两次发生位置偏移。
 
 ## v0.20.0 稳定流畅与自主进化三大升级包（原生逐字流式 + 异步分片存储 + 锁屏提醒 + 发图识图 + Mem0 自动记忆 + 免提语音通话 + 交互式桌面小组件）
 

@@ -6,13 +6,18 @@ import vm from "node:vm";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
-function loadPlannerParser() {
+function loadPlannerApi() {
   const src = fs.readFileSync(path.join(ROOT, "elara_omni/web/planner.js"), "utf8");
   const noop = () => {};
+  const ls = new Map();
   const ctx = {
     window: {},
     document: {
       querySelectorAll: () => [],
+    },
+    localStorage: {
+      getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+      setItem: (k, v) => ls.set(k, String(v)),
     },
     console,
     Date,
@@ -26,9 +31,11 @@ function loadPlannerParser() {
     Boolean,
     RegExp,
     parseInt,
+    setInterval,
+    clearInterval,
   };
   vm.runInNewContext(src, ctx);
-  const inst = ctx.window.createCompanionPlanner({
+  return ctx.window.createCompanionPlanner({
     $: () => null,
     api: async () => ({ plans: [] }),
     esc: (s) => String(s),
@@ -39,7 +46,10 @@ function loadPlannerParser() {
     sendPrompt: noop,
     setView: noop,
   });
-  return inst.parseNaturalTask;
+}
+
+function loadPlannerParser() {
+  return loadPlannerApi().parseNaturalTask;
 }
 
 function loadStandaloneBackend() {
@@ -199,6 +209,39 @@ test("Chinese NLP planner parses 20+ real-world date/time/tag/priority cases", (
 
   // 14. Empty input returns null
   assert.equal(parse("   "), null);
+
+  // 15. Duration & repeat rule parsing (v0.21.0)
+  const p15 = parse("每天晚上22:30复盘与阅读 30分钟 #习惯");
+  assert.equal(p15.dueTime, "22:30");
+  assert.equal(p15.durationMin, 30);
+  assert.equal(p15.repeat, "daily");
+  assert.deepEqual(Array.from(p15.tags), ["习惯"]);
+
+  const p16 = parse("每周二上午8:00高数课 1.5小时 #学习");
+  assert.equal(p16.dueTime, "08:00");
+  assert.equal(p16.durationMin, 90);
+  assert.equal(p16.repeat, "weekly");
+});
+
+test("Planner conflict detector & RFC 5545 .ics calendar exporter work offline", () => {
+  const pln = loadPlannerApi();
+  const conflicts = pln.detectConflicts([
+    { id: "a", status: "todo", due_date: "2026-12-26", due_time: "18:40", duration_min: 90 },
+    { id: "b", status: "todo", due_date: "2026-12-26", due_time: "19:30", duration_min: 45 },
+    { id: "c", status: "todo", due_date: "2026-12-26", due_time: "21:00", duration_min: 30 },
+  ]);
+  assert.equal(conflicts.has("a"), true);
+  assert.equal(conflicts.has("b"), true);
+  assert.equal(conflicts.has("c"), false);
+
+  const ics = pln.buildIcsCalendar([
+    { id: "p1", title: "现代分析技术", status: "todo", due_date: "2026-12-26", due_time: "18:40", duration_min: 90, repeat: "weekly", note: "带笔和纸" },
+  ]);
+  assert.ok(ics.includes("BEGIN:VCALENDAR"));
+  assert.ok(ics.includes("DTSTART:20261226T184000"));
+  assert.ok(ics.includes("DTEND:20261226T201000"));
+  assert.ok(ics.includes("RRULE:FREQ=WEEKLY"));
+  assert.ok(ics.includes("TRIGGER:-PT10M"));
 });
 
 test("Standalone backend SSE delta parser accumulates text, reasoning & tool_calls", () => {

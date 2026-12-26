@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.20.0";
+  const APP_VER = "0.21.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const DS_PLATFORM = "https://platform.deepseek.com";
@@ -1036,6 +1036,47 @@
     {
       type: "function",
       function: {
+        name: "plan_list",
+        description: "查看手机本地「伴侣与规划」中的今日/今晚/即将到来日程与待办。",
+        parameters: { type: "object", properties: { include_done: { type: "boolean" } } },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "plan_add",
+        description: "向「伴侣与规划」直接添加日程或待办（自动设置锁屏提醒并刷新桌面小组件）。",
+        parameters: {
+          type: "object",
+          properties: {
+            title: { type: "string" }, due_date: { type: "string" }, due_time: { type: "string" },
+            duration_min: { type: "integer" }, repeat: { type: "string", enum: ["none", "daily", "weekdays", "weekly"] },
+            priority: { type: "string", enum: ["normal", "high"] },
+            tags: { type: "array", items: { type: "string" } },
+          },
+          required: ["title"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "plan_update",
+        description: "修改已有日程的时间/标题或标记完成（按 ID 或标题关键词）。",
+        parameters: {
+          type: "object",
+          properties: {
+            id_or_title: { type: "string" }, status: { type: "string", enum: ["todo", "done"] },
+            title: { type: "string" }, due_date: { type: "string" }, due_time: { type: "string" },
+            duration_min: { type: "integer" },
+          },
+          required: ["id_or_title"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "memory_remember",
         description: "保存用户偏好或重要结论到手机本地长期记忆 memory.md。",
         parameters: { type: "object", properties: { fact: { type: "string" } }, required: ["fact"] },
@@ -1096,6 +1137,50 @@
       if (!window.ElaraFiles?.writeFileJson) return "手机工作区不可用";
       const r = JSON.parse(window.ElaraFiles.writeFileJson(String(args.path || ""), String(args.content || "")));
       return r.ok ? `已写入手机工作区文件：${r.path} (${r.size} B)` : (r.error || "写入失败");
+    }
+    if (name === "plan_list") {
+      const inc = Boolean(args.include_done);
+      const rows = plans.filter((p) => inc || p.status !== "done").slice(0, 25).map((p) => {
+        let m = {}; try { if (String(p.notes || "").startsWith("{")) m = JSON.parse(p.notes); } catch {}
+        return `- [${p.id}] (${p.status}) ${m.due_date || ""} ${m.due_time || m.bucket || "inbox"} | ${p.title}`;
+      });
+      return rows.length ? `当前规划：\n${rows.join("\n")}` : "当前暂无待办规划。";
+    }
+    if (name === "plan_add") {
+      const title = String(args.title || "").trim();
+      if (!title) return "缺少规划标题";
+      const todayS = new Date().toISOString().slice(0, 10);
+      const dd = String(args.due_date || (args.due_time ? todayS : "")).trim();
+      const dt = String(args.due_time || "").trim();
+      const dur = Math.max(10, Math.min(480, Number(args.duration_min || 45)));
+      const hr = dt.includes(":") ? parseInt(dt.split(":")[0], 10) : 10;
+      const bucket = dd === todayS ? (hr >= 18 ? "evening" : "today") : (dd ? "upcoming" : "inbox");
+      const np = {
+        id: uid("p"), title, status: "todo",
+        notes: JSON.stringify({ kind: "task", bucket, due_date: dd, due_time: dt, duration_min: dur, repeat: args.repeat || "none", priority: args.priority || "normal", tags: args.tags || [], subtasks: [] }),
+        created_at: nowIso(), updated_at: nowIso(),
+      };
+      plans.unshift(np); save("plans", plans);
+      schedulePlanReminders(np); silentAutoSyncToPc();
+      try { window.__elaraPlansSynced?.(plans); } catch {}
+      return `已添加规划 [${np.id}]：${title}（${dd || bucket} ${dt} · ${dur}m）`;
+    }
+    if (name === "plan_update") {
+      const q = String(args.id_or_title || "").trim().toLowerCase();
+      const found = plans.find((p) => p.id.toLowerCase() === q || String(p.title || "").toLowerCase().includes(q));
+      if (!found) return `未找到匹配「${args.id_or_title}」的规划`;
+      let m = {}; try { if (String(found.notes || "").startsWith("{")) m = JSON.parse(found.notes); } catch {}
+      if (args.title) found.title = String(args.title);
+      if (args.status) found.status = String(args.status);
+      if (args.due_date) m.due_date = String(args.due_date);
+      if (args.due_time) m.due_time = String(args.due_time);
+      if (args.duration_min) m.duration_min = Number(args.duration_min);
+      found.notes = JSON.stringify(m); found.updated_at = nowIso();
+      save("plans", plans);
+      if (found.status === "done") cancelPlanReminders(found.id); else schedulePlanReminders(found);
+      silentAutoSyncToPc();
+      try { window.__elaraPlansSynced?.(plans); } catch {}
+      return `已更新规划 [${found.id}]：${found.title}`;
     }
     if (name === "memory_remember") {
       const f = String(args.fact || "").trim();
