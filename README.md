@@ -1,8 +1,23 @@
-# ELARA Omni (v0.16.0)
+# ELARA Omni (v0.17.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.17.0 豆包/Apple 级光晕无弹窗实时语音 + 可自定义执行步数 + 零卡顿全异步提速 + 100% 独立手机全功能包
+
+- **告别丑陋系统弹窗：豆包 / Apple 级光晕无弹窗实时语音输入（`patch_android.py` / `skydive.js` / `styles.css`）**：
+  - Android 底层改用无弹窗 `SpeechRecognizer` + `RecognitionListener`（并同步为 16kHz 录音推实时分贝 RMS），彻底消除老旧白底灰条系统语音弹窗；
+  - 上线底部渐起柔光光晕面板、顶部彩色声浪胶囊、24 根纯 GPU 声浪共振条与实时流式字幕预览，支持 **点一下说话** 与 **按住说话 / 上滑红晕取消**，电脑端浏览器同步支持 WebAudio 实时声浪。
+- **单次最大执行步数全端自由配置 + 死循环防护（`config.py` / `engine.py` / `mobile_local_backend.js` / `app.js`）**：
+  - 默认执行步数由 `12` 升级为 `24`，在 **设置 → AI → 最大执行步数**、**顶栏模型弹窗**、**右侧会话面板** 均可一键调节（`12 / 24 / 48 / 80 / 200` 及自定义数值）；
+  - 新增连续 3 次重复工具调用拦截器、倒数第 2 步自动收尾提示，以及触达上限时的 **「⚡ 调高步数并继续」** 一键续跑。
+- **彻底解决首页切对话卡顿与操作掉帧（`MainActivity.java` / `styles.css` / `app.js`）**：
+  - `ElaraNet` 与局域网扫描全面改用后台线程池异步回调（`httpGetAsync` / `httpPostAsync` / `discoverLanHostsAsync`），彻底消除启动后主线程同步网络阻塞；
+  - 移除拖垮 Android WebView 硬件渲染的 `background-attachment: fixed`，为消息列表引入渲染缓存与 `content-visibility: auto`，首页切入对话瞬开不掉帧。
+- **真正完整自洽的独立手机端功能包（不依赖电脑）**：
+  - 修复手机独立端对话 `/send`、SSE `conv_id`、蜂巢 `/hive/run`、技能结晶/反思、云端 Whisper 独立语音转文字等全部路由；
+  - 新增 Android 原生 `ElaraDevice` 设备控制桥与 **16 项手机独立工具**：直接设系统闹钟/倒计时、直接音乐切歌/暂停/调音量、查询电池与存储、读写剪贴板、推送原生系统通知、拉起快捷控制中心（录屏/Wi-Fi/蓝牙）与本地 JS 计算沙箱。
 
 ## v0.16.0 手机 100% 独立离线/5G 全功能运行 + 无 CORS 云端推送更新 + 手机↔电脑跨端互传与大脑同步
 

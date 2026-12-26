@@ -579,7 +579,7 @@ class OmniCoreTests(unittest.TestCase):
             (fake_web / "mobile_local_backend.js").write_text("// standalone", encoding="utf-8")
             mob = root_fake / "mobile_app"
             mob.mkdir(parents=True, exist_ok=True)
-            (mob / "package.json").write_text('{"version":"0.16.0"}', encoding="utf-8")
+            (mob / "package.json").write_text('{"version":"0.17.0"}', encoding="utf-8")
             jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
             jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
             jsqr_fake.write_text("window.jsQR=function(){};", encoding="utf-8")
@@ -607,14 +607,17 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue((mob / "www" / "jsQR.js").is_file())
             self.assertTrue((mob / "www" / "mobile_local_backend.js").is_file())
             self.assertIn("full-ui", (mob / "www" / "index.html").read_text(encoding="utf-8"))
-            self.assertIn("versionCode 16000", gradle.read_text(encoding="utf-8"))
-            self.assertIn('versionName "0.16.0"', gradle.read_text(encoding="utf-8"))
+            self.assertIn("versionCode 17000", gradle.read_text(encoding="utf-8"))
+            self.assertIn('versionName "0.17.0"', gradle.read_text(encoding="utf-8"))
             m_out = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.CAMERA", m_out)
             self.assertIn("android.permission.RECORD_AUDIO", m_out)
             self.assertIn("android.permission.QUERY_ALL_PACKAGES", m_out)
             self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", m_out)
+            self.assertIn("com.android.alarm.permission.SET_ALARM", m_out)
+            self.assertIn("android.permission.POST_NOTIFICATIONS", m_out)
             self.assertIn("RECOGNIZE_SPEECH", m_out)
+            self.assertIn("RecognitionService", m_out)
             self.assertIn("ElaraAccessibilityService", m_out)
             self.assertIn("adjustResize", m_out)
             s_out = styles.read_text(encoding="utf-8")
@@ -630,12 +633,18 @@ class OmniCoreTests(unittest.TestCase):
             self.assertIn("ElaraSystemBars", act_txt)
             self.assertIn("ElaraPhone", act_txt)
             self.assertIn("ElaraVoice", act_txt)
+            self.assertIn("startHeadlessSpeech", act_txt)
+            self.assertIn("SpeechRecognizer.createSpeechRecognizer", act_txt)
             self.assertIn("ElaraNet", act_txt)
+            self.assertIn("httpGetAsync", act_txt)
             self.assertIn("ElaraFiles", act_txt)
+            self.assertIn("ElaraDevice", act_txt)
+            self.assertIn("setAlarmJson", act_txt)
+            self.assertIn("mediaControlJson", act_txt)
             self.assertIn("downloadToPhone", act_txt)
             self.assertIn("downloadAndInstallApk", act_txt)
             self.assertIn("setMediaPlaybackRequiresUserGesture(false)", act_txt)
-            self.assertIn("discoverLanHostsJson", act_txt)
+            self.assertIn("discoverLanHostsAsync", act_txt)
             self.assertIn("captureScreenshotBase64", svc_txt)
             self.assertIn("dispatchGesture", svc_txt)
 
@@ -837,6 +846,15 @@ class OmniCoreTests(unittest.TestCase):
             for lid in added_lesson_ids:
                 if lid:
                     eng.evolution.delete_lesson(lid)
+
+    def test_configurable_max_tool_steps_and_clamping(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ss = SettingsStore(Path(td) / "settings.json")
+            self.assertEqual(ss.get().max_tool_steps, 24)
+            self.assertEqual(ss.update({"max_tool_steps": 80}).max_tool_steps, 80)
+            self.assertEqual(ss.get().max_tool_steps, 80)
+            self.assertEqual(ss.update({"max_tool_steps": 1}).max_tool_steps, 4)
+            self.assertEqual(ss.update({"max_tool_steps": 999}).max_tool_steps, 200)
 
 
 if __name__ == "__main__":

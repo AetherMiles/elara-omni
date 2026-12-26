@@ -30,7 +30,7 @@ from elara_omni.tools import (
     classify_shell_risk,
 )
 
-MAX_TURNS = 12
+MAX_TURNS = 24
 
 
 class EventBus:
@@ -395,7 +395,10 @@ class OmniEngine:
             "phone_tap_swipe / phone_input_key 完成手机本机闭环操作。\n"
             "5. 安装或管理电脑软件：先查目录 + winget search/show + web_search 核验官方包，"
             "再用 winget install --location 安装并核验结果。\n"
-            "6. 多条只读查询可同轮并发调用工具；回答简洁有条理，先给关键结论与验证结果。"
+            "6. 多条只读查询可同轮并发调用工具；回答简洁有条理，先给关键结论与验证结果。\n"
+            "7. 如果用户询问在哪设置执行步数/工具轮次上限，直接回答可在「设置 → AI → 最大执行步数」"
+            "「顶栏模型胶囊弹窗 → 最大执行步数」或「右侧会话面板」随时调整（支持 8–200 步），"
+            "不要调用工具去搜索源码。"
             f"{plan_note}{preset_note}{lesson_note}{mem_note}{ws_note}"
         )
 
@@ -765,6 +768,17 @@ class OmniEngine:
         final_text = ""
         tot_p, tot_c, tot_hit, tot_ms = 0, 0, 0, 0
         file_events: list[tuple[str, str, bool]] = []
+        recent_sigs: list[str] = []
+        cfg_steps = getattr(s, "max_tool_steps", None)
+        if MAX_TURNS != 24:
+            max_turns = max(1, int(MAX_TURNS))
+        elif cfg_steps is not None:
+            try:
+                max_turns = max(4, min(200, int(cfg_steps)))
+            except (TypeError, ValueError):
+                max_turns = MAX_TURNS
+        else:
+            max_turns = MAX_TURNS
 
         def finish_files() -> bool:
             if not file_events or abort_ev.is_set():
@@ -791,7 +805,7 @@ class OmniEngine:
             )
             return not any(kind == "change" for kind, _ in failed)
 
-        for _turn in range(1, MAX_TURNS + 1):
+        for turn_idx in range(1, max_turns + 1):
             if abort_ev.is_set():
                 self.store.update_task(task_id, status="stopped", output=final_text)
                 return final_text + "\n⏹ 已停止。", steps_log
@@ -851,7 +865,9 @@ class OmniEngine:
                 self.store.update_task(task_id, status="done", output=final_text)
                 return final_text, steps_log
 
-            def _exec_one(tc: Any) -> dict[str, Any]:
+            near_limit = max_turns >= 4 and turn_idx == max_turns - 1
+
+            def _exec_one(tc: Any, *, is_near_limit: bool = near_limit) -> dict[str, Any]:
                 spec = self.registry.get(tc.name)
                 badge = self._badge(tc.name, tc.arguments)
                 if spec is None:
@@ -860,6 +876,17 @@ class OmniEngine:
                         "tool_call_id": tc.id,
                         "content": f"未知工具：{tc.name}",
                     }
+                sig = f"{tc.name}:{json.dumps(tc.arguments, ensure_ascii=False, sort_keys=True)}"
+                recent_sigs.append(sig)
+                if len(recent_sigs) >= 3 and recent_sigs[-1] == recent_sigs[-2] == recent_sigs[-3]:
+                    dup_msg = (
+                        "检测到你连续 3 次重复调用相同工具与参数。"
+                        "请立即停止重复尝试，改换其他方式或直接基于已有信息向用户作答。"
+                    )
+                    steps_log.append(
+                        {"tool": tc.name, "badge": badge, "ok": False, "summary": dup_msg}
+                    )
+                    return {"role": "tool", "tool_call_id": tc.id, "content": dup_msg}
                 need_confirm = spec.risk == "confirm"
                 reason = f"执行 {tc.name}"
                 if tc.name == "run_shell":
@@ -914,6 +941,11 @@ class OmniEngine:
                 msg_e: dict[str, Any] = {"role": "tool", "tool_call_id": tc.id, "content": out.text}
                 if out.images:
                     msg_e["images"] = out.images
+                if is_near_limit:
+                    msg_e["content"] = (
+                        f"{out.text}\n\n[系统提示：即将达到本轮步数上限（{max_turns} 步），"
+                        "下一步请直接汇总已完成的结果与剩余建议，停止继续调用工具。]"
+                    )
                 return msg_e
 
             def _is_safe(name: str) -> bool:
@@ -936,7 +968,12 @@ class OmniEngine:
                     history.append(_exec_one(tc))
 
         finish_files()
-        msg = "已停止" if abort_ev.is_set() else "已达工具轮次上限，请核对未完成步骤"
+        msg = (
+            "已停止"
+            if abort_ev.is_set()
+            else f"已达当前执行步数上限（{max_turns} 步），请核对未完成步骤；"
+            "可在「设置 → AI → 最大执行步数」或点击下方「调高步数并继续」调整。"
+        )
         self.store.update_task(
             task_id, status="stopped" if abort_ev.is_set() else "error", output=msg
         )

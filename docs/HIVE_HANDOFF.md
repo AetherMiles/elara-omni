@@ -1,6 +1,13 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.16.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.16.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.17.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.17.0)
+
+## v0.17.0 豆包/Apple 级光晕无弹窗实时语音 + 自定义执行步数 + 零卡顿全异步提速 + 100% 独立手机全功能包 · 2026-12-26
+
+- **无弹窗原生实时语音 + 豆包风格光晕交互**（`patch_android.py` / `skydive.js` / `styles.css` / `index.html`）：`MainActivity.java` 改用无弹窗 `SpeechRecognizer`（实时推 `onRmsChanged` 音量与 `onPartialResults` 流式字幕）并给 `AudioRecord` 补齐实时 PCM 分贝推流；前端上线底部渐起柔光光晕、24 根纯 GPU 声浪条与按住说话/上滑取消手势，彻底消除老旧白底系统语音框。
+- **可配置最大执行步数与防死循环**（`config.py` / `engine.py` / `mobile_local_backend.js` / `app.js`）：`HostSettings.max_tool_steps` 默认 `24`（范围 `4..200`），支持在设置、顶栏模型弹窗、右侧会话面板及上限卡片「⚡ 调高步数并继续」随时调整；内置 3 次重复调用拦截与近上限收尾提醒。
+- **彻底消除首页切对话卡顿**（`patch_android.py` / `styles.css` / `app.js` / `mobile_local_backend.js`）：`ElaraNet` 与 `discoverLanHosts` 全部迁移至后台线程池异步回调（0 ms 阻塞主线程）；移除 `background-attachment: fixed`，引入消息 Markdown 缓存与 `content-visibility: auto`，手机独立态停用无用远端轮询。
+- **完整自洽的独立手机端功能包（零电脑依赖）**：修复独立端 `/send`、SSE `conv_id`、`/hive/run`、`/evolution/*`、`/stt` 等路由；新增 `ElaraDevice` 原生设备控制桥（系统闹钟/倒计时、媒体键切歌/暂停/音量、电量与存储体检、剪贴板、原生通知、控制中心录屏面板与本地 JS 计算沙箱，共 16 项手机独立工具）。
 
 ## v0.16.0 手机 100% 独立全功能运行 + 无 CORS 云端推送更新 + 跨端互传与大脑同步 · 2026-12-26
 

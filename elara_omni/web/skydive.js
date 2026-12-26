@@ -90,10 +90,99 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
   }
 
   let nativeWavActive = false;
+  let headlessSpeechActive = false;
   let webRec = null;
   let webRecChunks = [];
   let webRecStream = null;
+  let webAudioCtx = null;
+  let webAnalyser = null;
+  let webRmsRaf = 0;
   let pendingVoiceForSkydive = false;
+  let voiceCancelled = false;
+  let voiceHoldMode = false;
+  let voicePartialText = "";
+  let voiceIdleTimer = null;
+  let voiceEqBars = [];
+
+  function initVoiceEq() {
+    const eq = $("voice-eq");
+    if (!eq || eq.childElementCount) return;
+    const frag = document.createDocumentFragment();
+    voiceEqBars = [];
+    for (let i = 0; i < 24; i++) {
+      const s = document.createElement("span");
+      frag.appendChild(s);
+      voiceEqBars.push(s);
+    }
+    eq.appendChild(frag);
+  }
+
+  function updateVoiceEq(level) {
+    initVoiceEq();
+    const norm = Math.max(0.06, Math.min(1, Number(level || 0) / 100));
+    const n = voiceEqBars.length;
+    const t = Date.now() / 130;
+    for (let i = 0; i < n; i++) {
+      const dist = Math.abs(i - (n - 1) / 2) / ((n - 1) / 2);
+      const env = Math.max(0.18, 1 - dist * dist * 0.72);
+      const ripple = 0.72 + 0.28 * Math.sin(t + i * 0.75);
+      const sc = Math.max(0.14, Math.min(1.0, (0.14 + norm * 0.88) * env * ripple));
+      voiceEqBars[i].style.transform = `scaleY(${sc.toFixed(2)})`;
+    }
+  }
+
+  function startAmbientVoiceWave() {
+    stopAmbientVoiceWave();
+    initVoiceEq();
+    voiceIdleTimer = setInterval(() => {
+      if (!state.skyListening) { stopAmbientVoiceWave(); return; }
+      updateVoiceEq(14 + Math.round(Math.sin(Date.now() / 220) * 8));
+    }, 110);
+  }
+
+  function stopAmbientVoiceWave() {
+    if (voiceIdleTimer) { clearInterval(voiceIdleTimer); voiceIdleTimer = null; }
+  }
+
+  function showVoiceOverlay({ holdMode = false, status = "我在听" } = {}) {
+    initVoiceEq();
+    voiceCancelled = false;
+    voiceHoldMode = holdMode;
+    voicePartialText = "";
+    const ov = $("voice-overlay");
+    if (!ov) return;
+    ov.classList.remove("hidden", "canceling");
+    if ($("voice-pill-lbl")) $("voice-pill-lbl").textContent = status;
+    const card = $("voice-live-card");
+    if (card) {
+      card.textContent = "请直接说话，支持实时转写…";
+      card.classList.add("placeholder");
+    }
+    if ($("voice-hint")) {
+      $("voice-hint").textContent = holdMode ? "松手发送，上移取消" : "说完点击「发送」，或直接停顿自动发送";
+    }
+    $("voice-actions")?.classList.toggle("hidden", holdMode);
+    startAmbientVoiceWave();
+  }
+
+  function setVoiceCancelVisual(canceling) {
+    voiceCancelled = Boolean(canceling);
+    const ov = $("voice-overlay");
+    if (!ov) return;
+    ov.classList.toggle("canceling", voiceCancelled);
+    if ($("voice-pill-lbl")) $("voice-pill-lbl").textContent = voiceCancelled ? "松开取消" : "我在听";
+    if ($("voice-hint")) {
+      $("voice-hint").textContent = voiceCancelled ? "松开手指即可取消发送" : "松手发送，上移取消";
+    }
+  }
+
+  function hideVoiceOverlay() {
+    stopAmbientVoiceWave();
+    if (webRmsRaf) { cancelAnimationFrame(webRmsRaf); webRmsRaf = 0; }
+    if (webAudioCtx) { try { webAudioCtx.close(); } catch {} webAudioCtx = null; webAnalyser = null; }
+    $("voice-overlay")?.classList.add("hidden");
+    $("voice-overlay")?.classList.remove("canceling");
+  }
 
   function dispatchVoiceText(spoken, forSkydive) {
     const clean = String(spoken || "").trim();
@@ -113,107 +202,211 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
   function setVoiceBusyUI(on, forSkydive, label) {
     state.skyListening = on;
     $("btn-chat-mic")?.classList.toggle("live", on);
-    if ($("btn-sky-mic")) $("btn-sky-mic").textContent = on ? (label || "停止录音并发送") : "开始全双工语音";
+    if ($("btn-sky-mic")) $("btn-sky-mic").textContent = on ? (label || "停止语音并发送") : "开始全双工语音";
     if ($("sky-voice-status") && forSkydive) {
-      $("sky-voice-status").textContent = on ? (label || "正在录音…再次点击发送") : "待命中：支持原生语音与离线 Whisper 识别";
+      $("sky-voice-status").textContent = on ? (label || "我在听…说话自动转写") : "待命中：支持无弹窗原生实时语音与 Whisper 离线转写";
     }
     setSkyOrbState(on ? "listening" : "idle", on ? "聆听中" : "待命");
+    if (!on) hideVoiceOverlay();
   }
 
-  window.__elaraVoiceResult = (txt) => {
-    setVoiceBusyUI(false, pendingVoiceForSkydive);
-    if (txt && String(txt).trim()) {
-      dispatchVoiceText(txt, pendingVoiceForSkydive);
-    } else {
-      toast("未识别到语音内容，请再说一次");
+  window.__elaraVoiceReady = () => {
+    if ($("voice-pill-lbl")) $("voice-pill-lbl").textContent = "我在听";
+  };
+  window.__elaraVoiceRms = (lvl) => {
+    stopAmbientVoiceWave();
+    updateVoiceEq(lvl);
+  };
+  window.__elaraVoicePartial = (txt) => {
+    const clean = String(txt || "").trim();
+    if (!clean) return;
+    voicePartialText = clean;
+    const card = $("voice-live-card");
+    if (card) {
+      card.textContent = clean;
+      card.classList.remove("placeholder");
+    }
+    if (pendingVoiceForSkydive && $("sky-voice-status")) {
+      $("sky-voice-status").textContent = `听到：${clean}`;
     }
   };
+  window.__elaraVoiceFinal = (txt) => {
+    const wasCanceled = voiceCancelled;
+    headlessSpeechActive = false;
+    const finalTxt = String(txt || voicePartialText || "").trim();
+    setVoiceBusyUI(false, pendingVoiceForSkydive);
+    if (wasCanceled) return;
+    if (finalTxt) dispatchVoiceText(finalTxt, pendingVoiceForSkydive);
+    else toast("未识别到清晰语音，请再试一次");
+  };
+  window.__elaraVoiceError = (code) => {
+    const wasCanceled = voiceCancelled;
+    headlessSpeechActive = false;
+    const captured = voicePartialText.trim();
+    if (wasCanceled) { setVoiceBusyUI(false, pendingVoiceForSkydive); return; }
+    if (captured) {
+      setVoiceBusyUI(false, pendingVoiceForSkydive);
+      dispatchVoiceText(captured, pendingVoiceForSkydive);
+      return;
+    }
+    // Seamless fallback to 16kHz WAV recording inside our luminous overlay if SpeechRecognizer unavailable!
+    if (code !== 7 && code !== 6 && window.ElaraVoice?.startWavRecord && window.ElaraVoice.startWavRecord()) {
+      nativeWavActive = true;
+      if ($("voice-pill-lbl")) $("voice-pill-lbl").textContent = "高精录音中";
+      if ($("voice-live-card")) $("voice-live-card").textContent = "正在高保真收音，说完点「说完发送」转写…";
+      startAmbientVoiceWave();
+      return;
+    }
+    setVoiceBusyUI(false, pendingVoiceForSkydive);
+    if (code === 7 || code === 6) toast("没有听到说话声，请靠近麦克风重试");
+    else toast("系统语音引擎暂不可用，请重试或配置 Whisper 渠道", "err");
+  };
+  window.__elaraVoiceResult = window.__elaraVoiceFinal;
 
   async function transcribeViaHostStt(b64, ext, forSkydive) {
-    toast("正在本地离线转写语音…");
+    if ($("voice-pill-lbl")) $("voice-pill-lbl").textContent = "正在转写…";
+    if ($("voice-live-card")) $("voice-live-card").textContent = "正在将语音转为文字…";
     try {
       const r = await api("/api/stt", { method: "POST", body: JSON.stringify({ audio_b64: b64, ext }) });
+      setVoiceBusyUI(false, forSkydive);
       if (r.ok && r.text) {
         dispatchVoiceText(r.text, forSkydive);
       } else {
         toast(r.error || "未能识别到清晰语音", "err");
       }
     } catch {
+      setVoiceBusyUI(false, forSkydive);
       toast("语音转文字服务暂不可用", "err");
     }
   }
 
-  async function startVoiceListen({ forSkydive = false } = {}) {
-    stopTtsAudio();
-    pendingVoiceForSkydive = forSkydive;
-
-    // 1) Stop any active recording and transcribe immediately
+  async function finishOrCancelVoice(cancel = false) {
+    voiceCancelled = Boolean(cancel);
+    if (headlessSpeechActive) {
+      headlessSpeechActive = false;
+      if (cancel) {
+        window.ElaraVoice?.cancelHeadlessSpeech?.();
+        setVoiceBusyUI(false, pendingVoiceForSkydive);
+      } else {
+        window.ElaraVoice?.stopHeadlessSpeech?.();
+        setTimeout(() => {
+          if (state.skyListening) {
+            const p = voicePartialText.trim();
+            setVoiceBusyUI(false, pendingVoiceForSkydive);
+            if (p) dispatchVoiceText(p, pendingVoiceForSkydive);
+          }
+        }, 1200);
+      }
+      return;
+    }
     if (nativeWavActive && window.ElaraVoice?.stopWavRecordBase64) {
       nativeWavActive = false;
-      setVoiceBusyUI(false, forSkydive);
       const b64 = window.ElaraVoice.stopWavRecordBase64();
-      if (!b64) { toast("录音太短，请说话后再点停止"); return; }
-      await transcribeViaHostStt(b64, "wav", forSkydive);
+      if (cancel) { setVoiceBusyUI(false, pendingVoiceForSkydive); return; }
+      if (!b64) { setVoiceBusyUI(false, pendingVoiceForSkydive); toast("录音太短，请说话后再发送"); return; }
+      await transcribeViaHostStt(b64, "wav", pendingVoiceForSkydive);
       return;
     }
     if (webRec && webRec.state === "recording") {
       webRec.stop();
-      setVoiceBusyUI(false, forSkydive);
+      if (cancel) setVoiceBusyUI(false, pendingVoiceForSkydive);
       return;
     }
     if (state.recognizer) {
-      try { state.recognizer.stop(); } catch {}
+      try { if (cancel) state.recognizer.abort(); else state.recognizer.stop(); } catch {}
       state.recognizer = null;
-      setVoiceBusyUI(false, forSkydive);
+      const p = voicePartialText.trim();
+      setVoiceBusyUI(false, pendingVoiceForSkydive);
+      if (!cancel && p) dispatchVoiceText(p, pendingVoiceForSkydive);
+      return;
+    }
+    setVoiceBusyUI(false, pendingVoiceForSkydive);
+  }
+
+  $("btn-voice-cancel")?.addEventListener("click", () => finishOrCancelVoice(true));
+  $("btn-voice-send")?.addEventListener("click", () => finishOrCancelVoice(false));
+
+  async function startVoiceListen({ forSkydive = false, holdMode = false } = {}) {
+    stopTtsAudio();
+    pendingVoiceForSkydive = forSkydive;
+
+    // 1) If already listening, finish and send
+    if (state.skyListening) {
+      await finishOrCancelVoice(false);
       return;
     }
 
-    // 2) Tier 1: Android Native Voice Bridge (works on Xiaomi HyperOS / HarmonyOS / China ROMs!)
+    // 2) Tier 1: Android Native Headless SpeechRecognizer (ZERO ugly system popup!) + Live RMS WAV
     if (window.ElaraVoice) {
       if (!window.ElaraVoice.hasAudioPermission()) {
         window.__elaraAudioPermResult = (granted) => {
           window.__elaraAudioPermResult = null;
-          if (granted) startVoiceListen({ forSkydive });
+          if (granted) startVoiceListen({ forSkydive, holdMode: false });
           else toast("未授予麦克风权限，无法使用语音输入", "err");
         };
         window.ElaraVoice.requestAudioPermission();
         toast("请在弹窗中允许麦克风权限");
         return;
       }
-      if (!window.__ELARA_STANDALONE__ && window.ElaraVoice.startWavRecord) {
-        if (window.ElaraVoice.startWavRecord()) {
-          nativeWavActive = true;
-          setVoiceBusyUI(true, forSkydive, "🎙 正在录音…再次点击发送");
-          toast("正在录音…说完再点一次麦克风发送");
-          return;
-        }
+      if (window.ElaraVoice.hasHeadlessSpeech?.()) {
+        showVoiceOverlay({ holdMode, status: "我在听" });
+        setVoiceBusyUI(true, forSkydive, "我在听…");
+        headlessSpeechActive = true;
+        if (window.ElaraVoice.startHeadlessSpeech()) return;
+        headlessSpeechActive = false;
       }
-      if (window.ElaraVoice.hasSystemSpeechRecognizer?.()) {
-        setVoiceBusyUI(true, forSkydive, "🎙 正在呼出系统语音识别…");
-        if (window.ElaraVoice.startSystemSpeechRecognition()) return;
+      if (window.ElaraVoice.startWavRecord?.()) {
+        showVoiceOverlay({ holdMode, status: "高精收音中" });
+        if ($("voice-live-card")) $("voice-live-card").textContent = "正在高保真收音，说完自动转文字…";
+        setVoiceBusyUI(true, forSkydive, "正在收音…");
+        nativeWavActive = true;
+        if (window.ElaraVoice.startWavRecord()) return;
+        nativeWavActive = false;
         setVoiceBusyUI(false, forSkydive);
       }
-      if (window.__ELARA_STANDALONE__) {
-        toast("当前手机未装系统语音识别引擎，请点键盘语音键说话，或联动电脑启用离线 Whisper 语音", "err");
-        return;
-      }
+      toast("当前设备未开启语音识别引擎，请检查麦克风权限", "err");
+      return;
     }
 
-    // 3) Tier 2: Browser MediaRecorder -> PC Local Offline faster-whisper (/api/stt)
-    if (!window.__ELARA_STANDALONE__ && window.MediaRecorder && navigator.mediaDevices?.getUserMedia) {
+    // 3) Tier 2: Browser MediaRecorder + Live WebAudio RMS -> Offline/Cloud STT
+    if (window.MediaRecorder && navigator.mediaDevices?.getUserMedia) {
       try {
         webRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         webRecChunks = [];
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            webAudioCtx = new AC();
+            const src = webAudioCtx.createMediaStreamSource(webRecStream);
+            webAnalyser = webAudioCtx.createAnalyser();
+            webAnalyser.fftSize = 256;
+            src.connect(webAnalyser);
+            const arr = new Uint8Array(webAnalyser.frequencyBinCount);
+            const pump = () => {
+              if (!webAnalyser || !state.skyListening) return;
+              webAnalyser.getByteTimeDomainData(arr);
+              let sum = 0;
+              for (let i = 0; i < arr.length; i++) { const d = (arr[i] - 128) / 128; sum += d * d; }
+              const rms = Math.sqrt(sum / arr.length);
+              stopAmbientVoiceWave();
+              updateVoiceEq(Math.min(100, Math.round(rms * 320)));
+              webRmsRaf = requestAnimationFrame(pump);
+            };
+            webRmsRaf = requestAnimationFrame(pump);
+          }
+        } catch {}
         const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
           ? "audio/webm;codecs=opus"
           : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "");
         webRec = mime ? new MediaRecorder(webRecStream, { mimeType: mime }) : new MediaRecorder(webRecStream);
         webRec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) webRecChunks.push(ev.data); };
         webRec.onstop = async () => {
+          const canceled = voiceCancelled;
           const stream = webRecStream; webRecStream = null;
           if (stream) stream.getTracks().forEach((t) => t.stop());
           const blob = new Blob(webRecChunks, { type: webRec?.mimeType || "audio/webm" });
           webRec = null; webRecChunks = [];
+          if (canceled || blob.size < 400) { setVoiceBusyUI(false, forSkydive); return; }
           const buf = await blob.arrayBuffer();
           const bytes = new Uint8Array(buf);
           let bin = "";
@@ -222,16 +415,16 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
           }
           await transcribeViaHostStt(btoa(bin), "webm", forSkydive);
         };
+        showVoiceOverlay({ holdMode, status: "我在听" });
+        setVoiceBusyUI(true, forSkydive, "正在收音…");
         webRec.start();
-        setVoiceBusyUI(true, forSkydive, "🎙 正在录音…再次点击发送");
-        toast("正在录音…说完再点一次麦克风发送");
         return;
       } catch {
-        // Fall through to Web Speech API if microphone capture rejected
+        // Fall through to Web Speech API
       }
     }
 
-    // 4) Tier 3: Standard Web Speech API fallback
+    // 4) Tier 3: Standard Web Speech API inside our same Luminous Voice Overlay
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
       toast("当前环境未授予麦克风权限或不支持语音识别", "err");
@@ -242,6 +435,7 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     rec.interimResults = true;
     rec.continuous = forSkydive;
     state.recognizer = rec;
+    showVoiceOverlay({ holdMode, status: "我在听" });
     setVoiceBusyUI(true, forSkydive, "停止语音（说话自动打断）");
     rec.onresult = (ev) => {
       stopTtsAudio();
@@ -251,15 +445,73 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
         if (ev.results[i].isFinal) finalTxt += ev.results[i][0].transcript;
         else interim += ev.results[i][0].transcript;
       }
-      if (interim && forSkydive) $("sky-voice-status").textContent = `听到：${interim}`;
-      if (finalTxt.trim()) dispatchVoiceText(finalTxt.trim(), forSkydive);
+      if (interim) window.__elaraVoicePartial(interim);
+      if (finalTxt.trim()) {
+        voicePartialText = finalTxt.trim();
+        if (!voiceHoldMode) {
+          state.recognizer = null;
+          try { rec.stop(); } catch {}
+          setVoiceBusyUI(false, forSkydive);
+          if (!voiceCancelled) dispatchVoiceText(finalTxt.trim(), forSkydive);
+        }
+      }
     };
     rec.onerror = rec.onend = () => {
-      state.recognizer = null;
-      setVoiceBusyUI(false, forSkydive);
+      if (state.recognizer === rec) {
+        state.recognizer = null;
+        const p = voicePartialText.trim();
+        setVoiceBusyUI(false, forSkydive);
+        if (!voiceCancelled && p) dispatchVoiceText(p, forSkydive);
+      }
     };
     rec.start();
   }
+
+  // Bind Smooth Tap + Hold-to-Speak (Slide-Up-to-Cancel) on Composer Voice Button
+  function bindHoldVoiceButton(btn) {
+    if (!btn || btn.dataset.voiceBound) return;
+    btn.dataset.voiceBound = "1";
+    let holdTimer = null;
+    let isHold = false;
+    let startY = 0;
+    let pointerActive = false;
+
+    btn.addEventListener("pointerdown", (e) => {
+      if (e.button && e.button !== 0) return;
+      pointerActive = true;
+      isHold = false;
+      startY = e.clientY;
+      try { btn.setPointerCapture(e.pointerId); } catch {}
+      holdTimer = setTimeout(() => {
+        if (!pointerActive || state.skyListening) return;
+        isHold = true;
+        startVoiceListen({ forSkydive: false, holdMode: true });
+      }, 240);
+    });
+    btn.addEventListener("pointermove", (e) => {
+      if (!pointerActive || !isHold) return;
+      setVoiceCancelVisual(startY - e.clientY > 56);
+    });
+    const release = () => {
+      if (!pointerActive) return;
+      pointerActive = false;
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (isHold) {
+        const cancel = voiceCancelled;
+        isHold = false;
+        finishOrCancelVoice(cancel);
+      } else {
+        startVoiceListen({ forSkydive: false, holdMode: false });
+      }
+    };
+    btn.addEventListener("pointerup", release);
+    btn.addEventListener("pointercancel", () => {
+      pointerActive = false;
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (isHold) { isHold = false; finishOrCancelVoice(true); }
+    });
+  }
+  bindHoldVoiceButton($("btn-chat-mic"));
 
   async function syncSkydiveStatus() {
     const st = await api("/api/skydive/status");

@@ -11,7 +11,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.16.0";
+  const APP_VER = "0.17.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const RISK_WORDS = ["支付密码", "确认付款", "立即支付", "转账确认", "银行卡密码", "恢复出厂", "格式化手机", "确认卸载"];
@@ -26,18 +26,59 @@
   const nowIso = () => new Date().toISOString().slice(0, 19);
   const uid = (p) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
 
-  // ── CORS-Free Native HTTP Helpers (via Android ElaraNet) ──
-  function nativeGet(url, headers = {}) {
-    if (window.ElaraNet?.httpGetJson) {
-      try {
-        return JSON.parse(window.ElaraNet.httpGetJson(url, JSON.stringify(headers)));
-      } catch {}
+  // ── 100% Non-Blocking CORS-Free Native HTTP Helpers (ZERO UI-thread freeze!) ──
+  const pendingNet = new Map();
+  window.__elaraNetCb = (reqId, rawJson) => {
+    const entry = pendingNet.get(reqId);
+    if (!entry) return;
+    pendingNet.delete(reqId);
+    clearTimeout(entry.timer);
+    try { entry.resolve(JSON.parse(rawJson || "{}")); }
+    catch { entry.resolve({ ok: false, status: 0, error: "JSON parse failed" }); }
+  };
+
+  function nativeGetAsync(url, headers = {}) {
+    if (window.ElaraNet?.httpGetAsync) {
+      return new Promise((resolve) => {
+        const reqId = uid("ng");
+        const timer = setTimeout(() => {
+          pendingNet.delete(reqId);
+          resolve({ ok: false, status: 0, error: "timeout" });
+        }, 22000);
+        pendingNet.set(reqId, { resolve, timer });
+        try { window.ElaraNet.httpGetAsync(reqId, url, JSON.stringify(headers)); }
+        catch (e) { clearTimeout(timer); pendingNet.delete(reqId); resolve({ ok: false, status: 0, error: String(e) }); }
+      });
     }
-    return null;
+    if (window.ElaraNet?.httpGetJson) {
+      try { return Promise.resolve(JSON.parse(window.ElaraNet.httpGetJson(url, JSON.stringify(headers)))); }
+      catch {}
+    }
+    return Promise.resolve(null);
+  }
+
+  function nativePostAsync(url, headers = {}, bodyText = "") {
+    if (window.ElaraNet?.httpPostAsync) {
+      return new Promise((resolve) => {
+        const reqId = uid("np");
+        const timer = setTimeout(() => {
+          pendingNet.delete(reqId);
+          resolve({ ok: false, status: 0, error: "timeout" });
+        }, 45000);
+        pendingNet.set(reqId, { resolve, timer });
+        try { window.ElaraNet.httpPostAsync(reqId, url, JSON.stringify(headers), bodyText); }
+        catch (e) { clearTimeout(timer); pendingNet.delete(reqId); resolve({ ok: false, status: 0, error: String(e) }); }
+      });
+    }
+    if (window.ElaraNet?.httpPostJson) {
+      try { return Promise.resolve(JSON.parse(window.ElaraNet.httpPostJson(url, JSON.stringify(headers), bodyText))); }
+      catch {}
+    }
+    return Promise.resolve(null);
   }
 
   async function universalGetText(url, headers = {}) {
-    const nat = nativeGet(url, headers);
+    const nat = await nativeGetAsync(url, headers);
     if (nat) return nat;
     try {
       const r = await realFetch(url, { headers, cache: "no-store" });
@@ -84,6 +125,7 @@
     ota_manifest_url: FALLBACK_OTA,
     idle_reclaim_minutes: 15,
     max_concurrent_agents: 2,
+    max_tool_steps: 24,
     pairing_token: "standalone",
   }, load("settings", {}));
 
@@ -351,6 +393,92 @@
     {
       type: "function",
       function: {
+        name: "phone_alarm_timer",
+        description: "直接在手机系统时钟设置闹钟(set_alarm: hour 0-23, minute 0-59)或倒计时(set_timer: seconds)。",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["set_alarm", "set_timer"] },
+            hour: { type: "integer" }, minute: { type: "integer" },
+            seconds: { type: "integer" }, message: { type: "string" },
+          },
+          required: ["action"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "phone_media_control",
+        description: "直接向手机当前音乐/媒体播放器发送媒体控制指令（下一首 next / 上一首 previous / 播放暂停 play_pause / 调音量 volume_up/volume_down）。",
+        parameters: {
+          type: "object",
+          properties: {
+            command: { type: "string", enum: ["next", "previous", "play_pause", "play", "pause", "volume_up", "volume_down"] },
+          },
+          required: ["command"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "phone_device_status",
+        description: "获取手机实时电量、充电状态、剩余存储空间、媒体音量与系统版本。",
+        parameters: { type: "object", properties: {} },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "phone_clipboard",
+        description: "读取(get)或写入(set)手机系统剪贴板文本。",
+        parameters: {
+          type: "object",
+          properties: { action: { type: "string", enum: ["get", "set"] }, text: { type: "string" } },
+          required: ["action"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "phone_notify",
+        description: "发送一条手机系统通知提醒用户。",
+        parameters: {
+          type: "object",
+          properties: { title: { type: "string" }, body: { type: "string" } },
+          required: ["body"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "phone_system_panel",
+        description: "打开手机系统控制面板（quick_settings / screen_record 下拉控制中心点录屏 / wifi / bluetooth / volume / display / alarm / accessibility）。",
+        parameters: {
+          type: "object",
+          properties: { panel: { type: "string" } },
+          required: ["panel"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "run_js_sandbox",
+        description: "在手机本地安全沙箱中运行简短 JavaScript 计算表达式/数据处理/日期排程并立即返回结果。",
+        parameters: {
+          type: "object",
+          properties: { code: { type: "string" } },
+          required: ["code"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "memory_remember",
         description: "保存用户偏好或重要结论到手机本地长期记忆 memory.md。",
         parameters: { type: "object", properties: { fact: { type: "string" } }, required: ["fact"] },
@@ -432,6 +560,42 @@
     }
     if (name === "phone_tap_swipe") return execPhoneLocal(args.action || "tap", args).message || "已执行";
     if (name === "phone_input_key") return execPhoneLocal(args.action || "global_key", args).message || "已执行";
+    if (name === "phone_alarm_timer") {
+      if (!window.ElaraDevice) return "当前环境缺少原生设备控制桥。";
+      const raw = args.action === "set_timer"
+        ? window.ElaraDevice.setTimerJson(Number(args.seconds || 60), String(args.message || "ELARA 倒计时"))
+        : window.ElaraDevice.setAlarmJson(Number(args.hour ?? 8), Number(args.minute ?? 0), String(args.message || "ELARA 提醒"));
+      try { return JSON.parse(raw).message || raw; } catch { return raw; }
+    }
+    if (name === "phone_media_control") {
+      if (!window.ElaraDevice?.mediaControlJson) return "当前环境缺少原生媒体控制桥。";
+      try { return JSON.parse(window.ElaraDevice.mediaControlJson(String(args.command || "next"))).message || "已执行"; } catch { return "已执行"; }
+    }
+    if (name === "phone_device_status") {
+      if (!window.ElaraDevice?.getDeviceStatusJson) return JSON.stringify(phoneStatusObj(), null, 2);
+      return window.ElaraDevice.getDeviceStatusJson();
+    }
+    if (name === "phone_clipboard") {
+      if (!window.ElaraDevice?.clipboardJson) return "当前环境缺少剪贴板桥。";
+      return window.ElaraDevice.clipboardJson(String(args.action || "get"), String(args.text || ""));
+    }
+    if (name === "phone_notify") {
+      if (!window.ElaraDevice?.sendNotificationJson) return "当前环境缺少通知桥。";
+      try { return JSON.parse(window.ElaraDevice.sendNotificationJson(String(args.title || "ELARA Omni"), String(args.body || ""))).message || "已发送"; } catch { return "已发送"; }
+    }
+    if (name === "phone_system_panel") {
+      if (!window.ElaraDevice?.openSystemPanelJson) return "当前环境缺少系统面板桥。";
+      try { return JSON.parse(window.ElaraDevice.openSystemPanelJson(String(args.panel || "settings"))).message || "已打开"; } catch { return "已打开"; }
+    }
+    if (name === "run_js_sandbox") {
+      try {
+        const fn = new Function("Math", "Date", "JSON", `"use strict";\n${String(args.code || "")}`);
+        const val = fn(Math, Date, JSON);
+        return typeof val === "string" ? val : JSON.stringify(val ?? "undefined", null, 2);
+      } catch (e) {
+        return `计算执行失败：${e.message || e}`;
+      }
+    }
     return `未知工具：${name}`;
   }
 
@@ -445,8 +609,8 @@
       const hdrs = { "x-api-key": key, "anthropic-version": "2023-06-01" };
       const bodyStr = JSON.stringify({ model: ch.model || "claude-sonnet-4-20250514", max_tokens: 2048, system: sys, messages: rest });
       let d;
-      if (window.ElaraNet?.httpPostJson) {
-        const nr = JSON.parse(window.ElaraNet.httpPostJson(url, JSON.stringify(hdrs), bodyStr));
+      const nr = await nativePostAsync(url, hdrs, bodyStr);
+      if (nr) {
         d = JSON.parse(nr.body || "{}");
         if (!nr.ok || d.error) throw new Error(d.error?.message || nr.error || `HTTP ${nr.status}`);
       } else {
@@ -512,14 +676,11 @@
       }
       return { content: fullText, tool_calls: Array.from(tcMap.values()) };
     } catch (fetchErr) {
-      // Automatic CORS-free fallback via Android native ElaraNet for custom relays without CORS headers!
-      if (signal?.aborted || !window.ElaraNet?.httpPostJson) throw fetchErr;
+      // Automatic non-blocking CORS-free fallback via Android native ElaraNet!
+      if (signal?.aborted) throw fetchErr;
       body.stream = false;
-      const nr = JSON.parse(window.ElaraNet.httpPostJson(
-        url,
-        JSON.stringify({ Authorization: `Bearer ${key}` }),
-        JSON.stringify(body)
-      ));
+      const nr = await nativePostAsync(url, { Authorization: `Bearer ${key}` }, JSON.stringify(body));
+      if (!nr) throw fetchErr;
       let d = {};
       try { d = JSON.parse(nr.body || "{}"); } catch {}
       if (!nr.ok || d.error) throw new Error(d.error?.message || nr.error || fetchErr.message || `HTTP ${nr.status}`);
@@ -552,23 +713,27 @@
     const wire = [
       {
         role: "system",
-        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 全能 AI 助手。你可以自由联网搜索(web_search/fetch_url)、读写手机工作区文件(list_dir/read_file/write_file)、操控用户手机(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)并维护长期记忆(memory_remember)。日常问答请流畅简洁回答。${planNote}${lessonNote}${memNote}`,
+        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 全能 AI 助手（不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅简洁作答。${planNote}${lessonNote}${memNote}`,
       },
       ...list.slice(-14).map((m) => ({ role: m.role, content: m.content })),
     ];
 
+    const maxTurns = Math.max(4, Math.min(200, Number(settings.max_tool_steps || 24)));
+    const recentSigs = [];
     let finalContent = "";
+    let hitCap = true;
     try {
-      for (let round = 0; round < 7; round++) {
+      for (let round = 0; round < maxTurns; round++) {
         let roundText = "";
         const res = await callLlmOnce(ch, wire, {
           tools: FULL_MOBILE_TOOLS,
           signal: ctrl.signal,
-          onText: (d) => { roundText += d; emitSse(convId, { type: "text_delta", delta: d }); },
-          onReason: (d) => emitSse(convId, { type: "reasoning_delta", delta: d }),
+          onText: (d) => { roundText += d; emitSse(convId, { type: "text_delta", conv_id: convId, delta: d }); },
+          onReason: (d) => emitSse(convId, { type: "reasoning_delta", conv_id: convId, delta: d }),
         });
         if (!res.tool_calls || !res.tool_calls.length) {
           finalContent = res.content || roundText || "已完成。";
+          hitCap = false;
           break;
         }
         wire.push({ role: "assistant", content: res.content || "", tool_calls: res.tool_calls });
@@ -576,30 +741,43 @@
           const fname = tc.function?.name || "";
           let fargs = {};
           try { fargs = JSON.parse(tc.function?.arguments || "{}"); } catch {}
-          emitSse(convId, { type: "step_start", badge: fname });
-          const out = await runStandaloneTool(fname, fargs);
+          const sig = `${fname}:${JSON.stringify(fargs)}`;
+          recentSigs.push(sig);
+          emitSse(convId, { type: "step_start", conv_id: convId, badge: fname });
+          let out;
+          if (recentSigs.length >= 3 && recentSigs[recentSigs.length - 1] === recentSigs[recentSigs.length - 2] && recentSigs[recentSigs.length - 2] === recentSigs[recentSigs.length - 3]) {
+            out = "检测到重复调用相同工具与参数，请立即换一种方式或直接总结回答。";
+          } else {
+            out = await runStandaloneTool(fname, fargs);
+          }
+          if (maxTurns >= 4 && round === maxTurns - 2) {
+            out = `${out}\n\n[系统提示：即将到达本轮最大执行步数（${maxTurns} 步），下一步请停止调用工具并直接向用户总结已完成结果。]`;
+          }
           const st = { tool: fname, badge: fname, ok: !String(out).includes("失败") && !String(out).includes("未开启"), output: String(out).slice(0, 360) };
           steps.push(st);
-          emitSse(convId, { type: "step_done", step: st });
+          emitSse(convId, { type: "step_done", conv_id: convId, step: st });
           wire.push({ role: "tool", tool_call_id: tc.id, content: String(out).slice(0, 4200) });
         }
+      }
+      if (hitCap && !finalContent) {
+        finalContent = `❌ 已达当前执行步数上限（${maxTurns} 步），请核对已完成步骤；可在「设置 → 最大执行步数」或点击下方「⚡ 调高步数并继续」。`;
       }
       evoXp += 10; save("xp", evoXp);
       const msg = {
         id: uid("m"), role: "assistant", content: finalContent, steps,
-        meta: { elapsed_ms: Date.now() - t0 }, created_at: nowIso(),
+        meta: { elapsed_ms: Date.now() - t0, goal: userText.slice(0, 200) }, created_at: nowIso(),
       };
       list.push(msg);
       conv.status = "idle"; conv.updated_at = nowIso();
       save("convs", conversations); save("msgs", messagesByConv);
-      emitSse(convId, { type: "done", message: msg });
+      emitSse(convId, { type: "done", conv_id: convId, message: msg });
     } catch (err) {
-      const errTxt = ctrl.signal.aborted ? "已中止本次对话。" : `错误：${err.message || err}`;
-      const msg = { id: uid("m"), role: "assistant", content: errTxt, steps, created_at: nowIso() };
+      const errTxt = ctrl.signal.aborted ? "已中止本次对话。" : `❌ ${err.message || err}`;
+      const msg = { id: uid("m"), role: "assistant", content: errTxt, steps, meta: { goal: userText.slice(0, 200) }, created_at: nowIso() };
       list.push(msg);
       conv.status = "idle"; conv.updated_at = nowIso();
       save("convs", conversations); save("msgs", messagesByConv);
-      emitSse(convId, { type: "error", message: msg });
+      emitSse(convId, { type: "error", conv_id: convId, message: msg });
     } finally {
       runningAborts.delete(convId);
     }
@@ -660,6 +838,7 @@
     sc.last_run_at = nowIso();
     sc._last_ts = Date.now();
     save("convs", conversations); save("msgs", messagesByConv); save("schedules", schedules);
+    try { window.ElaraDevice?.sendNotificationJson?.(`⏰ ${sc.name || "定时任务已触发"}`, String(sc.prompt || "").slice(0, 80)); } catch {}
     runStandaloneChat(conv.id, sc.prompt);
   }
   setInterval(() => {
@@ -860,7 +1039,7 @@
         telemetry: { rounds: Math.floor(msgs.length / 2), elapsed_s: 0, steps: 0, modified_files: 0, tokens_per_sec: 0, context_used: 0, context_max: 128000, context_pct: 1, total_tokens: 0, cache_hit_pct: 0 },
       });
     }
-    if (path.startsWith("/api/conversations/") && path.endsWith("/messages") && method === "POST") {
+    if (path.startsWith("/api/conversations/") && (path.endsWith("/send") || path.endsWith("/messages")) && method === "POST") {
       setTimeout(() => runStandaloneChat(path.split("/")[3], String(body.content || "")), 10);
       return jsonResp({ ok: true });
     }
@@ -922,6 +1101,24 @@
       save("channels", channels);
       return jsonResp({ channels: channels.map(pubChannel) });
     }
+    if (path === "/api/channels/sync" && method === "POST") {
+      return jsonResp({
+        ok: true,
+        api_sync: [
+          { name: "ELARA 手机独立全能引擎", ok: channels.some((c) => c.api_key), detail: channels.some((c) => c.api_key) ? "全功能就绪" : "请填写 API Key" },
+          { name: "Android 原生设备 / 网络 / 文件桥", ok: Boolean(window.ElaraNet && window.ElaraFiles), detail: "16 项手机工具独立运行" },
+        ],
+      });
+    }
+    if (path === "/api/models/select" && method === "POST") {
+      const target = channels.find((c) => c.id === body.channel_id) || activeChannel();
+      if (target && body.model) {
+        target.model = String(body.model).trim();
+        activeChId = target.id;
+        save("channels", channels); save("active_ch", activeChId);
+      }
+      return jsonResp({ ok: true, channels: channels.map(pubChannel), active_channel_id: activeChId });
+    }
     if (path === "/api/channels/activate" && method === "POST") {
       activeChId = body.id || activeChId; save("active_ch", activeChId);
       return jsonResp({ ok: true, active_channel_id: activeChId });
@@ -952,9 +1149,23 @@
       return jsonResp({ ok: true, channel: pubChannel(next), channels: channels.map(pubChannel), agents: buildAgentsList() });
     }
     if (path === "/api/agents/capabilities") {
-      return jsonResp({ suites: { "files-v1": { title: "文件定位", desc: "手机端直接体验实测" } }, members: [], policy_comparison: [], recommendations: [] });
+      if (method === "POST") {
+        const ch = activeChannel();
+        const t0 = Date.now();
+        try {
+          const out = await callLlmOnce(ch, [{ role: "user", content: "请只回复数字 42，用于验证手机端推理连通与速度。" }]);
+          const ok = String(out.content || "").includes("42");
+          return jsonResp({ ok: true, result: { passed: ok, score: ok ? 100 : 40, elapsed_ms: Date.now() - t0, summary: ok ? "手机端独立引擎实测通过" : "响应不匹配" } });
+        } catch (e) {
+          return jsonResp({ ok: false, error: e.message || String(e) });
+        }
+      }
+      return jsonResp({ suites: { "files-v1": { title: "手机独立速测", desc: "不连电脑直接在手机验证当前模型推理速度与准确率" } }, members: [], policy_comparison: [], recommendations: [] });
     }
     if (path === "/api/settings" && method === "POST") {
+      if ("max_tool_steps" in body) {
+        body.max_tool_steps = Math.max(4, Math.min(200, parseInt(body.max_tool_steps, 10) || 24));
+      }
       Object.assign(settings, body); save("settings", settings);
       return jsonResp({ settings });
     }
@@ -986,14 +1197,29 @@
     }
     if (path === "/api/hive/recipes" && method === "GET") return jsonResp({ recipes: hiveRecipes, lessons });
     if (path === "/api/hive/recipes" && method === "POST") {
-      const rec = { id: uid("rc"), name: body.name || "协作技能", instructions: body.instructions || "", version: 1, created_at: nowIso() };
+      const rec = { id: uid("rc"), name: body.name || "协作技能", method: body.method || body.instructions || "", version: 1, uses: 1, passed: 1, created_at: nowIso() };
       hiveRecipes.unshift(rec); save("hive_recipes", hiveRecipes);
       return jsonResp({ ok: true, recipe: rec });
     }
+    if (path.startsWith("/api/hive/recipes/") && method === "DELETE") {
+      const rid = path.split("/").pop();
+      hiveRecipes = hiveRecipes.filter((r) => r.id !== rid); save("hive_recipes", hiveRecipes);
+      return jsonResp({ ok: true });
+    }
     if (path === "/api/hive/project-presets") return jsonResp({ presets: [] });
     if (path === "/api/hive/workrooms") return jsonResp({ count: 0, total_bytes: 0, items: [] });
-    if (path === "/api/hive/start" && method === "POST") return jsonResp(await runStandaloneHive(body));
+    if ((path === "/api/hive/start" || path === "/api/hive/run") && method === "POST") return jsonResp(await runStandaloneHive(body));
     if (path === "/api/evolution") return jsonResp({ stats: evoStats(), skills, lessons, traces: [], memory: memoryText });
+    if (path === "/api/evolution/crystallize" && method === "POST") {
+      const sk = { id: uid("sk"), name: body.name || "实战技能", description: body.description || String(body.goal || "").slice(0, 80), prompt_template: body.goal || "", level: 1 };
+      skills.unshift(sk); evoXp += 45; save("skills", skills); save("xp", evoXp);
+      return jsonResp({ ok: true, skill: sk, skills, evolution: evoStats() });
+    }
+    if (path === "/api/evolution/reflect" && method === "POST") {
+      const ls = { id: uid("ls"), lesson: String(body.feedback || body.lesson || "").trim(), goal: String(body.goal || "对话纠偏"), created_at: nowIso() };
+      if (ls.lesson) { lessons.unshift(ls); evoXp += 15; save("lessons", lessons); save("xp", evoXp); }
+      return jsonResp({ ok: true, lessons, evolution: evoStats() });
+    }
     if (path === "/api/memory" && method === "POST") { memoryText = String(body.content || ""); save("memory", memoryText); return jsonResp({ ok: true }); }
     if (path === "/api/skills" && method === "POST") {
       const sk = { id: uid("sk"), name: body.name || "新技能", description: body.description || "", prompt_template: body.prompt_template || "", level: 1 };
@@ -1103,7 +1329,41 @@
     }
     if (path === "/api/version/check") return jsonResp(await checkStandaloneVersion());
     if (path === "/api/apk/status") return jsonResp({ cached: false, host_version: APP_VER, download_page_url: "", direct_apk_url: "" });
-    if (path === "/api/skydive/status") return jsonResp({ watching: false, screen_w: 1080, screen_h: 2400, open_windows: [] });
+    if (path === "/api/skydive/status") return jsonResp({ watching: false, screen_w: 1080, screen_h: 2400, open_windows: [], window_title: "Android 手机独立模式" });
+    if (path === "/api/skydive/watch" || path === "/api/skydive/interval") return jsonResp({ ok: true, watching: false });
+    if (path === "/api/skydive/interrupt") { phoneStopUntil = Date.now() + 2500; return jsonResp({ ok: true, message: "已紧急中止手机操控" }); }
+    if (path === "/api/media/status") return jsonResp({ ok: true, comfyui_online: false, detail: "手机独立模式：可直接在对话中调用多模态/联网功能，或可选联动电脑 ComfyUI 8188" });
+    if (path === "/api/stt" && method === "POST") {
+      // Try 1: Paired PC offline faster-whisper if configured & reachable
+      const pc = savedPcHost();
+      if (pc?.origin) {
+        try {
+          const hdrs = { "Content-Type": "application/json" };
+          if (pc.token) hdrs["X-Elara-Token"] = pc.token;
+          const r = await realFetch(`${pc.origin}/api/stt`, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
+          if (r.ok) return jsonResp(await r.json());
+        } catch {}
+      }
+      // Try 2: Standalone Cloud Whisper-compatible STT (SiliconFlow / OpenAI / Groq channel!)
+      const sttCh = channels.find((c) => c.api_key && /(siliconflow|openai|groq)/i.test(c.base_url || ""));
+      if (sttCh && body.audio_b64) {
+        try {
+          const blob = b64ToBlob(body.audio_b64, "audio/wav");
+          const fd = new FormData();
+          fd.append("file", blob, `voice.${body.ext || "wav"}`);
+          fd.append("model", /siliconflow/i.test(sttCh.base_url) ? "FunAudioLLM/SenseVoiceSmall" : "whisper-1");
+          fd.append("language", "zh");
+          const r = await realFetch(`${sttCh.base_url.replace(/\/+$/, "")}/audio/transcriptions`, {
+            method: "POST", headers: { Authorization: `Bearer ${sttCh.api_key.trim()}` }, body: fd,
+          });
+          if (r.ok) {
+            const d = await r.json();
+            if (d.text) return jsonResp({ ok: true, text: String(d.text).trim() });
+          }
+        } catch {}
+      }
+      return jsonResp({ ok: false, error: "手机未检测到系统无弹窗语音服务；可在「模型中心」配置硅基流动/OpenAI Key 启用云端独立语音转文字" });
+    }
     if (path === "/api/devhub/summary") return jsonResp({ available: false });
     if (path === "/api/account") return jsonResp({ signed_in: false, refreshing: false, balance_text: "手机独立模式", models: [] });
     if (path === "/api/tts" && method === "POST") {

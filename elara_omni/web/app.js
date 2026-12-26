@@ -317,7 +317,7 @@
       $("btn-top-action").title = "刷新";
     }
     closeOverlays();
-    if (name === "home") station.home(); else station.stats();
+    if (name === "home") station.home();
     if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "apihub") renderApiHubPage();
@@ -387,8 +387,9 @@
       : `${mName} · ${eff} · ${rTag}`;
     if ($("active-ch-tag") && c) $("active-ch-tag").textContent = mName;
     if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${mName} (${rTag})`;
-    if ($("insp-model-val")) $("insp-model-val").textContent = mName;
+    if ($("insp-model-val") && c) $("insp-model-val").textContent = mName;
     if ($("insp-effort-val")) $("insp-effort-val").textContent = eff;
+    if ($("insp-steps-val")) $("insp-steps-val").textContent = `${Number(s.max_tool_steps || 24)} 步`;
     $("btn-toggle-plan").classList.toggle("on", Boolean(s.plan_mode));
     if ($("insp-plan-chk")) $("insp-plan-chk").checked = Boolean(s.plan_mode);
     updateRouteUI();
@@ -617,7 +618,25 @@
     }
     if (window.ElaraSystemBars && !state._otaCheckedOnce) {
       state._otaCheckedOnce = true;
-      setTimeout(() => checkAndPromptOta({ silent: true }), 1800);
+      setTimeout(() => checkAndPromptOta({ silent: true }), 3800);
+    }
+    if (window.__ELARA_STANDALONE__) {
+      const mobileStarters = [
+        { p: "帮我规划今天接下来的日程，并帮我设一个 30 分钟后的系统闹钟提醒", t: "规划日程 & 设闹钟", s: "直接调用手机系统时钟设提醒" },
+        { p: "打开手机音乐播放并帮我切换下一首歌", t: "切歌 & 操控手机", s: "原生媒体键切歌或无障碍点控应用" },
+        { p: "联网搜索今天最重要的 AI 与开源科技前沿动态，给我 5 条精简要点", t: "全网热点速报", s: "手机直连全网实时检索（无需电脑）" },
+        { p: "帮我体检一下我这台手机当前的电量、剩余存储空间和系统状态", t: "手机状态体检", s: "读取电量、存储、音量与无障碍状态" },
+      ];
+      document.querySelectorAll("#empty-hero .starter-card").forEach((card, i) => {
+        const it = mobileStarters[i];
+        if (!it) return;
+        card.dataset.prompt = it.p;
+        const tt = card.querySelector(".starter-title");
+        const ss = card.querySelector(".starter-sub");
+        if (tt) tt.textContent = it.t;
+        if (ss) ss.textContent = it.s;
+      });
+      if ($("composer-input")) $("composer-input").placeholder = "问我任何问题，或让我设闹钟、切歌、搜全网、控手机…";
     }
 
     const defA = state.boot.agents.find((x) => x.id === state.boot.settings.default_agent && isHealthy(x));
@@ -729,10 +748,14 @@
 
     const ws = (conv?.workspace || s.default_workspace || "workspace").split(/[\\/]/).filter(Boolean).pop() || "workspace";
     $("insp-ws-val").textContent = ws;
+    if ($("insp-steps-val")) $("insp-steps-val").textContent = `${Number(s.max_tool_steps || 24)} 步`;
     $("insp-perm-sel").value = s.permission_mode || "confirm_writes";
     $("insp-plan-chk").checked = Boolean(s.plan_mode);
     $("insp-preset-sel").value = s.agent_preset || "standard";
-    enhanceSelects($("inspector-pane"));
+    const inspEl = $("inspector-pane");
+    if (inspEl && !inspEl.classList.contains("hidden") && (isWide() || inspEl.classList.contains("mobile-open"))) {
+      enhanceSelects(inspEl);
+    }
     updateEngineBadges();
   }
 
@@ -821,6 +844,18 @@
     );
   }
 
+  const msgHtmlCache = new Map();
+  const convMsgsCache = new Map();
+
+  function renderMdCached(m) {
+    const key = `${m.id || ""}:${String(m.content || "").length}:${String(m.content || "").slice(0, 24)}`;
+    if (msgHtmlCache.has(key)) return msgHtmlCache.get(key);
+    const out = renderMd(m.content);
+    if (msgHtmlCache.size > 260) msgHtmlCache.clear();
+    msgHtmlCache.set(key, out);
+    return out;
+  }
+
   function renderCommittedMessages() {
     const list = $("messages-committed");
     const hasAny = state.messages.length > 0 || Boolean(state.streamText || state.streamReasoning || state.streamSteps.length);
@@ -843,6 +878,7 @@
       if (m.role === "user") {
         bubble = `<div class="msg-bubble">${esc(m.content)}</div>`;
       } else if (isErrorContent(m.content)) {
+        const isStepLimit = m.content.includes("轮次上限") || m.content.includes("步数上限");
         const isAuthErr = (
           m.content.includes("尚未认证") ||
           m.content.includes("MISSING_CREDENTIAL") ||
@@ -850,20 +886,23 @@
           m.content.includes("Please run /login") ||
           m.content.includes("ACCOUNT_SIGN_IN_REQUIRED")
         );
-        const headline = isAuthErr ? "当前引擎尚未完成登录或认证" : "本次执行遇到异常";
+        const headline = isStepLimit
+          ? "已达当前执行步数上限"
+          : (isAuthErr ? "当前引擎尚未完成登录或认证" : "本次执行遇到异常");
         bubble = `
           <div class="err-recovery-card">
             <div class="err-recovery-head">${headline}</div>
             <div class="err-recovery-detail">${esc(m.content.slice(0, 600))}</div>
             <div class="err-recovery-actions">
+              ${isStepLimit ? '<button class="act-pill primary" style="height:28px;font-size:12px;" data-bump-steps="1">⚡ 调高步数并继续</button><button class="act-pill soft" style="height:28px;font-size:12px;" data-open-steps="1">⚙ 调整步数上限</button>' : ""}
               ${isAuthErr ? `<button class="act-pill primary" style="height:28px;font-size:12px;" data-auth-agent="1">去登录 / 配置认证</button>` : ""}
-              <button class="act-pill ${isAuthErr ? "soft" : "primary"}" style="height:28px;font-size:12px;" data-retry-msg="${idx}">一键重试</button>
+              <button class="act-pill ${isAuthErr || isStepLimit ? "neutral" : "primary"}" style="height:28px;font-size:12px;" data-retry-msg="${idx}">一键重试</button>
               <button class="act-pill soft" style="height:28px;font-size:12px;" data-switch-elara="${idx}">切回 ELARA Omni</button>
-              <button class="act-pill neutral" style="height:28px;font-size:12px;" data-open-apihub="1">打开 API 中心</button>
+              ${isStepLimit ? "" : '<button class="act-pill neutral" style="height:28px;font-size:12px;" data-open-apihub="1">打开 API 中心</button>'}
             </div>
           </div>`;
       } else {
-        bubble = `<div class="msg-bubble">${renderMd(m.content)}</div>`;
+        bubble = `<div class="msg-bubble">${renderMdCached(m)}</div>`;
       }
       const tools = m.role === "assistant"
         ? `<div class="msg-tools">
@@ -901,6 +940,18 @@
     });
     list.querySelectorAll("[data-open-apihub]").forEach((b) => {
       b.onclick = () => setView("apihub");
+    });
+    list.querySelectorAll("[data-open-steps]").forEach((b) => {
+      b.onclick = () => openModelSheet();
+    });
+    list.querySelectorAll("[data-bump-steps]").forEach((b) => {
+      b.onclick = async () => {
+        const cur = Number(state.boot?.settings?.max_tool_steps || 24);
+        const nxt = Math.min(200, Math.max(cur + 24, 48));
+        await saveSetting({ max_tool_steps: nxt });
+        toast(`已将单次最大执行步数调高至 ${nxt} 步，正在继续执行…`, "ok");
+        sendPrompt("请接着刚才的进度继续完成剩余步骤，不要重复已完成的操作。");
+      };
     });
     list.querySelectorAll("[data-auth-agent]").forEach((b) => {
       b.onclick = () => {
@@ -1024,9 +1075,18 @@
     state.activeConvId = convId;
     state.streamText = ""; state.streamSteps = [];
     paintStreamSlot();
+    // Instant optimistic paint from in-memory cache (zero Home->Chat stutter!)
+    const cached = convMsgsCache.get(convId);
+    if (cached) {
+      state.activeConv = cached.conversation || state.activeConv;
+      state.messages = cached.messages || [];
+      renderCommittedMessages();
+    }
     const data = await api(`/api/conversations/${convId}/messages`);
+    if (state.activeConvId !== convId) return;
+    convMsgsCache.set(convId, data);
     state.activeConv = data.conversation || null;
-    station.stats();
+    if ($("st-title")) $("st-title").textContent = (state.activeConv?.title || "新对话").slice(0, 48);
     state.messages = data.messages || [];
     state.artifacts = data.artifacts || [];
     state.pendingApprovals = data.pending_approvals || [];
@@ -1041,7 +1101,7 @@
     renderCommittedMessages();
     renderApprovals();
     renderInspectorSession();
-    if (reconnect) connectStream(convId);
+    if (reconnect) requestAnimationFrame(() => { if (state.activeConvId === convId) connectStream(convId); });
   }
 
   function renderApprovals() {
@@ -1196,6 +1256,10 @@
     const curEff = state.boot?.settings?.thinking_effort || "high";
     document.querySelectorAll("#effort-bar .effort-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.effort === curEff);
+    });
+    const curSteps = Number(state.boot?.settings?.max_tool_steps || 24);
+    document.querySelectorAll("#steps-bar .effort-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.steps) === curSteps);
     });
 
     const curCh = (state.boot?.channels || []).find((c) => c.id === state.selectedChannelId);
@@ -1520,6 +1584,15 @@
     refreshApkRelayCard().catch(() => {});
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
+    if ($("set-max-steps")) {
+      const ms = String(Number(s.max_tool_steps || 24));
+      if (![...$("set-max-steps").options].some((o) => o.value === ms)) {
+        const opt = document.createElement("option");
+        opt.value = ms; opt.textContent = `${ms} 步 · 自定义`;
+        $("set-max-steps").appendChild(opt);
+      }
+      $("set-max-steps").value = ms;
+    }
     $("set-preset").value = s.agent_preset || "standard";
     $("set-cua").checked = Boolean(s.computer_control_enabled);
     $("set-web").checked = Boolean(s.web_search_enabled);
@@ -1624,6 +1697,15 @@
       toast(`思考深度：${EFFORT_LABELS[b.dataset.effort]}`);
     };
   });
+  document.querySelectorAll("#steps-bar .effort-btn").forEach((b) => {
+    b.onclick = async () => {
+      const steps = Math.max(4, Math.min(200, Number(b.dataset.steps || 24)));
+      document.querySelectorAll("#steps-bar .effort-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      await saveSetting({ max_tool_steps: steps });
+      toast(`单次最大执行步数已设为 ${steps} 步`, "ok");
+    };
+  });
   $("btn-sheet-refresh-models").onclick = async () => {
     $("btn-sheet-refresh-models").textContent = "刷新中…";
     state.boot.account = await api("/api/account?refresh=1");
@@ -1722,6 +1804,18 @@
     await saveSetting({ thinking_effort: nxt });
     toast(`思考深度：${EFFORT_LABELS[nxt]}`);
   };
+  $("insp-row-steps")?.addEventListener("click", async () => {
+    const cur = Number(state.boot?.settings?.max_tool_steps || 24);
+    const val = await openDialog({
+      title: "设置最大执行步数",
+      body: "单次对话允许连续调用工具的最大轮次（建议 24–80，支持 4–200）：",
+      input: true, defaultValue: String(cur), placeholder: "如 48", confirmText: "保存",
+    });
+    if (!val) return;
+    const n = Math.max(4, Math.min(200, parseInt(val, 10) || cur));
+    await saveSetting({ max_tool_steps: n });
+    toast(`最大执行步数已设为 ${n} 步`, "ok");
+  });
   $("insp-perm-sel").onchange = (e) => { saveSetting({ permission_mode: e.target.value }); toast("权限策略已更新"); };
   $("insp-plan-chk").onchange = (e) => { saveSetting({ plan_mode: e.target.checked }); toast(e.target.checked ? "已开启计划模式" : "已关闭计划模式"); };
   $("insp-preset-sel").onchange = (e) => { saveSetting({ agent_preset: e.target.value }); toast("Agent 预设已更新"); };
@@ -1871,7 +1965,7 @@
     saveSetting({ plan_mode: nxt });
     toast(nxt ? "已开启计划模式" : "已关闭计划模式");
   };
-  $("btn-chat-mic").onclick = () => startVoiceListen({ forSkydive: false });
+  // Composer voice button supports tap + hold-to-speak (bound inside skydive.js)
   $("btn-sky-mic").onclick = () => startVoiceListen({ forSkydive: true });
   $("btn-sky-watch").onclick = async () => {
     const st = await api("/api/skydive/watch", { method: "POST", body: JSON.stringify({ enabled: !state.skyWatching }) });
@@ -1944,6 +2038,8 @@
       }
     };
     sendHb();
+    // In standalone phone mode, skip remote PC polling loop to keep CPU & UI 100% idle/smooth!
+    if (window.__ELARA_STANDALONE__) return;
     setInterval(sendHb, 6000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) sendHb(); });
     const pollLoop = async () => {
@@ -2021,6 +2117,13 @@
   $("set-idle-min").onchange = (e) => saveSetting({ idle_reclaim_minutes: Number(e.target.value) });
   $("set-max-agents").onchange = (e) => saveSetting({ max_concurrent_agents: Number(e.target.value) });
   $("set-perm").onchange = (e) => saveSetting({ permission_mode: e.target.value });
+  if ($("set-max-steps")) {
+    $("set-max-steps").onchange = (e) => {
+      const n = Math.max(4, Math.min(200, Number(e.target.value) || 24));
+      saveSetting({ max_tool_steps: n });
+      toast(`单次最大执行步数已设为 ${n} 步`, "ok");
+    };
+  }
   $("set-preset").onchange = (e) => saveSetting({ agent_preset: e.target.value });
   $("btn-filter-agent").onclick = (ev) => {
     ev.stopPropagation();
@@ -2257,31 +2360,41 @@
     }
   }
 
+  function renderDiscoveredLanHosts(list, manual) {
+    if (!list.length) {
+      if (manual && $("hl-status")) $("hl-status").textContent = "未发现同 Wi-Fi 电脑主机，请确认电脑已运行 ELARA Omni。";
+      return;
+    }
+    $("hl-lan-card")?.classList.remove("hidden");
+    const box = $("hl-lan-list");
+    box.innerHTML = "";
+    for (const h of list) {
+      const r = document.createElement("div");
+      r.className = "group-row no-ico";
+      r.innerHTML = `<div class="row-body"><div class="row-title">${esc(h.host || "Windows 主机")} · v${esc(h.version || "")}</div><div class="row-sub">${esc(h.lan_url)}</div></div><button class="act-pill primary">一键直连</button>`;
+      r.querySelector("button").onclick = () => connectPcHostUrl(h.lan_url, h.host || "Windows 主机");
+      box.appendChild(r);
+    }
+    if (manual && $("hl-status")) $("hl-status").textContent = `✓ 发现 ${list.length} 台电脑主机，点「一键直连」免输登录！`;
+  }
+
   function scanLanHostsInSheet({ manual = false } = {}) {
-    if (!window.ElaraSystemBars?.discoverLanHostsJson) {
+    if (!window.ElaraSystemBars?.discoverLanHostsAsync && !window.ElaraSystemBars?.discoverLanHostsJson) {
       if (manual && $("hl-status")) $("hl-status").textContent = "请在 Android App 中使用局域网自动发现。";
       return;
     }
     if (manual && $("hl-status")) $("hl-status").textContent = "📡 正在扫描同 Wi-Fi 下的电脑主机…";
+    if (window.ElaraSystemBars.discoverLanHostsAsync) {
+      const rid = `lan_${Date.now()}`;
+      window.__elaraLanCb = (id, raw) => {
+        if (id !== rid) return;
+        try { renderDiscoveredLanHosts(JSON.parse(raw || "[]"), manual); } catch {}
+      };
+      window.ElaraSystemBars.discoverLanHostsAsync(rid);
+      return;
+    }
     setTimeout(() => {
-      try {
-        const list = JSON.parse(window.ElaraSystemBars.discoverLanHostsJson() || "[]");
-        if (!list.length) {
-          if (manual && $("hl-status")) $("hl-status").textContent = "未发现同 Wi-Fi 电脑主机，请确认电脑已运行 ELARA Omni。";
-          return;
-        }
-        $("hl-lan-card")?.classList.remove("hidden");
-        const box = $("hl-lan-list");
-        box.innerHTML = "";
-        for (const h of list) {
-          const r = document.createElement("div");
-          r.className = "group-row no-ico";
-          r.innerHTML = `<div class="row-body"><div class="row-title">${esc(h.host || "Windows 主机")} · v${esc(h.version || "")}</div><div class="row-sub">${esc(h.lan_url)}</div></div><button class="act-pill primary">一键直连</button>`;
-          r.querySelector("button").onclick = () => connectPcHostUrl(h.lan_url, h.host || "Windows 主机");
-          box.appendChild(r);
-        }
-        if (manual && $("hl-status")) $("hl-status").textContent = `✓ 发现 ${list.length} 台电脑主机，点「一键直连」免输登录！`;
-      } catch {}
+      try { renderDiscoveredLanHosts(JSON.parse(window.ElaraSystemBars.discoverLanHostsJson() || "[]"), manual); } catch {}
     }, 60);
   }
 

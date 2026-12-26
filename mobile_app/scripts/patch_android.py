@@ -331,22 +331,36 @@ public class ElaraAccessibilityService extends AccessibilityService {
 MAIN_ACTIVITY_JAVA = """package ai.elara.omni;
 
 import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.StatFs;
+import android.os.SystemClock;
+import android.provider.AlarmClock;
 import android.provider.Settings;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -354,6 +368,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
@@ -384,6 +399,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -392,7 +409,9 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_AUDIO = 1002;
     private static final int REQ_SPEECH = 1003;
     private static final int DISCOVERY_PORT = 8769;
+    private static final String NOTIF_CHANNEL_ID = "elara_omni_alerts";
 
+    private final ExecutorService bgPool = Executors.newCachedThreadPool();
     private volatile int insetTopDp = 0;
     private volatile int insetBottomDp = 0;
     private volatile boolean darkTheme = false;
@@ -401,6 +420,8 @@ public class MainActivity extends BridgeActivity {
 
     private TextToSpeech ttsEngine = null;
     private volatile boolean ttsReady = false;
+    private SpeechRecognizer speechRecognizer = null;
+    private volatile long lastRmsPushMs = 0L;
 
     private final Object recLock = new Object();
     private volatile boolean recordingWav = false;
@@ -434,6 +455,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         stopWavRecordingInternal();
+        destroySpeechRecognizer();
+        bgPool.shutdownNow();
         if (ttsEngine != null) {
             try {
                 ttsEngine.stop();
@@ -443,6 +466,19 @@ public class MainActivity extends BridgeActivity {
             ttsEngine = null;
         }
         super.onDestroy();
+    }
+
+    private void destroySpeechRecognizer() {
+        runOnUiThread(() -> {
+            if (speechRecognizer != null) {
+                try {
+                    speechRecognizer.cancel();
+                    speechRecognizer.destroy();
+                } catch (Exception ignored) {
+                }
+                speechRecognizer = null;
+            }
+        });
     }
 
     private void initNativeTts() {
@@ -567,6 +603,7 @@ public class MainActivity extends BridgeActivity {
             wv.addJavascriptInterface(new NativeVoiceBridge(), "ElaraVoice");
             wv.addJavascriptInterface(new NativeNetBridge(), "ElaraNet");
             wv.addJavascriptInterface(new NativeFilesBridge(), "ElaraFiles");
+            wv.addJavascriptInterface(new DeviceControlBridge(), "ElaraDevice");
             wv.setDownloadListener((url, ua, cd, mime, len) -> {
                 if (url == null || url.isEmpty()) {
                     return;
@@ -817,6 +854,33 @@ public class MainActivity extends BridgeActivity {
     }
 
     private final class NativeNetBridge {
+        @JavascriptInterface
+        public void httpGetAsync(
+                final String reqId, final String rawUrl, final String headersJson
+        ) {
+            bgPool.execute(() -> {
+                String out = httpGetJson(rawUrl, headersJson);
+                evalJs("if(window.__elaraNetCb)window.__elaraNetCb("
+                        + JSONObject.quote(reqId) + ","
+                        + JSONObject.quote(out) + ");");
+            });
+        }
+
+        @JavascriptInterface
+        public void httpPostAsync(
+                final String reqId,
+                final String rawUrl,
+                final String headersJson,
+                final String bodyText
+        ) {
+            bgPool.execute(() -> {
+                String out = httpPostJson(rawUrl, headersJson, bodyText);
+                evalJs("if(window.__elaraNetCb)window.__elaraNetCb("
+                        + JSONObject.quote(reqId) + ","
+                        + JSONObject.quote(out) + ");");
+            });
+        }
+
         @JavascriptInterface
         public String httpGetJson(String rawUrl, String headersJson) {
             JSONObject res = new JSONObject();
@@ -1159,28 +1223,142 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
-        public boolean startSystemSpeechRecognition() {
+        public boolean hasHeadlessSpeech() {
+            try {
+                return SpeechRecognizer.isRecognitionAvailable(MainActivity.this);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean startHeadlessSpeech() {
             if (!hasAudioPermission()) {
                 requestAudioPermission();
                 return false;
             }
-            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            );
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "请对 ELARA 说话…");
-            if (intent.resolveActivity(getPackageManager()) == null) {
+            if (!hasHeadlessSpeech()) {
                 return false;
             }
             runOnUiThread(() -> {
                 try {
-                    startActivityForResult(intent, REQ_SPEECH);
-                } catch (Exception ignored) {
+                    if (speechRecognizer != null) {
+                        try {
+                            speechRecognizer.cancel();
+                            speechRecognizer.destroy();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+                    speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                        @Override
+                        public void onReadyForSpeech(Bundle params) {
+                            evalJs("if(window.__elaraVoiceReady)window.__elaraVoiceReady();");
+                        }
+
+                        @Override
+                        public void onBeginningOfSpeech() {
+                        }
+
+                        @Override
+                        public void onRmsChanged(float rmsdB) {
+                            long now = System.currentTimeMillis();
+                            if (now - lastRmsPushMs < 45L) {
+                                return;
+                            }
+                            lastRmsPushMs = now;
+                            int lvl = Math.max(0, Math.min(100, Math.round((rmsdB + 2f) * 8.5f)));
+                            evalJs("if(window.__elaraVoiceRms)"
+                                    + "window.__elaraVoiceRms(" + lvl + ");");
+                        }
+
+                        @Override
+                        public void onBufferReceived(byte[] buffer) {
+                        }
+
+                        @Override
+                        public void onEndOfSpeech() {
+                        }
+
+                        @Override
+                        public void onError(int error) {
+                            evalJs("if(window.__elaraVoiceError)window.__elaraVoiceError("
+                                    + error + ");");
+                        }
+
+                        @Override
+                        public void onResults(Bundle results) {
+                            String txt = "";
+                            if (results != null) {
+                                ArrayList<String> list = results.getStringArrayList(
+                                        SpeechRecognizer.RESULTS_RECOGNITION
+                                );
+                                if (list != null && !list.isEmpty() && list.get(0) != null) {
+                                    txt = list.get(0).trim();
+                                }
+                            }
+                            evalJs("if(window.__elaraVoiceFinal)window.__elaraVoiceFinal("
+                                    + JSONObject.quote(txt) + ");");
+                        }
+
+                        @Override
+                        public void onPartialResults(Bundle partialResults) {
+                            if (partialResults == null) {
+                                return;
+                            }
+                            ArrayList<String> list = partialResults.getStringArrayList(
+                                    SpeechRecognizer.RESULTS_RECOGNITION
+                            );
+                            if (list != null && !list.isEmpty() && list.get(0) != null) {
+                                String part = list.get(0).trim();
+                                if (!part.isEmpty()) {
+                                    evalJs("if(window.__elaraVoicePartial)"
+                                            + "window.__elaraVoicePartial("
+                                            + JSONObject.quote(part) + ");");
+                                }
+                            }
+                        }
+
+                        @Override
+                        public void onEvent(int eventType, Bundle params) {
+                        }
+                    });
+                    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    intent.putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    );
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+                    intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                    intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+                    speechRecognizer.startListening(intent);
+                } catch (Exception e) {
+                    evalJs("if(window.__elaraVoiceError)window.__elaraVoiceError(-1);");
                 }
             });
             return true;
+        }
+
+        @JavascriptInterface
+        public void stopHeadlessSpeech() {
+            runOnUiThread(() -> {
+                if (speechRecognizer != null) {
+                    try {
+                        speechRecognizer.stopListening();
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelHeadlessSpeech() {
+            destroySpeechRecognizer();
+        }
+
+        @JavascriptInterface
+        public boolean startSystemSpeechRecognition() {
+            return startHeadlessSpeech();
         }
 
         @JavascriptInterface
@@ -1223,6 +1401,25 @@ public class MainActivity extends BridgeActivity {
                             int n = ar.read(chunk, 0, chunk.length);
                             if (n > 0) {
                                 out.write(chunk, 0, n);
+                                long now = System.currentTimeMillis();
+                                if (now - lastRmsPushMs >= 55L) {
+                                    lastRmsPushMs = now;
+                                    long sum = 0L;
+                                    int samples = n / 2;
+                                    for (int i = 0; i + 1 < n; i += 2) {
+                                        short s = (short) (
+                                                (chunk[i] & 0xFF) | (chunk[i + 1] << 8)
+                                        );
+                                        sum += (long) s * s;
+                                    }
+                                    double rms = samples > 0
+                                            ? Math.sqrt(sum / (double) samples) : 0.0;
+                                    int lvl = Math.max(
+                                            0, Math.min(100, (int) Math.round(rms / 95.0))
+                                    );
+                                    evalJs("if(window.__elaraVoiceRms)"
+                                            + "window.__elaraVoiceRms(" + lvl + ");");
+                                }
                             }
                         }
                     });
@@ -1345,6 +1542,16 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void discoverLanHostsAsync(final String reqId) {
+            bgPool.execute(() -> {
+                String out = discoverLanHostsJson();
+                evalJs("if(window.__elaraLanCb)window.__elaraLanCb("
+                        + JSONObject.quote(reqId) + ","
+                        + JSONObject.quote(out) + ");");
+            });
+        }
+
+        @JavascriptInterface
         public String discoverLanHostsJson() {
             JSONArray found = new JSONArray();
             Set<String> seen = new HashSet<>();
@@ -1399,6 +1606,312 @@ public class MainActivity extends BridgeActivity {
                 }
             }
             return found.toString();
+        }
+    }
+
+    private final class DeviceControlBridge {
+        @JavascriptInterface
+        public String getDeviceStatusJson() {
+            JSONObject obj = new JSONObject();
+            try {
+                Intent bat = registerReceiver(
+                        null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+                );
+                int lvl = bat != null ? bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) : -1;
+                int scale = bat != null ? bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100) : 100;
+                int status = bat != null ? bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1) : -1;
+                boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL;
+                int pct = (lvl >= 0 && scale > 0) ? Math.round(lvl * 100f / scale) : -1;
+                StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
+                double freeGb = Math.round(sf.getAvailableBytes() / 107374182.4) / 10.0;
+                double totalGb = Math.round(sf.getTotalBytes() / 107374182.4) / 10.0;
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                int volPct = -1;
+                if (am != null) {
+                    int maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int curV = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    if (maxV > 0) {
+                        volPct = Math.round(curV * 100f / maxV);
+                    }
+                }
+                obj.put("ok", true);
+                obj.put("device", Build.MANUFACTURER + " " + Build.MODEL);
+                obj.put("android_version", Build.VERSION.RELEASE);
+                obj.put("android_sdk", Build.VERSION.SDK_INT);
+                obj.put("battery_pct", pct);
+                obj.put("charging", charging);
+                obj.put("storage_free_gb", freeGb);
+                obj.put("storage_total_gb", totalGb);
+                obj.put("media_volume_pct", volPct);
+                obj.put("accessibility_enabled", ElaraAccessibilityService.isRunning());
+            } catch (Exception e) {
+                try {
+                    obj.put("ok", false);
+                    obj.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public String setAlarmJson(int hour, int minute, String message) {
+            JSONObject obj = new JSONObject();
+            try {
+                final int h = Math.max(0, Math.min(23, hour));
+                final int m = Math.max(0, Math.min(59, minute));
+                final String msg = (message == null || message.trim().isEmpty())
+                        ? "ELARA 提醒" : message.trim();
+                runOnUiThread(() -> {
+                    try {
+                        Intent intent = new Intent(AlarmClock.ACTION_SET_ALARM);
+                        intent.putExtra(AlarmClock.EXTRA_HOUR, h);
+                        intent.putExtra(AlarmClock.EXTRA_MINUTES, m);
+                        intent.putExtra(AlarmClock.EXTRA_MESSAGE, msg);
+                        intent.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception ignored) {
+                    }
+                });
+                obj.put("ok", true);
+                obj.put("message", String.format(
+                        Locale.US, "已设定系统闹钟 %02d:%02d（%s）", h, m, msg
+                ));
+            } catch (Exception e) {
+                try {
+                    obj.put("ok", false);
+                    obj.put("message", "设闹钟失败：" + e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public String setTimerJson(int seconds, String message) {
+            JSONObject obj = new JSONObject();
+            try {
+                final int sec = Math.max(5, Math.min(86400, seconds));
+                final String msg = (message == null || message.trim().isEmpty())
+                        ? "ELARA 倒计时" : message.trim();
+                runOnUiThread(() -> {
+                    try {
+                        Intent intent = new Intent(AlarmClock.ACTION_SET_TIMER);
+                        intent.putExtra(AlarmClock.EXTRA_LENGTH, sec);
+                        intent.putExtra(AlarmClock.EXTRA_MESSAGE, msg);
+                        intent.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception ignored) {
+                    }
+                });
+                obj.put("ok", true);
+                obj.put("message", "已启动系统倒计时 " + sec + " 秒（" + msg + "）");
+            } catch (Exception e) {
+                try {
+                    obj.put("ok", false);
+                    obj.put("message", "启动倒计时失败：" + e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public String mediaControlJson(String cmd) {
+            JSONObject obj = new JSONObject();
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) {
+                    obj.put("ok", false);
+                    obj.put("message", "音频服务不可用");
+                    return obj.toString();
+                }
+                String c = cmd == null ? "" : cmd.trim().toLowerCase(Locale.ROOT);
+                int keyCode = -1;
+                String label = c;
+                if ("next".equals(c)) {
+                    keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                    label = "已切换下一首音乐";
+                } else if ("previous".equals(c) || "prev".equals(c)) {
+                    keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                    label = "已切换上一首音乐";
+                } else if ("play_pause".equals(c) || "toggle".equals(c)) {
+                    keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                    label = "已切换播放/暂停";
+                } else if ("pause".equals(c)) {
+                    keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
+                    label = "已暂停音乐播放";
+                } else if ("play".equals(c)) {
+                    keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
+                    label = "已开始音乐播放";
+                } else if ("volume_up".equals(c)) {
+                    am.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0
+                    );
+                    obj.put("ok", true);
+                    obj.put("message", "已调高媒体音量");
+                    return obj.toString();
+                } else if ("volume_down".equals(c)) {
+                    am.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0
+                    );
+                    obj.put("ok", true);
+                    obj.put("message", "已调低媒体音量");
+                    return obj.toString();
+                }
+                if (keyCode < 0) {
+                    obj.put("ok", false);
+                    obj.put("message", "不支持的媒体控制指令：" + cmd);
+                    return obj.toString();
+                }
+                long now = SystemClock.uptimeMillis();
+                am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+                obj.put("ok", true);
+                obj.put("message", label);
+            } catch (Exception e) {
+                try {
+                    obj.put("ok", false);
+                    obj.put("message", "媒体控制失败：" + e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public String clipboardJson(String action, String text) {
+            JSONObject obj = new JSONObject();
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(
+                        Context.CLIPBOARD_SERVICE
+                );
+                if (cm == null) {
+                    obj.put("ok", false);
+                    obj.put("message", "剪贴板服务不可用");
+                    return obj.toString();
+                }
+                if ("set".equals(action)) {
+                    final String val = text == null ? "" : text;
+                    runOnUiThread(() -> cm.setPrimaryClip(ClipData.newPlainText("ELARA", val)));
+                    obj.put("ok", true);
+                    obj.put("message", "已写入手机剪贴板");
+                } else {
+                    String cur = "";
+                    ClipData cd = cm.getPrimaryClip();
+                    if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null) {
+                        cur = cd.getItemAt(0).getText().toString();
+                    }
+                    obj.put("ok", true);
+                    obj.put("text", cur);
+                }
+            } catch (Exception e) {
+                try {
+                    obj.put("ok", false);
+                    obj.put("message", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public String sendNotificationJson(String title, String body) {
+            JSONObject obj = new JSONObject();
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(
+                        Context.NOTIFICATION_SERVICE
+                );
+                if (nm == null) {
+                    obj.put("ok", false);
+                    obj.put("message", "通知服务不可用");
+                    return obj.toString();
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(
+                            NOTIF_CHANNEL_ID, "ELARA 提醒与定时任务",
+                            NotificationManager.IMPORTANCE_HIGH
+                    );
+                    nm.createNotificationChannel(ch);
+                }
+                NotificationCompat.Builder nb = new NotificationCompat.Builder(
+                        MainActivity.this, NOTIF_CHANNEL_ID
+                )
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle(title == null || title.isEmpty() ? "ELARA Omni" : title)
+                        .setContentText(body == null ? "" : body)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setAutoCancel(true);
+                nm.notify((int) (System.currentTimeMillis() & 0x7FFFF), nb.build());
+                obj.put("ok", true);
+                obj.put("message", "已发送手机系统通知");
+            } catch (Exception e) {
+                try {
+                    obj.put("ok", false);
+                    obj.put("message", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public String openSystemPanelJson(String panel) {
+            JSONObject obj = new JSONObject();
+            try {
+                String p = panel == null ? "" : panel.trim().toLowerCase(Locale.ROOT);
+                if ("quick_settings".equals(p) || "screen_record".equals(p)) {
+                    ElaraAccessibilityService svc = ElaraAccessibilityService.getInstance();
+                    if (svc != null) {
+                        svc.performGlobalAction(
+                                android.accessibilityservice.AccessibilityService
+                                        .GLOBAL_ACTION_QUICK_SETTINGS
+                        );
+                        obj.put("ok", true);
+                        obj.put(
+                                "message",
+                                "已下拉手机快捷控制中心（可直接点「屏幕录制」开始录屏）"
+                        );
+                        return obj.toString();
+                    }
+                }
+                final String act;
+                if ("wifi".equals(p)) {
+                    act = Settings.ACTION_WIFI_SETTINGS;
+                } else if ("bluetooth".equals(p)) {
+                    act = Settings.ACTION_BLUETOOTH_SETTINGS;
+                } else if ("volume".equals(p) || "sound".equals(p)) {
+                    act = Settings.ACTION_SOUND_SETTINGS;
+                } else if ("display".equals(p)) {
+                    act = Settings.ACTION_DISPLAY_SETTINGS;
+                } else if ("accessibility".equals(p)) {
+                    act = Settings.ACTION_ACCESSIBILITY_SETTINGS;
+                } else if ("alarm".equals(p)) {
+                    act = AlarmClock.ACTION_SHOW_ALARMS;
+                } else {
+                    act = Settings.ACTION_SETTINGS;
+                }
+                runOnUiThread(() -> {
+                    try {
+                        Intent i = new Intent(act);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception ignored) {
+                    }
+                });
+                obj.put("ok", true);
+                obj.put("message", "已打开系统面板：" + p);
+            } catch (Exception e) {
+                try {
+                    obj.put("ok", false);
+                    obj.put("message", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return obj.toString();
         }
     }
 
@@ -1668,6 +2181,8 @@ def patch_android_project(mobile_dir: Path) -> None:
         "android.permission.CAMERA",
         "android.permission.QUERY_ALL_PACKAGES",
         "android.permission.REQUEST_INSTALL_PACKAGES",
+        "com.android.alarm.permission.SET_ALARM",
+        "android.permission.POST_NOTIFICATIONS",
     ):
         if perm not in m_txt:
             m_txt = m_txt.replace(
@@ -1684,6 +2199,9 @@ def patch_android_project(mobile_dir: Path) -> None:
             "        </intent>\n"
             "        <intent>\n"
             '            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />\n'
+            "        </intent>\n"
+            "        <intent>\n"
+            '            <action android:name="android.speech.RecognitionService" />\n'
             "        </intent>\n"
             "    </queries>\n\n    "
         )

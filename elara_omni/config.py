@@ -535,6 +535,7 @@ class HostSettings:
     computer_control_enabled: bool = True
     idle_reclaim_minutes: int = 10
     max_concurrent_agents: int = 2
+    max_tool_steps: int = 24
     default_workspace: str = str(Path.home())
     comfyui_url: str = "http://127.0.0.1:8188"
     devhub_url: str = field(
@@ -561,6 +562,11 @@ class SettingsStore:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     valid = {k: v for k, v in raw.items() if k in HostSettings.__dataclass_fields__}
+                    if "max_tool_steps" in valid:
+                        try:
+                            valid["max_tool_steps"] = max(4, min(200, int(valid["max_tool_steps"])))
+                        except (TypeError, ValueError):
+                            valid["max_tool_steps"] = 24
                     settings_obj = HostSettings(**valid)
                     env_devhub = (os.environ.get("ELARA_DEVHUB_URL") or "").strip().rstrip("/")
                     if env_devhub and settings_obj.devhub_url == "http://127.0.0.1:8000":
@@ -586,7 +592,13 @@ class SettingsStore:
         cur = asdict(self.get())
         for k, v in patch.items():
             if k in HostSettings.__dataclass_fields__ and k != "pairing_token":
-                cur[k] = v
+                if k == "max_tool_steps":
+                    try:
+                        cur[k] = max(4, min(200, int(v)))
+                    except (TypeError, ValueError):
+                        cur[k] = 24
+                else:
+                    cur[k] = v
         if patch.get("rotate_token"):
             cur["pairing_token"] = secrets.token_urlsafe(12)
         updated = HostSettings(**cur)

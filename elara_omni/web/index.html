@@ -222,8 +222,8 @@
                 <button id="btn-toggle-plan" class="foot-pill" title="先给步骤计划再执行">计划</button>
               </div>
               <div class="composer-right-btns">
-                <button id="btn-chat-mic" class="mic-circle" title="语音输入">
-                  <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/></svg>
+                <button id="btn-chat-mic" class="mic-circle voice-wave-btn" title="点击或按住说话（松手发送 / 上滑取消）">
+                  <svg viewBox="0 0 24 24"><path d="M12 4v16M8 8v8M16 8v8M4 11v2M20 11v2"/></svg>
                 </button>
                 <button id="btn-send" class="send-circle" title="发送">
                   <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
@@ -916,9 +916,23 @@
                 <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
                 <div class="row-body"><div class="row-title">权限</div></div>
                 <select id="set-perm" class="clean-select">
-                  <option value="confirm_writes" data-sub="写文件、装软件前弹窗确认">写操作前确认</option>
+                  <option value="confirm_writes" data-sub="写操作、装软件前弹窗确认">写操作前确认</option>
                   <option value="auto_safe" data-sub="安全命令与读操作自动通过">安全操作自动执行</option>
                   <option value="read_only" data-sub="仅观察与分析，禁止改动">仅只读观察</option>
+                </select>
+              </div>
+              <div class="group-row" data-kw="步数 轮次 上限 steps turns">
+                <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+                <div class="row-body">
+                  <div class="row-title">最大执行步数</div>
+                  <div class="row-sub">单次对话最多允许连续调用工具的轮次上限</div>
+                </div>
+                <select id="set-max-steps" class="clean-select">
+                  <option value="12" data-sub="日常轻任务快速收尾">12 步 · 极速</option>
+                  <option value="24" data-sub="常规多步操控与编程推荐">24 步 · 推荐</option>
+                  <option value="48" data-sub="复杂多应用或代码重构">48 步 · 深度</option>
+                  <option value="80" data-sub="长链路自动化连续执行">80 步 · 长任务</option>
+                  <option value="200" data-sub="超长自主探索（可随时急停）">200 步 · 极长</option>
                 </select>
               </div>
               <div class="group-row" data-kw="预设 风格 个性化 preset">
@@ -1056,7 +1070,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.16.0</div>
+                  <div id="about-ver" class="row-sub">v0.17.0</div>
                 </div>
               </div>
             </div>
@@ -1121,6 +1135,10 @@
             <div class="row-body"><div class="row-title" style="font-size:14px;">思考深度</div></div>
             <div class="row-tail"><span id="insp-effort-val">高</span><span class="chev">›</span></div>
           </div>
+          <div class="group-row no-ico clickable" id="insp-row-steps">
+            <div class="row-body"><div class="row-title" style="font-size:14px;">最大执行步数</div></div>
+            <div class="row-tail"><span id="insp-steps-val">24 步</span><span class="chev">›</span></div>
+          </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">权限</div></div>
             <select id="insp-perm-sel" class="clean-select" style="font-size:13px;">
@@ -1148,7 +1166,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.16.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.17.0</div>
           </div>
         </div>
       </div>
@@ -1192,6 +1210,15 @@
         <button class="effort-btn" data-effort="low">低</button>
         <button class="effort-btn" data-effort="medium">中</button>
         <button class="effort-btn active" data-effort="high">高</button>
+      </div>
+
+      <div class="section-eyebrow" style="padding-top:2px;">最大执行步数（工具轮次上限）</div>
+      <div id="steps-bar" class="effort-row">
+        <button class="effort-btn" data-steps="12">12 步</button>
+        <button class="effort-btn active" data-steps="24">24 步</button>
+        <button class="effort-btn" data-steps="48">48 步</button>
+        <button class="effort-btn" data-steps="80">80 步</button>
+        <button class="effort-btn" data-steps="200">200 步</button>
       </div>
 
       <div class="section-eyebrow" style="padding-top:4px;">DeepSeek 官方模型（实时目录）</div>
@@ -1500,17 +1527,34 @@
     </div>
   </div>
 
+  <!-- ── Doubao / Apple-Grade Luminous Floating Voice Overlay ── -->
+  <div id="voice-overlay" class="voice-overlay hidden" role="dialog" aria-label="语音输入">
+    <div id="voice-top-pill" class="voice-top-pill">
+      <span class="voice-pill-wave"><i></i><i></i><i></i><i></i><i></i></span>
+      <span id="voice-pill-lbl">我在听</span>
+    </div>
+    <div class="voice-aura-sheet">
+      <div id="voice-live-card" class="voice-live-card placeholder">请直接说话，支持实时转写…</div>
+      <div id="voice-hint" class="voice-hint">点击「说完发送」，或松手发送 · 上移取消</div>
+      <div id="voice-eq" class="voice-eq" aria-hidden="true"></div>
+      <div id="voice-actions" class="voice-actions">
+        <button type="button" id="btn-voice-cancel" class="voice-act-btn">取消</button>
+        <button type="button" id="btn-voice-send" class="voice-act-btn primary">说完发送</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=20"></script>
-  <script src="/command.js?v=14"></script>
-  <script src="/hive.js?v=14"></script>
-  <script src="/lab.js?v=14"></script>
-  <script src="/skydive.js?v=20"></script>
-  <script src="/features.js?v=20"></script>
-  <script src="/evolve.js?v=20"></script>
-  <script src="/app.js?v=20"></script>
+  <script src="/mobile_local_backend.js?v=21"></script>
+  <script src="/command.js?v=15"></script>
+  <script src="/hive.js?v=15"></script>
+  <script src="/lab.js?v=15"></script>
+  <script src="/skydive.js?v=21"></script>
+  <script src="/features.js?v=21"></script>
+  <script src="/evolve.js?v=21"></script>
+  <script src="/app.js?v=21"></script>
 </body>
 </html>
