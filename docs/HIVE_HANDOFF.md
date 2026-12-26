@@ -1,6 +1,22 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.11.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.11.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.12.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.12.0)
+
+## v0.12.0 核心升级总览 · 2026-12-26
+
+1. **多引擎切换认证探测与 DSH Go 同款登录引导（`acp_hub.py` / `engine.py` / `server.py` / `app.js`）**：
+   - 新增只读 `probe_agent_auth()` 检测本机 CLI 凭据（`~/.claude`、`~/.codex`、`~/.gemini`、`~/.qwen`、`~/.dsh`、`~/.local/share/opencode`）、环境变量与渠道 Key（绝不泄露密钥明文）；
+   - 未登录引擎点击切换时弹出 DSH Go 风格 **「登录 \<Agent\>」** 面板：支持官方账号、直接保存该引擎专属中转/API Key（`POST /api/agents/auth-key`）、一键在 Windows/Linux 主机弹可见终端登录（`POST /api/agents/auth-terminal`）或「仍然使用」；
+   - 修复外部 CLI 调用缺少 `stdin=subprocess.DEVNULL` 导致的 3 秒阻塞警告，并在 `Not logged in` 报错卡片增加「去登录 / 配置认证」直达按钮。
+2. **开源自主代码进化引擎（`self_evolve.py` / `evolve.js`）**：
+   - 新增侧栏 **「自主进化」** 视图与 `/api/self-evolve/*` 接口：内置热门前端/Agent 开源雷达（`sonner`、`shadcn/ui`、`floating-ui`、`playwright`、`claude-code`、`codex`、`pipecat`、`browser-use`）并支持任意 GitHub 仓库或关键词检索；
+   - 拉取仓库元数据/README/Release 自动提炼**代码级升级提案**，在隔离副本工位调用 `file_runtime.run` 记录测试基线→改码→实测验证，审阅 Diff 后带 `confirmed=true` 确认合入并自动备份支持一键撤回。
+3. **手机端实时相机扫码直连 + DSH Go 风格 OTA 更新弹窗（`mobile_app/www/index.html`）**：
+   - 新增实时摄像头扫码取景框（`getUserMedia` + `BarcodeDetector`）、相册扫码截图识别、剪贴板识别与已保存主机删除/IP 变更引导；
+   - `.github/workflows/build-android-apk.yml` 自动写入 `android.permission.CAMERA` 权限，APK 内与 Web 设置页均支持毛玻璃「发现新版本」OTA 更新卡片。
+4. **双向实时跟手弹簧侧滑抽屉 + 高质感微交互（`app.js` / `styles.css`）**：
+   - 手机/窄屏支持双向实时跟手侧滑（右滑拉出左侧栏、对话页左滑拉出右侧详情、反向轻滑弹性关闭），基于 120Hz `translate3d`、惯性速度阈值与水平滚动容器防误触；
+   - 对标 Emil Kowalski / Taste-Skill / DSH Go 升级弹簧曲线、勾选态蓝色开关与弹窗层次。
 
 ## v0.11.0 核心升级总览 · 2026-12-26
 
@@ -40,5 +56,5 @@ python -m unittest discover -s tests -v
 node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
 ```
 
-- Android APK 随 `v0.11.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 11000`，含 `ELARA-Omni-v0.11.0.apk`、`latest.json` 与 `SHA256SUMS`）。
+- Android APK 随 `v0.12.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 12000`，含 `ELARA-Omni-v0.12.0.apk`、`latest.json` 与 `SHA256SUMS`，并自动注入 `CAMERA` 扫码权限）。
 - 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。

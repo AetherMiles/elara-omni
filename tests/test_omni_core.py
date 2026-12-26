@@ -158,8 +158,11 @@ class OmniCoreTests(unittest.TestCase):
                 "/lab.js",
                 "/skydive.js",
                 "/features.js",
+                "/evolve.js",
                 "/lab.css",
+                "/api/agents",
                 "/api/agents/capabilities",
+                "/api/self-evolve/catalog",
                 "/station.css",
                 "/api/hive/recipes",
                 "/api/hive/dashboard",
@@ -187,6 +190,15 @@ class OmniCoreTests(unittest.TestCase):
                     self.assertIn("bugfix-v1", cap["suites"])
                     self.assertIn("policy_comparison", cap)
                     self.assertIn("recommendations", cap)
+                if p == "/api/agents":
+                    ag_payload = json.loads(r.read().decode("utf-8"))
+                    self.assertIn("agents", ag_payload)
+                    self.assertTrue(all("auth" in a for a in ag_payload["agents"]))
+                if p == "/api/self-evolve/catalog":
+                    cat = json.loads(r.read().decode("utf-8"))
+                    self.assertIn("repos", cat)
+                    self.assertGreaterEqual(len(cat["repos"]), 5)
+                    self.assertIn("proposals", cat)
                 if p == "/api/health":
                     obj = json.loads(r.read().decode("utf-8"))
                     self.assertEqual(obj["version"], VERSION)
@@ -202,6 +214,15 @@ class OmniCoreTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as ctx_err:
                 urllib.request.urlopen(req_unconfirmed, timeout=5)
             self.assertEqual(ctx_err.exception.code, 400)
+            req_evo_unconf = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/self-evolve/merge",
+                data=json.dumps({"id": "evo_none"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as evo_err:
+                urllib.request.urlopen(req_evo_unconf, timeout=5)
+            self.assertEqual(evo_err.exception.code, 400)
             dsh = json.loads(
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/dsh/status", timeout=5).read()
             )
@@ -381,6 +402,156 @@ class OmniCoreTests(unittest.TestCase):
                 )
                 self.assertFalse(ok_trav)
                 self.assertIn("禁止访问", msg_trav)
+
+    def test_agent_auth_probe_and_self_evolution_lifecycle(self) -> None:
+        import os
+        import time
+        from unittest.mock import patch
+
+        from elara_omni import self_evolve, workrooms
+        from elara_omni.acp_hub import probe_agent_auth
+        from elara_omni.config import ModelChannel
+        from elara_omni.providers import ProviderResponse
+
+        # 1) Agent auth probe: channel key detection without leaking secrets
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY")
+        }
+        with patch.dict(os.environ, clean_env, clear=True):
+            with patch("elara_omni.acp_hub._file_nonempty", return_value=False):
+                with patch("elara_omni.acp_hub._json_has_key", return_value=False):
+                    unauth = probe_agent_auth("claude", channels=[])
+                    self.assertFalse(unauth["authenticated"])
+                    self.assertEqual(unauth["method"], "none")
+
+                    ch = ModelChannel(
+                        id="agent_claude",
+                        name="Claude Custom",
+                        kind="anthropic",
+                        base_url="https://api.anthropic.com",
+                        model="claude-sonnet-4-20250514",
+                        api_key="sk-ant-secret-99999",
+                    )
+                    authed = probe_agent_auth("claude", channels=[ch])
+                    self.assertTrue(authed["authenticated"])
+                    self.assertEqual(authed["method"], "api_key")
+                    self.assertNotIn("sk-ant-secret-99999", json.dumps(authed))
+
+                    local_elara = probe_agent_auth("elara", billing_route="local_free")
+                    self.assertTrue(local_elara["authenticated"])
+                    self.assertEqual(local_elara["method"], "local_free")
+
+        # 2) Repo slug normalization
+        self.assertEqual(
+            self_evolve.normalize_repo_slug("https://github.com/emilkowalski/sonner.git"),
+            "emilkowalski/sonner",
+        )
+        self.assertEqual(self_evolve.normalize_repo_slug("shadcn-ui/ui/"), "shadcn-ui/ui")
+        with self.assertRaises(ValueError):
+            self_evolve.normalize_repo_slug("not-a-valid-repo")
+
+        # 3) Full controlled SelfEvolutionLab cycle on an isolated temp repo
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_repo = root / "sample_repo"
+            src_repo.mkdir()
+            target_file = src_repo / "widget.py"
+            target_file.write_text("VALUE = 1\n", encoding="utf-8")
+            fake_data = root / "data"
+            fake_data.mkdir()
+
+            def _fake_digest(slug: str, *, proxy_url: str = "") -> dict[str, object]:
+                return {
+                    "repo": slug,
+                    "url": f"https://github.com/{slug}",
+                    "stars": 12345,
+                    "language": "TypeScript",
+                    "description": "Spring toast stack",
+                    "topics": ["ui"],
+                    "readme_excerpt": "Sonner toast primitives",
+                    "release_notes": "",
+                    "fetched_live": True,
+                }
+
+            fake_plan = ProviderResponse(
+                text=json.dumps(
+                    {
+                        "title": "升级弹簧提示组件",
+                        "essence": "吸收弹簧曲线与去重堆叠逻辑",
+                        "target_files": ["widget.py"],
+                        "implementation_plan": "将 VALUE 升级为 2。",
+                        "verify_goal": "单测通过",
+                        "risk": "low",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+            def _fake_trial_run(
+                room: Path,
+                _stop: object,
+                _ch: object,
+                _hdrs: object,
+                _sys: str,
+                _task: str,
+                _assisted: bool,
+                _on_status: object,
+            ) -> tuple[bool, str, dict[str, object]]:
+                (room / "widget.py").write_text("VALUE = 2\n", encoding="utf-8")
+                return (
+                    True,
+                    "已更新 widget.py 并通过测试。",
+                    {"tests": {"final": {"ok": True, "summary": "1 passed"}}},
+                )
+
+            eng = OmniEngine()
+            lab = self_evolve.SelfEvolutionLab(eng)
+            with (
+                patch.object(self_evolve, "PROPOSALS_FILE", fake_data / "proposals.json"),
+                patch.object(self_evolve, "DATA_DIR", fake_data),
+                patch.object(workrooms, "DATA_DIR", fake_data),
+                patch.object(self_evolve, "_target_root", return_value=src_repo),
+                patch.object(self_evolve, "fetch_repo_digest", side_effect=_fake_digest),
+                patch.object(self_evolve, "call_channel", return_value=fake_plan),
+                patch.object(self_evolve.file_runtime, "run", side_effect=_fake_trial_run),
+            ):
+                prop = lab.scout_and_propose("emilkowalski/sonner", target="elara-omni")
+                self.assertEqual(prop["status"], "proposed")
+                self.assertEqual(prop["title"], "升级弹簧提示组件")
+
+                lab.start_workroom_trial(prop["id"])
+                deadline = time.time() + 5.0
+                latest = prop
+                while time.time() < deadline:
+                    latest = lab.get_proposal(prop["id"]) or latest
+                    if latest["status"] != "running":
+                        break
+                    time.sleep(0.05)
+
+                self.assertEqual(latest["status"], "verified")
+                self.assertEqual(latest["changes"], ["修改 widget.py"])
+                # Source repo untouched before user confirmation
+                self.assertEqual(target_file.read_text(encoding="utf-8"), "VALUE = 1\n")
+
+                preview = lab.preview_merge(prop["id"])
+                self.assertEqual(preview["pending_count"], 1)
+                self.assertEqual(preview["conflicts"], [])
+
+                with self.assertRaises(ValueError):
+                    lab.apply_merge(prop["id"], confirmed=False)
+
+                merged = lab.apply_merge(prop["id"], confirmed=True)
+                self.assertEqual(merged["count"], 1)
+                self.assertEqual(target_file.read_text(encoding="utf-8"), "VALUE = 2\n")
+
+                undone = lab.undo_merge(prop["id"], confirmed=True)
+                self.assertEqual(undone["count"], 1)
+                self.assertEqual(target_file.read_text(encoding="utf-8"), "VALUE = 1\n")
+
+                lab.delete_proposal(prop["id"])
+                self.assertIsNone(lab.get_proposal(prop["id"]))
 
 
 if __name__ == "__main__":

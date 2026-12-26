@@ -223,21 +223,27 @@ async function main() {
     assert.equal(labCheck.hasCompare, true);
     assert.ok(labCheck.meta.includes("Bug 修复"), `Unexpected lab meta: ${labCheck.meta}`);
 
-    // 4) Switch across Chat, API Hub, Skydive, Settings
+    // 4) Switch across Chat, API Hub, Skydive, Self-Evolve, Settings + verify Auth & OTA sheets
     const navCheck = await client.eval(`(async () => {
       const seen = {};
-      for (const v of ["chat", "apihub", "skydive"]) {
+      for (const v of ["chat", "apihub", "skydive", "evolve"]) {
         document.querySelector('[data-nav="' + v + '"]').click();
-        await new Promise(r => setTimeout(r, 250));
+        await new Promise(r => setTimeout(r, 320));
         seen[v] = !document.getElementById("view-" + v).classList.contains("hidden");
       }
+      const evoCards = document.querySelectorAll("#evo-repo-grid .evo-repo-card").length;
+      const hasAuthSheet = !!document.getElementById("agent-auth-sheet");
+      const hasOtaSheet = !!document.getElementById("ota-update-sheet");
       document.getElementById("btn-nav-settings").click();
       await new Promise(r => setTimeout(r, 250));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
-      return seen;
+      return { seen, evoCards, hasAuthSheet, hasOtaSheet };
     })()`);
     console.log("[4/5] Multi-View Navigation:", JSON.stringify(navCheck));
-    assert.deepEqual(navCheck, { chat: true, apihub: true, skydive: true, settings: true });
+    assert.deepEqual(navCheck.seen, { chat: true, apihub: true, skydive: true, evolve: true, settings: true });
+    assert.ok(navCheck.evoCards >= 5, `Expected curated evolve repos, got ${navCheck.evoCards}`);
+    assert.equal(navCheck.hasAuthSheet, true, "DSH-Go agent auth sheet must exist");
+    assert.equal(navCheck.hasOtaSheet, true, "DSH-Go OTA update sheet must exist");
 
     // 5) Mobile viewport (390x844) overflow check on Home
     await client.send("Emulation.setDeviceMetricsOverride", {

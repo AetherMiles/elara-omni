@@ -295,7 +295,7 @@
 
   function setView(name) {
     state.view = name;
-    for (const v of ["home","chat", "hive", "skydive", "apihub", "agents", "features", "settings"]) {
+    for (const v of ["home", "chat", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
     document.querySelectorAll(".sb-nav-btn").forEach((b) => {
@@ -317,11 +317,12 @@
       $("btn-top-action").title = "刷新";
     }
     closeOverlays();
-    if(name==="home") station.home(); else station.stats();
+    if (name === "home") station.home(); else station.stats();
     if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "apihub") renderApiHubPage();
     if (name === "agents") renderAgentsPage(); else capabilityLab.pause();
+    if (name === "evolve") selfEvolve.show(); else selfEvolve.pause();
     if (name === "features") { showFeaturesHome(); renderFeaturesHeader(); }
     if (name === "settings") renderSettingsPage();
   }
@@ -718,7 +719,18 @@
 
   function isErrorContent(txt) {
     const s = String(txt || "");
-    return s.startsWith("❌") || s.includes("Error:") || s.includes("MISSING_CREDENTIAL") || s.includes("ACCOUNT_SIGN_IN_REQUIRED") || s.includes("尚未认证") || s.includes("HTTP 401") || s.includes("HTTP 403") || s.includes("at async ");
+    return (
+      s.startsWith("❌") ||
+      s.includes("Error:") ||
+      s.includes("MISSING_CREDENTIAL") ||
+      s.includes("ACCOUNT_SIGN_IN_REQUIRED") ||
+      s.includes("Not logged in") ||
+      s.includes("Please run /login") ||
+      s.includes("尚未认证") ||
+      s.includes("HTTP 401") ||
+      s.includes("HTTP 403") ||
+      s.includes("at async ")
+    );
   }
 
   function renderCommittedMessages() {
@@ -743,13 +755,21 @@
       if (m.role === "user") {
         bubble = `<div class="msg-bubble">${esc(m.content)}</div>`;
       } else if (isErrorContent(m.content)) {
-        const headline = (m.content.includes("尚未认证") || m.content.includes("MISSING_CREDENTIAL")) ? "模型或外部 Agent 尚未完成认证" : "本次执行遇到异常";
+        const isAuthErr = (
+          m.content.includes("尚未认证") ||
+          m.content.includes("MISSING_CREDENTIAL") ||
+          m.content.includes("Not logged in") ||
+          m.content.includes("Please run /login") ||
+          m.content.includes("ACCOUNT_SIGN_IN_REQUIRED")
+        );
+        const headline = isAuthErr ? "当前引擎尚未完成登录或认证" : "本次执行遇到异常";
         bubble = `
           <div class="err-recovery-card">
             <div class="err-recovery-head">${headline}</div>
             <div class="err-recovery-detail">${esc(m.content.slice(0, 600))}</div>
             <div class="err-recovery-actions">
-              <button class="act-pill primary" style="height:28px;font-size:12px;" data-retry-msg="${idx}">一键重试</button>
+              ${isAuthErr ? `<button class="act-pill primary" style="height:28px;font-size:12px;" data-auth-agent="1">去登录 / 配置认证</button>` : ""}
+              <button class="act-pill ${isAuthErr ? "soft" : "primary"}" style="height:28px;font-size:12px;" data-retry-msg="${idx}">一键重试</button>
               <button class="act-pill soft" style="height:28px;font-size:12px;" data-switch-elara="${idx}">切回 ELARA Omni</button>
               <button class="act-pill neutral" style="height:28px;font-size:12px;" data-open-apihub="1">打开 API 中心</button>
             </div>
@@ -793,6 +813,13 @@
     });
     list.querySelectorAll("[data-open-apihub]").forEach((b) => {
       b.onclick = () => setView("apihub");
+    });
+    list.querySelectorAll("[data-auth-agent]").forEach((b) => {
+      b.onclick = () => {
+        const ag = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId);
+        if (ag) openAgentAuthSheet(ag);
+        else setView("apihub");
+      };
     });
     list.querySelectorAll("[data-speak-msg]").forEach((b) => {
       b.onclick = () => speakText(state.messages[Number(b.dataset.speakMsg)]?.content || "");
@@ -982,6 +1009,99 @@
     refreshConversations();
   }
 
+  // ── DSH-Go Style Engine Auth / Login Sheet ──
+  let authSheetAgent = null;
+  let authSheetProceed = null;
+
+  function openAgentAuthSheet(agent, { onProceed = null } = {}) {
+    authSheetAgent = agent;
+    authSheetProceed = onProceed;
+    const auth = agent.auth || {};
+    $("auth-sheet-title").textContent = `登录 ${agent.name}`;
+    $("auth-sheet-status").textContent = auth.authenticated ? `已认证 · ${auth.label}` : (auth.label || "还没登录");
+    $("auth-opt-acc-title").textContent = auth.account_label || `用 ${agent.name} 账号登录`;
+    $("auth-opt-acc-sub").textContent = auth.account_sub || "在浏览器或主机终端中完成官方授权";
+    $("auth-opt-term").classList.toggle("hidden", Boolean(agent.builtin));
+    $("auth-opt-term-sub").textContent = auth.login_cmd
+      ? `在主机运行 ${auth.login_cmd} 登录一次，之后的对话都能用`
+      : "登录一次，之后的对话都能用";
+    $("auth-key-drawer").classList.add("hidden");
+    $("auth-key-url").value = auth.default_url || "";
+    $("auth-key-model").value = auth.default_model || "";
+    $("auth-key-secret").value = "";
+    $("btn-auth-still-use").textContent = auth.authenticated ? `使用 ${agent.name}` : "仍然使用";
+    $("agent-auth-sheet").classList.remove("hidden");
+  }
+
+  $("btn-auth-sheet-close").onclick = () => $("agent-auth-sheet").classList.add("hidden");
+  $("agent-auth-sheet").onclick = (e) => {
+    if (e.target === $("agent-auth-sheet")) $("agent-auth-sheet").classList.add("hidden");
+  };
+  $("auth-opt-key").onclick = () => {
+    $("auth-key-drawer").classList.toggle("hidden");
+    if (!$("auth-key-drawer").classList.contains("hidden")) $("auth-key-secret").focus();
+  };
+  $("btn-auth-key-cancel").onclick = () => $("auth-key-drawer").classList.add("hidden");
+  $("btn-auth-key-save").onclick = async () => {
+    if (!authSheetAgent) return;
+    const apiKey = $("auth-key-secret").value.trim();
+    if (!apiKey) { toast("请粘贴 API Key", "err"); return; }
+    const auth = authSheetAgent.auth || {};
+    const r = await api("/api/agents/auth-key", {
+      method: "POST",
+      body: JSON.stringify({
+        agent_id: authSheetAgent.id,
+        api_key: apiKey,
+        base_url: $("auth-key-url").value.trim() || auth.default_url || "",
+        model: $("auth-key-model").value.trim() || auth.default_model || "",
+        kind: auth.key_kind || "openai_compat",
+        make_active: authSheetAgent.id === "elara",
+      }),
+    });
+    if (!r.ok) { toast(r.error || "保存失败", "err"); return; }
+    state.boot.channels = r.channels;
+    state.boot.agents = r.agents;
+    $("agent-auth-sheet").classList.add("hidden");
+    toast(`已为 ${authSheetAgent.name} 配置 API Key`, "ok");
+    if (authSheetProceed) authSheetProceed();
+    else if (state.view === "agents") renderAgentsPage();
+  };
+  $("btn-auth-opt-acc").onclick = async () => {
+    if (!authSheetAgent) return;
+    if (authSheetAgent.id === "elara" || authSheetAgent.id === "dsh") {
+      $("agent-auth-sheet").classList.add("hidden");
+      $("btn-acc-action").click();
+      return;
+    }
+    const r = await api("/api/agents/auth-terminal", {
+      method: "POST",
+      body: JSON.stringify({ agent_id: authSheetAgent.id }),
+    });
+    toast(r.message, r.ok ? "ok" : "err");
+  };
+  $("btn-auth-opt-term").onclick = async () => {
+    if (!authSheetAgent) return;
+    const r = await api("/api/agents/auth-terminal", {
+      method: "POST",
+      body: JSON.stringify({ agent_id: authSheetAgent.id }),
+    });
+    toast(r.message, r.ok ? "ok" : "err");
+  };
+  $("btn-auth-sheet-refresh").onclick = async () => {
+    if (!authSheetAgent) return;
+    const r = await api("/api/agents?refresh=1");
+    if (r.agents) state.boot.agents = r.agents;
+    const fresh = (state.boot.agents || []).find((x) => x.id === authSheetAgent.id);
+    if (fresh) {
+      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
+      toast(fresh.auth?.authenticated ? `${fresh.name} 认证已就绪 ✓` : "仍未检测到登录凭据", fresh.auth?.authenticated ? "ok" : "info");
+    }
+  };
+  $("btn-auth-still-use").onclick = () => {
+    $("agent-auth-sheet").classList.add("hidden");
+    if (authSheetProceed) authSheetProceed();
+  };
+
   // ── Model & Thinking Effort Bottom Sheet ──
   function openModelSheet() {
     updateRouteUI();
@@ -1026,21 +1146,33 @@
     for (const a of state.boot?.agents || []) {
       const ok = isHealthy(a);
       const broken = a.installed && !a.builtin && !a.version;
+      const authed = Boolean(a.auth?.authenticated);
+      const authPill = ok
+        ? (authed ? '<span class="tag-pill ok">已认证</span>' : '<span class="tag-pill warn">需登录</span>')
+        : "";
       const row = document.createElement("div");
       row.className = "group-row clickable";
       row.innerHTML = `
         ${agentAvatarHtml(a, 34)}
         <div class="row-body">
-          <div class="row-title">${esc(a.name)} ${a.id === state.selectedAgentId ? '<span class="tag-pill active">当前</span>' : ""}</div>
-          <div class="row-sub">${ok ? `已就绪 · ${esc(a.version)}` : broken ? "安装不完整 · 点去重装" : "未安装（去 Agent 中心安装）"}</div>
+          <div class="row-title">${esc(a.name)} ${a.id === state.selectedAgentId ? '<span class="tag-pill active">当前</span>' : ""} ${authPill}</div>
+          <div class="row-sub">${ok ? `${esc(a.auth?.label || "已就绪")} · ${esc(a.version)}` : broken ? "安装不完整 · 点去重装" : "未安装（去 Agent 中心安装）"}</div>
         </div>
+        <span class="chev">›</span>
       `;
       row.onclick = () => {
         if (!ok) { $("model-sheet").classList.add("hidden"); setView("agents"); return; }
-        state.selectedAgentId = a.id;
-        updateEngineBadges();
+        const applySwitch = () => {
+          state.selectedAgentId = a.id;
+          updateEngineBadges();
+          toast(`当前引擎：${a.name}`, "ok");
+        };
         $("model-sheet").classList.add("hidden");
-        toast(`当前引擎：${a.name}`);
+        if (!authed) {
+          openAgentAuthSheet(a, { onProceed: applySwitch });
+        } else {
+          applySwitch();
+        }
       };
       sa.appendChild(row);
     }
@@ -1077,6 +1209,7 @@
     resolveDevhubUrl,
   });
   const capabilityLab=window.createCapabilityLab({$,api,esc,toast,openDialog,state});
+  const selfEvolve=window.createSelfEvolve({$,api,esc,state,toast,openDialog});
   const station=window.createStation({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast,resolveDevhubUrl});
   function openHiveSheet() { hive.sheet(); }
 
@@ -1192,16 +1325,20 @@
       for (const a of list) {
         const isDef = a.id === state.boot.settings.default_agent;
         const broken = a.installed && !a.builtin && !a.version;
+        const authed = Boolean(a.auth?.authenticated);
         const subTxt = a.builtin
-          ? `ELARA Omni 自带 · v${a.version}`
+          ? `ELARA Omni 自带 · v${a.version} · ${a.auth?.label || ""}`
           : a.installing ? "后台安装中…"
             : broken ? "安装不完整 · 建议重装"
-              : a.installed ? `${a.version} · 已安装` : "未安装";
+              : a.installed ? `${a.version} · ${a.auth?.label || "已安装"}` : "未安装";
+        const authBtnHtml = (a.installed && !broken && !a.installing && !a.builtin)
+          ? `<button class="act-pill ${authed ? "neutral" : "primary"}" data-act="auth">${authed ? "认证" : "去登录"}</button>`
+          : "";
         const tailHtml = a.builtin
           ? (isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>')
           : a.installing ? '<span class="tag-pill warn">安装中</span>'
             : (!a.installed || broken) ? `<button class="act-pill soft" data-act="install">${broken ? "重装" : "安装"}</button>`
-              : (isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>');
+              : `${authBtnHtml}${isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>'}`;
 
         const row = document.createElement("div");
         row.className = "group-row";
@@ -1214,7 +1351,30 @@
           </div>
           <div class="row-tail">${tailHtml}</div>
         `;
+        row.querySelector('[data-act="auth"]')?.addEventListener("click", () => {
+          openAgentAuthSheet(a, {
+            onProceed: async () => {
+              await api("/api/settings", { method: "POST", body: JSON.stringify({ default_agent: a.id }) });
+              state.selectedAgentId = a.id;
+              await bootstrap();
+              renderAgentsPage();
+              toast(`已切换至 ${a.name}`, "ok");
+            },
+          });
+        });
         row.querySelector('[data-act="use"]')?.addEventListener("click", async () => {
+          if (!authed && !a.builtin) {
+            openAgentAuthSheet(a, {
+              onProceed: async () => {
+                await api("/api/settings", { method: "POST", body: JSON.stringify({ default_agent: a.id }) });
+                state.selectedAgentId = a.id;
+                await bootstrap();
+                renderAgentsPage();
+                toast(`已设为默认引擎：${a.name}`, "ok");
+              },
+            });
+            return;
+          }
           await api("/api/settings", { method: "POST", body: JSON.stringify({ default_agent: a.id }) });
           state.selectedAgentId = a.id;
           await bootstrap(); renderAgentsPage();
@@ -1737,11 +1897,19 @@
       $("ota-badge").textContent = `v${r.latest_version}`;
       $("ota-badge").className = "tag-pill active";
       $("update-msg").innerHTML = `发现新版本 <b>v${esc(r.latest_version)}</b> · <a href="${esc(r.apk_url)}" target="_blank">点击下载 APK</a>`;
-      toast(`发现新版本 v${r.latest_version}`, "ok");
+      $("ota-sheet-ver").textContent = `ELARA Omni v${r.latest_version}`;
+      $("ota-sheet-meta").textContent = `当前 v${r.current_version} · 建议更新`;
+      $("ota-sheet-notes").textContent = r.notes || "包含最新体验优化与修复。";
+      $("btn-ota-sheet-go").href = r.apk_url;
+      $("ota-update-sheet").classList.remove("hidden");
     } else {
       $("update-msg").textContent = `当前已是最新版本 v${r.current_version}`;
       toast(`已是最新版本 v${r.current_version}`);
     }
+  };
+  $("btn-ota-sheet-later").onclick = () => $("ota-update-sheet").classList.add("hidden");
+  $("ota-update-sheet").onclick = (e) => {
+    if (e.target === $("ota-update-sheet")) $("ota-update-sheet").classList.add("hidden");
   };
   $("btn-auth-submit").onclick = async () => {
     state.token = $("auth-token-input").value.trim();
@@ -1750,28 +1918,115 @@
     await bootstrap();
   };
 
-  // Mobile Edge Touch Swipe Gestures (passive -> zero scroll overhead!)
-  let touchStartX = 0; let touchStartY = 0;
+  // Bidirectional Finger-Tracking Spring Swipe Drawers (DSH-Go Mobile Parity!)
+  const swipe = {
+    active: false, locked: "", startX: 0, startY: 0, lastX: 0, startT: 0, width: 300,
+    ignoreTarget(el) {
+      return Boolean(el?.closest?.("input,textarea,select,pre,code,.h-scroll-row,#cr-tree,.sky-stage,.sheet-panel,dialog"));
+    },
+  };
   window.addEventListener("touchstart", (e) => {
+    if (isWide() || e.touches.length !== 1) return;
     const t = e.touches[0];
-    if (!t) return;
-    touchStartX = t.clientX; touchStartY = t.clientY;
+    const sbOpen = $("sidebar").classList.contains("open");
+    const inspOpen = $("inspector-pane").classList.contains("mobile-open");
+    if (!sbOpen && !inspOpen && swipe.ignoreTarget(e.target)) return;
+    swipe.active = true;
+    swipe.locked = "";
+    swipe.startX = swipe.lastX = t.clientX;
+    swipe.startY = t.clientY;
+    swipe.startT = Date.now();
   }, { passive: true });
-  window.addEventListener("touchend", (e) => {
-    if (isDesktop()) return;
-    const t = e.changedTouches[0];
-    if (!t) return;
-    const dx = t.clientX - touchStartX;
-    const dy = Math.abs(t.clientY - touchStartY);
-    if (dy > 50 || Math.abs(dx) < 64) return;
-    if (dx > 0 && touchStartX < 34 && !$("sidebar").classList.contains("open")) {
-      $("sidebar").classList.add("open");
-      $("drawer-backdrop").classList.remove("hidden");
-    } else if (dx < 0 && $("sidebar").classList.contains("open")) {
-      closeOverlays();
-    } else if (dx > 0 && $("inspector-pane").classList.contains("mobile-open")) {
-      closeOverlays();
+
+  window.addEventListener("touchmove", (e) => {
+    if (!swipe.active || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - swipe.startX;
+    const dy = t.clientY - swipe.startY;
+    swipe.lastX = t.clientX;
+
+    if (!swipe.locked) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dy) > Math.abs(dx) * 0.9) { swipe.active = false; return; }
+      const sb = $("sidebar"), insp = $("inspector-pane");
+      const sbOpen = sb.classList.contains("open");
+      const inspOpen = insp.classList.contains("mobile-open");
+      const canLeft = !isDesktop();
+      const canRight = !isWide() && state.view === "chat";
+      if (sbOpen && dx < 0) {
+        swipe.locked = "close-left";
+        swipe.width = sb.offsetWidth || 300;
+        sb.classList.add("dragging");
+      } else if (inspOpen && dx > 0) {
+        swipe.locked = "close-right";
+        swipe.width = insp.offsetWidth || 320;
+        insp.classList.add("dragging");
+      } else if (!sbOpen && !inspOpen && canLeft && dx > 0 && (swipe.startX < 180 || state.view !== "chat")) {
+        swipe.locked = "open-left";
+        swipe.width = sb.offsetWidth || 300;
+        sb.classList.add("dragging");
+        $("drawer-backdrop").classList.remove("hidden");
+      } else if (!sbOpen && !inspOpen && canRight && dx < 0 && (window.innerWidth - swipe.startX < 180)) {
+        swipe.locked = "open-right";
+        swipe.width = insp.offsetWidth || 320;
+        insp.classList.add("dragging");
+        $("drawer-backdrop").classList.remove("hidden");
+      } else {
+        swipe.active = false;
+        return;
+      }
     }
+
+    const w = swipe.width;
+    const bd = $("drawer-backdrop");
+    if (swipe.locked === "open-left") {
+      const clamped = Math.max(0, Math.min(w, dx));
+      $("sidebar").style.transform = `translate3d(${clamped - w}px, 0, 0)`;
+      bd.style.opacity = String((clamped / w).toFixed(3));
+    } else if (swipe.locked === "close-left") {
+      const clamped = Math.min(0, Math.max(-w, dx));
+      $("sidebar").style.transform = `translate3d(${clamped}px, 0, 0)`;
+      bd.style.opacity = String((1 + clamped / w).toFixed(3));
+    } else if (swipe.locked === "open-right") {
+      const clamped = Math.min(0, Math.max(-w, dx));
+      $("inspector-pane").style.transform = `translate3d(${w + clamped}px, 0, 0)`;
+      bd.style.opacity = String((-clamped / w).toFixed(3));
+    } else if (swipe.locked === "close-right") {
+      const clamped = Math.max(0, Math.min(w, dx));
+      $("inspector-pane").style.transform = `translate3d(${clamped}px, 0, 0)`;
+      bd.style.opacity = String((1 - clamped / w).toFixed(3));
+    }
+  }, { passive: true });
+
+  window.addEventListener("touchend", () => {
+    if (!swipe.active || !swipe.locked) { swipe.active = false; return; }
+    const dx = swipe.lastX - swipe.startX;
+    const dt = Math.max(16, Date.now() - swipe.startT);
+    const vel = Math.abs(dx) / dt;
+    const w = swipe.width;
+    const sb = $("sidebar"), insp = $("inspector-pane"), bd = $("drawer-backdrop");
+    sb.classList.remove("dragging");
+    insp.classList.remove("dragging");
+    sb.style.transform = "";
+    insp.style.transform = "";
+    bd.style.opacity = "";
+
+    const commit = Math.abs(dx) > w * 0.28 || vel > 0.38;
+    if (swipe.locked === "open-left") {
+      if (commit && dx > 0) { sb.classList.add("open"); bd.classList.remove("hidden"); }
+      else closeOverlays();
+    } else if (swipe.locked === "close-left") {
+      if (commit && dx < 0) closeOverlays();
+      else { sb.classList.add("open"); bd.classList.remove("hidden"); }
+    } else if (swipe.locked === "open-right") {
+      if (commit && dx < 0) { insp.classList.add("mobile-open"); bd.classList.remove("hidden"); }
+      else closeOverlays();
+    } else if (swipe.locked === "close-right") {
+      if (commit && dx > 0) closeOverlays();
+      else { insp.classList.add("mobile-open"); bd.classList.remove("hidden"); }
+    }
+    swipe.active = false;
+    swipe.locked = "";
   }, { passive: true });
 
   if (isWide()) $("btn-inspector-toggle").classList.add("active");

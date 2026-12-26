@@ -2,156 +2,446 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <title>ELARA Omni App</title>
   <style>
-    * { box-sizing: border-box; }
+    :root {
+      --bg-top: #e8eefd;
+      --bg-bot: #f5f7fc;
+      --card: rgba(255, 255, 255, 0.94);
+      --ink: #1a2130;
+      --muted: #647087;
+      --accent: #4c63b6;
+      --accent-soft: rgba(76, 99, 182, 0.11);
+      --ok: #1f8a5b;
+      --danger: #c6394b;
+      --rule: rgba(15, 23, 42, 0.08);
+      --spring: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-      background: linear-gradient(160deg, #ebf1fe 0%, #f3f6fd 48%, #f7f8fc 100%);
-      color: #1e232e; min-height: 100vh; padding: 20px 16px 32px;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "HarmonyOS Sans SC", "PingFang SC", sans-serif;
+      background:
+        radial-gradient(75% 45% at 88% 4%, rgba(124, 152, 238, 0.22), transparent 70%),
+        linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bot) 100%);
+      color: var(--ink);
+      min-height: 100dvh;
+      padding: calc(18px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));
     }
     .wrap { max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-    .hero { text-align: center; padding: 14px 0 4px; }
-    .orb {
-      width: 62px; height: 62px; margin: 0 auto 10px; border-radius: 20px; color: #fff;
-      background: linear-gradient(135deg, #4f46e5, #06b6d4); display: grid; place-items: center;
-      font-size: 28px; font-weight: 800; box-shadow: 0 10px 24px rgba(79,70,229,0.28);
+    .hero { text-align: center; padding: 12px 0 4px; }
+    .hero-av {
+      width: 72px; height: 72px; border-radius: 22px; object-fit: cover;
+      border: 2.5px solid rgba(76, 99, 182, 0.32);
+      box-shadow: 0 12px 28px rgba(76, 99, 182, 0.24);
+      margin-bottom: 10px;
     }
-    h1 { margin: 0; font-size: 21px; }
-    .sub { color: #64748b; font-size: 13px; margin-top: 4px; }
+    h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
     .card {
-      background: #fff; border: 1px solid #e2e8f4; border-radius: 18px; padding: 16px;
-      box-shadow: 0 6px 22px rgba(15, 23, 42, 0.06);
+      background: var(--card);
+      border: 0.5px solid var(--rule);
+      border-radius: 22px;
+      padding: 16px;
+      box-shadow: 0 10px 28px -14px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.05);
     }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .title { font-weight: 800; font-size: 14.5px; }
-    .desc { font-size: 12px; color: #64748b; margin-top: 2px; }
+    .title { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+    .desc { font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+    .quick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .scan-btn {
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      background: linear-gradient(135deg, #4c63b6, #5e74cc);
+      color: #fff; border: 0; border-radius: 14px; padding: 12px 12px;
+      font-size: 14px; font-weight: 700; cursor: pointer;
+      box-shadow: 0 8px 20px -8px rgba(76, 99, 182, 0.55);
+      transition: transform 140ms var(--spring);
+    }
+    .scan-btn:active { transform: scale(0.97); }
+    .soft-btn {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      background: var(--accent-soft); color: var(--accent);
+      border: 0; border-radius: 14px; padding: 12px 12px;
+      font-size: 13.5px; font-weight: 600; cursor: pointer;
+      transition: transform 140ms var(--spring);
+    }
+    .soft-btn:active { transform: scale(0.97); }
     input {
-      width: 100%; background: #f5f7fc; border: 1px solid #dbe2f0; border-radius: 12px;
-      padding: 10px 12px; font-size: 14px; margin-top: 8px; outline: none;
+      width: 100%; background: #f2f5fb; border: 1px solid rgba(15, 23, 42, 0.08);
+      border-radius: 13px; padding: 11px 13px; font-size: 14px; margin-top: 9px;
+      outline: none; color: var(--ink);
     }
-    input:focus { border-color: #4f46e5; }
-    button {
-      border: none; border-radius: 12px; font-weight: 700; font-size: 13.5px; cursor: pointer;
-      padding: 10px 14px;
+    input:focus { border-color: var(--accent); background: #fff; }
+    .btn-primary {
+      background: var(--accent); color: #fff; width: 100%; border: 0;
+      border-radius: 14px; padding: 12px; font-size: 14.5px; font-weight: 700;
+      margin-top: 11px; cursor: pointer; transition: transform 140ms var(--spring);
     }
-    .btn-primary { background: #4c63b6; color: #fff; width: 100%; margin-top: 10px; }
-    .btn-ghost { background: #eef2ff; color: #4c63b6; padding: 7px 12px; font-size: 12px; }
+    .btn-primary:active { transform: scale(0.98); }
+    .btn-ghost {
+      background: var(--accent-soft); color: var(--accent); border: 0;
+      border-radius: 10px; padding: 7px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .btn-del {
+      background: transparent; color: var(--muted); border: 0;
+      padding: 6px 8px; font-size: 12px; cursor: pointer;
+    }
     .host-item {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 10px; border-radius: 12px; background: #f5f7fc; margin-top: 8px;
+      padding: 11px 12px; border-radius: 14px; background: #f3f6fc; margin-top: 9px;
     }
+    .status { font-size: 12.5px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+    .status.ok { color: var(--ok); font-weight: 600; }
+    .status.err { color: var(--danger); }
     .badge-new {
-      background: linear-gradient(90deg, #4f46e5, #06b6d4); color: #fff; border-radius: 999px;
-      padding: 3px 10px; font-size: 11px; font-weight: 700;
+      background: linear-gradient(90deg, #4c63b6, #28a6b5); color: #fff;
+      border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700;
     }
-    .status { font-size: 12px; color: #64748b; margin-top: 8px; }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
+
+    /* Live Camera QR Scanner Modal */
+    .modal-bg {
+      position: fixed; inset: 0; z-index: 90; background: rgba(10, 16, 30, 0.72);
+      backdrop-filter: blur(8px); display: flex; align-items: flex-end; justify-content: center;
+      padding: 14px;
+    }
+    .modal-sheet {
+      width: 100%; max-width: 440px; background: #fff; border-radius: 26px;
+      padding: 14px 18px calc(18px + env(safe-area-inset-bottom));
+      box-shadow: 0 24px 60px rgba(8, 14, 28, 0.35);
+      animation: popUp 240ms var(--spring);
+    }
+    @keyframes popUp { from { transform: translateY(28px); opacity: 0.4; } to { transform: none; opacity: 1; } }
+    .handle { width: 38px; height: 4px; border-radius: 99px; background: #d0d7e6; margin: 0 auto 12px; }
+    .qr-viewport {
+      position: relative; width: 100%; aspect-ratio: 1 / 1; max-height: 310px;
+      border-radius: 18px; overflow: hidden; background: #0d1322; margin: 10px 0;
+    }
+    .qr-viewport video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .qr-reticle {
+      position: absolute; inset: 18%; border: 2.5px solid rgba(114, 174, 255, 0.92);
+      border-radius: 18px; box-shadow: 0 0 0 999px rgba(10, 16, 30, 0.38);
+      pointer-events: none;
+    }
+    .qr-line {
+      position: absolute; left: 8%; right: 8%; height: 2px; top: 10%;
+      background: linear-gradient(90deg, transparent, #60e8ff, transparent);
+      animation: scanLine 2.1s ease-in-out infinite;
+    }
+    @keyframes scanLine { 0%,100% { top: 10%; } 50% { top: 88%; } }
+    .ota-notes-box {
+      background: #f4f6fc; border-radius: 16px; padding: 12px 14px;
+      font-size: 13px; line-height: 1.65; color: #364156; max-height: 220px; overflow-y: auto;
+      margin: 12px 0; white-space: pre-wrap;
+    }
+    .ota-btns { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="hero">
-      <img src="elara-icon.png" style="width:74px;height:74px;border-radius:50%;object-fit:cover;border:3px solid rgba(79,70,229,0.4);box-shadow:0 10px 24px rgba(79,70,229,0.28);margin-bottom:8px;" alt="ELARA" />
-      <h1>艾拉拉 · ELARA Omni</h1>
-      <div class="sub">移动工作台 · 总指挥调度 · 蜂巢任务树</div>
+      <img src="elara-icon.png" class="hero-av" alt="ELARA" />
+      <h1>ELARA Omni</h1>
+      <div class="sub">扫码直连电脑 · 多 Agent 蜂巢 · 自主代码进化</div>
     </div>
 
     <div id="ota-card" class="card hidden">
       <div class="row">
         <div>
-          <div class="title">🎉 发现新版本 <span id="ota-ver" class="badge-new">有新版本</span></div>
-          <div id="ota-notes" class="desc">点击下方直接下载并安装最新 APK</div>
+          <div class="title">发现新版本 <span id="ota-ver" class="badge-new">v0.12.0</span></div>
+          <div id="ota-notes" class="desc">点击查看更新说明并一键安装</div>
         </div>
-        <button id="btn-ota-dl" class="btn-ghost">下载更新</button>
+        <button id="btn-ota-open" class="btn-ghost">立即更新</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="title">🔗 连接你的 Windows 主机</div>
-      <div class="desc">粘贴电脑端「设置」里复制的配对链接（支持局域网 Wi-Fi 或 Tailscale 异地 5G）。</div>
+      <div class="title">连接你的电脑主机</div>
+      <div class="desc">打开电脑端「设置 → 手机扫码直连」，直接扫码即可自动填入新 IP 与配对码。</div>
+
+      <div class="quick-actions">
+        <button id="btn-scan-qr" class="scan-btn">📷 扫码连接</button>
+        <button id="btn-paste-link" class="soft-btn">📋 粘贴配对链接</button>
+      </div>
+
       <input id="inp-name" placeholder="主机备注（如：家里 RTX 5080）" value="我的 Windows 主机" />
       <input id="inp-url" placeholder="http://192.168.x.x:8765/?token=..." />
-      <button id="btn-connect" class="btn-primary">⚡ 连接并进入工作台</button>
-      <div id="conn-status" class="status">提示：主机 UI 更新自动热同步，免重装 App。</div>
+      <button id="btn-connect" class="btn-primary">连接并进入工作台</button>
+      <div id="conn-status" class="status">提示：电脑 IP 变动时，点上方「📷 扫码连接」即可 1 秒重连。</div>
     </div>
 
     <div class="card">
       <div class="row">
-        <div class="title">🖥 已保存主机</div>
-        <span id="app-ver" class="desc">App v0.10.0</span>
+        <div class="title">已保存主机</div>
+        <span id="app-ver" class="desc">App v0.12.0</span>
       </div>
       <div id="hosts-list"></div>
     </div>
   </div>
 
+  <!-- Live Camera QR Code Scanner Modal -->
+  <div id="qr-modal" class="modal-bg hidden">
+    <div class="modal-sheet">
+      <div class="handle"></div>
+      <div class="row">
+        <div class="title">扫描电脑端配对二维码</div>
+        <button id="btn-qr-close" class="btn-ghost">关闭</button>
+      </div>
+      <div class="qr-viewport">
+        <video id="qr-video" playsinline muted autoplay></video>
+        <div class="qr-reticle"><div class="qr-line"></div></div>
+      </div>
+      <div id="qr-status" class="status" style="text-align:center;">正在启动相机…请将二维码放入取景框内</div>
+      <div class="quick-actions" style="margin-top:10px;">
+        <button id="btn-qr-album" class="soft-btn">🖼 从相册/截图识别</button>
+        <button id="btn-qr-paste" class="soft-btn">📋 改用粘贴链接</button>
+      </div>
+      <input id="qr-file-input" type="file" accept="image/*" class="hidden" />
+    </div>
+  </div>
+
+  <!-- DSH-Go Style Frosted OTA Update Sheet -->
+  <div id="ota-modal" class="modal-bg hidden">
+    <div class="modal-sheet">
+      <div class="handle"></div>
+      <div class="title" style="font-size:18px;margin-bottom:10px;">发现新版本</div>
+      <div class="row" style="justify-content:flex-start;gap:12px;">
+        <img src="elara-icon.png" style="width:46px;height:46px;border-radius:14px;object-fit:cover;" alt="" />
+        <div>
+          <div id="ota-modal-ver" class="title" style="font-size:16px;">ELARA Omni v0.12.0</div>
+          <div id="ota-modal-sub" class="desc">当前 v0.12.0 · 建议更新</div>
+        </div>
+      </div>
+      <div id="ota-modal-notes" class="ota-notes-box"></div>
+      <div class="ota-btns">
+        <button id="btn-ota-later" class="soft-btn">稍后</button>
+        <button id="btn-ota-install" class="scan-btn">立即更新</button>
+      </div>
+    </div>
+  </div>
+
   <script>
-    const APP_VERSION = "0.10.0";
+    const APP_VERSION = "0.12.0";
+    const FALLBACK_OTA_URL = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
     const $ = (id) => document.getElementById(id);
     const loadHosts = () => { try { return JSON.parse(localStorage.getItem("elara_hosts") || "[]"); } catch { return []; } };
     const saveHosts = (list) => localStorage.setItem("elara_hosts", JSON.stringify(list));
+    let otaPayload = null;
+    let qrStream = null;
+    let qrTimer = null;
+
+    function setStatus(msg, cls = "") {
+      const el = $("conn-status");
+      el.textContent = msg;
+      el.className = "status" + (cls ? " " + cls : "");
+    }
 
     function parseHostUrl(raw) {
       const u = new URL(raw.trim());
-      if(!["http:","https:"].includes(u.protocol)) throw Error("Invalid host");
+      if (!["http:", "https:"].includes(u.protocol)) throw Error("Invalid protocol");
       const token = u.searchParams.get("token") || "";
       const origin = `${u.protocol}//${u.host}`;
       return { origin, token, fullUrl: token ? `${origin}/?token=${encodeURIComponent(token)}` : origin };
     }
 
+    function verNum(v) {
+      return String(v || "0").replace(/^v/i, "").split(".").slice(0, 3)
+        .reduce((sum, n) => sum * 1000 + (parseInt(n, 10) || 0), 0);
+    }
+
+    function showOtaBanner(data) {
+      if (!data || !data.apk_url || !String(data.apk_url).startsWith("https://")) return;
+      const latest = String(data.latest_version || data.version || "");
+      if (verNum(latest) <= verNum(APP_VERSION)) return;
+      otaPayload = { version: latest, apk_url: data.apk_url, notes: data.notes || "包含最新功能与修复。" };
+      $("ota-card").classList.remove("hidden");
+      $("ota-ver").textContent = `v${latest}`;
+      $("ota-notes").textContent = otaPayload.notes.slice(0, 64);
+    }
+
     async function checkOta(origin, token) {
       try {
         const res = await fetch(`${origin}/api/version/check`, { headers: token ? { "X-Elara-Token": token } : {} });
-        if (!res.ok) return;
-        const data = await res.json();
-        const parts = v => String(v).split(".").slice(0,3).reduce((sum,n)=>sum*1000+Number(n),0);
-        if (parts(data.latest_version)>parts(APP_VERSION) && data.apk_url?.startsWith("https://")) {
-          $("ota-card").classList.remove("hidden");
-          $("ota-ver").textContent = `v${data.latest_version}`;
-          $("ota-notes").textContent = data.notes || "包含最新功能与修复";
-          $("btn-ota-dl").onclick = () => { window.open(data.apk_url, "_system"); location.href = data.apk_url; };
-        }
+        if (res.ok) { showOtaBanner(await res.json()); return; }
+      } catch {}
+      try {
+        const res = await fetch(FALLBACK_OTA_URL);
+        if (res.ok) showOtaBanner(await res.json());
       } catch {}
     }
 
     async function connectTo(rawUrl, name) {
-      $("conn-status").textContent = "正在探测主机连通性…";
+      setStatus("正在探测主机连通性…");
       let parsed;
-      try { parsed = parseHostUrl(rawUrl); } catch { $("conn-status").textContent = "❌ 链接格式有误，请以 http:// 开头"; return; }
+      try { parsed = parseHostUrl(rawUrl); } catch {
+        setStatus("❌ 链接格式有误，请扫描二维码或输入 http://192.168.x.x:8765/?token=...", "err");
+        return;
+      }
       try {
-        const res = await fetch(`${parsed.origin}/api/health`);
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 5000);
+        const res = await fetch(`${parsed.origin}/api/health`, { signal: ctrl.signal });
+        clearTimeout(t);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const h = await res.json();
         const hosts = loadHosts().filter((x) => x.origin !== parsed.origin);
-        hosts.unshift({ name: name || parsed.origin, origin: parsed.origin, token: parsed.token, fullUrl: parsed.fullUrl, version: h.version });
+        hosts.unshift({
+          name: name || parsed.origin,
+          origin: parsed.origin,
+          token: parsed.token,
+          fullUrl: parsed.fullUrl,
+          version: h.version || "",
+        });
         saveHosts(hosts.slice(0, 6));
-        checkOta(parsed.origin, parsed.token);
-        $("conn-status").textContent = `🟢 已连通 v${h.version}，正在进入…`;
+        setStatus(`🟢 已连通 v${h.version || ""}，正在进入工作台…`, "ok");
         location.href = parsed.fullUrl;
       } catch (e) {
-        $("conn-status").textContent = `❌ 无法连接主机（请确认手机与电脑同 Wi-Fi 或已开 Tailscale）：${e.message}`;
+        setStatus(
+          `❌ 无法连接 ${parsed.origin}（电脑局域网 IP 可能已变化，请点上方「📷 扫码连接」刷新地址）`,
+          "err"
+        );
       }
     }
+
+    function stopQrScanner() {
+      if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+      if (qrStream) {
+        try { qrStream.getTracks().forEach((tr) => tr.stop()); } catch {}
+        qrStream = null;
+      }
+      $("qr-modal").classList.add("hidden");
+    }
+
+    function onQrDetected(rawValue) {
+      const txt = String(rawValue || "").trim();
+      if (!txt) return;
+      try {
+        parseHostUrl(txt);
+      } catch {
+        $("qr-status").textContent = "识别到非配对链接，请对准电脑端「设置」中的二维码";
+        return;
+      }
+      try { navigator.vibrate?.(45); } catch {}
+      stopQrScanner();
+      $("inp-url").value = txt;
+      connectTo(txt, $("inp-name").value);
+    }
+
+    async function startQrScanner() {
+      $("qr-modal").classList.remove("hidden");
+      $("qr-status").textContent = "正在启动相机…请对准电脑端二维码";
+      if (!("BarcodeDetector" in window)) {
+        $("qr-status").textContent = "当前 WebView 不支持原生扫码，请点下方「📋 改用粘贴链接」或用系统相机扫码直接打开。";
+        return;
+      }
+      let detector;
+      try {
+        detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+      } catch {
+        $("qr-status").textContent = "二维码识别初始化受限，请改用粘贴链接或系统相机扫码。";
+        return;
+      }
+      try {
+        qrStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 960 } },
+          audio: false,
+        });
+        const video = $("qr-video");
+        video.srcObject = qrStream;
+        await video.play();
+        $("qr-status").textContent = "对准电脑端「设置 → 手机扫码直连」二维码即可自动连接";
+        qrTimer = setInterval(async () => {
+          if (video.readyState < 2) return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes && codes.length && codes[0].rawValue) {
+              onQrDetected(codes[0].rawValue);
+            }
+          } catch {}
+        }, 260);
+      } catch {
+        $("qr-status").textContent = "未获得相机权限，可点下方「🖼 从相册/截图识别」或「📋 粘贴链接」。";
+      }
+    }
+
+    $("btn-scan-qr").onclick = startQrScanner;
+    $("btn-qr-close").onclick = stopQrScanner;
+    $("qr-modal").onclick = (e) => { if (e.target === $("qr-modal")) stopQrScanner(); };
+    $("btn-qr-album").onclick = () => $("qr-file-input").click();
+    $("qr-file-input").onchange = async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      if (!("BarcodeDetector" in window)) {
+        $("qr-status").textContent = "当前环境不支持本地图片二维码识别，请改用粘贴链接。";
+        return;
+      }
+      try {
+        const bmp = await createImageBitmap(file);
+        const det = new window.BarcodeDetector({ formats: ["qr_code"] });
+        const codes = await det.detect(bmp);
+        if (codes && codes.length && codes[0].rawValue) onQrDetected(codes[0].rawValue);
+        else $("qr-status").textContent = "图片中未识别到二维码，请换清晰截图重试。";
+      } catch {
+        $("qr-status").textContent = "识别图片失败，请重试或改用粘贴链接。";
+      }
+    };
+
+    async function pasteFromClipboard() {
+      try {
+        const txt = (await navigator.clipboard.readText()).trim();
+        if (!txt) { setStatus("剪贴板为空，请先在电脑「设置」复制直连链接"); return; }
+        $("inp-url").value = txt;
+        stopQrScanner();
+        if (txt.startsWith("http://") || txt.startsWith("https://")) {
+          connectTo(txt, $("inp-name").value);
+        }
+      } catch {
+        stopQrScanner();
+        $("inp-url").focus();
+        setStatus("请长按上方输入框粘贴配对链接");
+      }
+    }
+    $("btn-paste-link").onclick = pasteFromClipboard;
+    $("btn-qr-paste").onclick = pasteFromClipboard;
+
+    $("btn-ota-open").onclick = () => {
+      if (!otaPayload) return;
+      $("ota-modal-ver").textContent = `ELARA Omni v${otaPayload.version}`;
+      $("ota-modal-sub").textContent = `当前 v${APP_VERSION} · 点击立即下载最新安装包`;
+      $("ota-modal-notes").textContent = otaPayload.notes;
+      $("ota-modal").classList.remove("hidden");
+    };
+    $("btn-ota-later").onclick = () => $("ota-modal").classList.add("hidden");
+    $("ota-modal").onclick = (e) => { if (e.target === $("ota-modal")) $("ota-modal").classList.add("hidden"); };
+    $("btn-ota-install").onclick = () => {
+      if (!otaPayload?.apk_url) return;
+      window.open(otaPayload.apk_url, "_system");
+      location.href = otaPayload.apk_url;
+    };
 
     function renderHosts() {
       const box = $("hosts-list");
       const hosts = loadHosts();
       if (!hosts.length) {
-        box.innerHTML = '<div class="status">暂无已保存主机，粘贴上方配对链接连接一次即自动记住。</div>';
+        box.innerHTML = '<div class="status">暂无已保存主机，扫码或粘贴链接连接一次即自动记住。</div>';
         return;
       }
       box.innerHTML = "";
       for (const h of hosts) {
         const div = document.createElement("div");
         div.className = "host-item";
-        div.innerHTML = `<div style="min-width:0;"><div class="title"></div><div class="desc"></div></div><button class="btn-ghost">进入</button>`;
-        div.querySelector(".title").textContent=h.name;
-        div.querySelector(".desc").textContent=h.origin;
-        div.querySelector("button").onclick = () => connectTo(h.fullUrl, h.name);
+        div.innerHTML = `<div style="min-width:0;flex:1;"><div class="title"></div><div class="desc"></div></div><button class="btn-del" title="删除">✕</button><button class="btn-ghost">进入</button>`;
+        div.querySelector(".title").textContent = h.name;
+        div.querySelector(".desc").textContent = h.origin + (h.version ? ` · v${h.version}` : "");
+        div.querySelector(".btn-ghost").onclick = () => connectTo(h.fullUrl, h.name);
+        div.querySelector(".btn-del").onclick = () => {
+          saveHosts(loadHosts().filter((x) => x.origin !== h.origin));
+          renderHosts();
+        };
         box.appendChild(div);
       }
-      // Check OTA in background from last used host
       checkOta(hosts[0].origin, hosts[0].token);
     }
 

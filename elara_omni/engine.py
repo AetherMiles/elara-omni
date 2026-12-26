@@ -19,6 +19,7 @@ from elara_omni.deepseek_account import DeepSeekAccountManager
 from elara_omni.dsh_bridge import DshDeepBridge
 from elara_omni.evolution import EvolutionEngine
 from elara_omni.providers import call_channel
+from elara_omni.self_evolve import SelfEvolutionLab
 from elara_omni.skydive import SkydiveController
 from elara_omni.store import OmniStore
 from elara_omni.tools import (
@@ -74,6 +75,7 @@ class OmniEngine:
         self.mcp = McpManager()
         self.hub = AcpAgentHub()
         self.lab = CapabilityLab(self)
+        self.self_evolve = SelfEvolutionLab(self)
         self.bus = EventBus()
 
         self._lock = threading.Lock()
@@ -124,11 +126,47 @@ class OmniEngine:
                 return c.api_key.strip()
         return ""
 
+    def resolve_channel_for_agent(self, agent_id: str, fallback: ModelChannel) -> ModelChannel:
+        """Prefer an agent-specific channel or provider-matched key for external CLI."""
+        chs = self.channels.list_channels()
+        dedicated = next(
+            (c for c in chs if c.id == f"agent_{agent_id}" and c.api_key.strip()), None
+        )
+        if dedicated is not None:
+            return dedicated
+        if agent_id == "claude":
+            anth = next(
+                (
+                    c
+                    for c in chs
+                    if c.api_key.strip()
+                    and (c.kind == "anthropic" or "anthropic" in c.base_url.lower())
+                ),
+                None,
+            )
+            if anth is not None:
+                return anth
+        elif agent_id == "codex":
+            oai = next(
+                (c for c in chs if c.api_key.strip() and "openai" in c.base_url.lower()), None
+            )
+            if oai is not None:
+                return oai
+        return fallback
+
     def account_snapshot(
         self, *, force: bool = False, non_blocking: bool = False
     ) -> dict[str, Any]:
         return self.account.snapshot(
             api_key=self.get_deepseek_api_key(), force=force, non_blocking=non_blocking
+        )
+
+    def list_agents_status(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
+        return self.hub.list_agents_status(
+            force_refresh=force_refresh,
+            channels=self.channels.list_channels(),
+            deepseek_signed_in=self.account.is_signed_in(),
+            billing_route=str(self.settings.get().billing_route or "deepseek_account"),
         )
 
     def resolve_effective_channel(
@@ -509,12 +547,13 @@ class OmniEngine:
                     )
 
                 eff_ch, _eff_hdrs, eff_route = self.resolve_effective_channel(ch)
-                extra_a = self.external_args(agent_id, eff_ch, eff_route)
+                agent_ch = self.resolve_channel_for_agent(agent_id, eff_ch)
+                extra_a = self.external_args(agent_id, agent_ch, eff_route)
                 ok, out = self.hub.run_external_agent(
                     agent_id,
                     user_text,
                     Path(workspace),
-                    eff_ch,
+                    agent_ch,
                     on_chunk=_on_chunk,
                     abort_event=abort_ev,
                     extra_args=extra_a,

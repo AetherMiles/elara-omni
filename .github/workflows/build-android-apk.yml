@@ -55,6 +55,12 @@ jobs:
                   'android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
                   1,
               )
+          if 'android.permission.CAMERA' not in txt:
+              txt = txt.replace(
+                  'android.permission.INTERNET" />',
+                  'android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />',
+                  1,
+              )
           p.write_text(txt, encoding="utf-8")
           PY
           npx cap sync android

@@ -182,6 +182,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/command.js",
                 "/skydive.js",
                 "/features.js",
+                "/evolve.js",
                 "/station.css",
                 "/lab.js",
                 "/lab.css",
@@ -424,7 +425,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "active_channel_id": engine.channels.get_active().id,
                         "channel_presets": CHANNEL_PRESETS,
                         "api_sync": engine.channels.sync_status(),
-                        "agents": engine.hub.list_agents_status(),
+                        "agents": engine.list_agents_status(),
                         "conversations": engine.store.list_conversations(),
                         "evolution": engine.evolution.stats(),
                         "skills": engine.store.list_skills(),
@@ -508,7 +509,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 force_a = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
                 self._send_json(
                     {
-                        "agents": engine.hub.list_agents_status(force_refresh=force_a),
+                        "agents": engine.list_agents_status(force_refresh=force_a),
                         "active_runs": engine.hub.active_runs_snapshot(),
                     }
                 )
@@ -588,6 +589,37 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "memory": engine.evolution.get_memory(),
                     }
                 )
+                return
+
+            if path == "/api/self-evolve/catalog":
+                from elara_omni.self_evolve import CURATED_REPOS, search_trending_repos
+
+                q = (qs.get("q") or [""])[0].strip()
+                repos = search_trending_repos(q) if q else [
+                    {
+                        "repo": c["repo"],
+                        "stars": 0,
+                        "language": "",
+                        "category": c["category"],
+                        "description": c["summary"],
+                        "url": f"https://github.com/{c['repo']}",
+                    }
+                    for c in CURATED_REPOS
+                ]
+                self._send_json(
+                    {
+                        "repos": repos,
+                        "proposals": engine.self_evolve.list_proposals(),
+                    }
+                )
+                return
+
+            if path == "/api/self-evolve/preview":
+                pid = (qs.get("id") or [""])[0].strip()
+                try:
+                    self._send_json(engine.self_evolve.preview_merge(pid))
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
                 return
 
             if path == "/api/version/check":
@@ -923,6 +955,63 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
+            if path == "/api/self-evolve/scout":
+                repo = str(body.get("repo") or "").strip()
+                target = str(body.get("target") or "elara-omni").strip()
+                focus = str(body.get("focus") or "").strip()
+                try:
+                    prop = engine.self_evolve.scout_and_propose(repo, target=target, focus=focus)
+                    self._send_json({"ok": True, "proposal": prop})
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/self-evolve/trial":
+                pid = str(body.get("id") or "").strip()
+                try:
+                    prop = engine.self_evolve.start_workroom_trial(pid)
+                    self._send_json({"ok": True, "proposal": prop})
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/self-evolve/merge":
+                from elara_omni import workrooms
+
+                pid = str(body.get("id") or "").strip()
+                files = body.get("files")
+                try:
+                    res = engine.self_evolve.apply_merge(
+                        pid,
+                        confirmed=body.get("confirmed") is True,
+                        files=files if isinstance(files, list) else None,
+                    )
+                    self._send_json(res)
+                except workrooms.MergeConflictError as exc:
+                    self._send_json(
+                        {"error": str(exc), "conflicts": exc.conflicts}, status=409
+                    )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
+            if path == "/api/self-evolve/undo":
+                from elara_omni import workrooms
+
+                pid = str(body.get("id") or "").strip()
+                try:
+                    res = engine.self_evolve.undo_merge(
+                        pid, confirmed=body.get("confirmed") is True
+                    )
+                    self._send_json(res)
+                except workrooms.MergeConflictError as exc:
+                    self._send_json(
+                        {"error": str(exc), "conflicts": exc.conflicts}, status=409
+                    )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
             if path == "/api/memory":
                 saved = engine.evolution.save_memory(str(body.get("content") or ""))
                 self._send_json({"memory": saved})
@@ -974,6 +1063,55 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 aid = str(body.get("agent_id") or "")
                 inst_ok, inst_msg = engine.hub.start_install_agent(aid)
                 self._send_json({"ok": inst_ok, "message": inst_msg})
+                return
+
+            if path == "/api/agents/auth-terminal":
+                aid = str(body.get("agent_id") or "").strip()
+                auth_ok, auth_msg = engine.hub.launch_auth_terminal(aid)
+                self._send_json(
+                    {
+                        "ok": auth_ok,
+                        "message": auth_msg,
+                        "agents": engine.list_agents_status(),
+                    },
+                    status=200 if auth_ok else 400,
+                )
+                return
+
+            if path == "/api/agents/auth-key":
+                aid = str(body.get("agent_id") or "").strip()
+                api_key = str(body.get("api_key") or "").strip()
+                base_url = str(body.get("base_url") or "").strip()
+                model = str(body.get("model") or "").strip()
+                kind = str(body.get("kind") or "openai_compat").strip()
+                if not aid or not api_key:
+                    self._send_json({"ok": False, "error": "请填写 API Key"}, status=400)
+                    return
+                desc = engine.hub.get_descriptor(aid)
+                ch_name = f"{desc.name if desc else aid} 专用渠道"
+                valid_kind = (
+                    kind if kind in ("openai_compat", "anthropic", "ollama") else "openai_compat"
+                )
+                ch = engine.channels.upsert(
+                    {
+                        "id": f"agent_{aid}",
+                        "name": ch_name,
+                        "kind": valid_kind,
+                        "base_url": base_url,
+                        "model": model,
+                        "api_key": api_key,
+                        "supports_vision": aid in ("elara", "claude", "codex", "gemini"),
+                    },
+                    make_active=bool(body.get("make_active", False)),
+                )
+                self._send_json(
+                    {
+                        "ok": True,
+                        "channel": ch.public_dict(),
+                        "channels": [c.public_dict() for c in engine.channels.list_channels()],
+                        "agents": engine.list_agents_status(),
+                    }
+                )
                 return
 
             if path == "/api/agents/custom":
@@ -1256,6 +1394,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if path.startswith("/api/schedules/"):
                 lst = engine.dsh_bridge.delete_schedule(path.split("/")[3])
                 self._send_json({"schedules": lst})
+                return
+            if path.startswith("/api/self-evolve/proposals/"):
+                engine.self_evolve.delete_proposal(path.split("/")[-1])
+                self._send_json({"ok": True})
                 return
             if path.startswith("/api/lessons/"):
                 engine.evolution.delete_lesson(path.split("/")[3])

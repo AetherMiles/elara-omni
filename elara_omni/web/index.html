@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.10.1" />
+  <link rel="stylesheet" href="/styles.css?v=0.12.0" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
   <link rel="stylesheet" href="/lab.css?v=12" />
@@ -47,6 +47,9 @@
         </button>
         <button class="sb-nav-btn" data-nav="apihub">
           <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>API 与模型
+        </button>
+        <button class="sb-nav-btn" data-nav="evolve">
+          <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>自主进化
         </button>
       </nav>
 
@@ -619,6 +622,42 @@
         </div>
       </section>
 
+      <!-- ══ VIEW 4.5: SELF-EVOLUTION LAB (Open-Source Scouting & Code Iteration) ══ -->
+      <section id="view-evolve" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <h1 class="page-title">自主进化 · 开源精华引擎</h1>
+            <p class="page-subtitle">抓取热门开源项目架构与交互精华 → 生成代码级升级方案 → 隔离工位自动改码跑测试 → 审阅 Diff 确认合入（支持一键撤回）</p>
+
+            <div class="group-card pad">
+              <div class="row-title" style="margin-bottom:8px;">输入任意 GitHub 开源仓库或搜索热门项目</div>
+              <div class="evo-input-grid">
+                <input id="evo-repo-input" class="clean-input" placeholder="如 emilkowalski/sonner 或完整 GitHub URL" />
+                <select id="evo-target-sel" class="clean-select">
+                  <option value="elara-omni">升级 ELARA Omni</option>
+                  <option value="developer-hub">升级 Developer Hub</option>
+                </select>
+                <button id="btn-evo-scout" class="act-pill primary">提炼升级方案</button>
+              </div>
+              <input id="evo-focus-input" class="clean-input" style="margin-top:8px;" placeholder="可选聚焦方向（如：吸收其微交互弹簧曲线、浮层定位或 Agent 容错机制）" />
+              <div id="evo-scout-status" class="row-sub" style="margin-top:8px;">提示：隔离工位试改不会触碰运行中的源码，所有变更均须通过测试与你的 Diff 确认。</div>
+            </div>
+
+            <div class="section-eyebrow" style="display:flex;justify-content:space-between;align-items:center;">
+              <span>开源灵感雷达</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input id="evo-search-input" class="clean-input" style="height:28px;width:190px;font-size:12px;" placeholder="搜 GitHub 热门（如 agent / ui）" />
+                <button id="btn-evo-search" class="act-pill soft" style="height:28px;font-size:12px;">搜索</button>
+              </div>
+            </div>
+            <div id="evo-repo-grid" class="evo-repo-grid"></div>
+
+            <div class="section-eyebrow">代码级进化提案（隔离试改 · 实测验证 · 可撤回）</div>
+            <div id="evo-proposals-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ══ VIEW 5: ALL FEATURES ══ -->
       <section id="view-features" class="view-pane hidden">
         <div class="scroll-view">
@@ -888,7 +927,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.4.0</div>
+                  <div id="about-ver" class="row-sub">v0.12.0</div>
                 </div>
               </div>
             </div>
@@ -980,7 +1019,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.11.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.12.0</div>
           </div>
         </div>
       </div>
@@ -1168,6 +1207,91 @@
     </div>
   </div>
 
+  <!-- ── DSH-Go Style Engine Login / Auth Sheet (Claude / Codex / DSH / Gemini) ── -->
+  <div id="agent-auth-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel auth-sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="auth-sheet-head">
+        <button id="btn-auth-sheet-close" class="icon-circle sm" title="返回">
+          <svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        </button>
+        <button id="btn-auth-sheet-refresh" class="act-pill soft" style="height:30px;font-size:12px;">↻ 刷新认证状态</button>
+      </div>
+      <h2 id="auth-sheet-title" class="auth-sheet-title">登录 Claude Agent</h2>
+      <div id="auth-sheet-status" class="auth-sheet-sub">还没登录</div>
+
+      <div class="section-eyebrow" style="padding-left:2px;">登录方式</div>
+      <div class="group-card">
+        <div class="group-row" id="auth-opt-account">
+          <span class="ico-badge round ico-indigo">
+            <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </span>
+          <div class="row-body">
+            <div id="auth-opt-acc-title" class="row-title">用官方账号登录</div>
+            <div id="auth-opt-acc-sub" class="row-sub">在浏览器或终端里完成授权登录</div>
+          </div>
+          <button id="btn-auth-opt-acc" class="act-pill neutral">登录</button>
+        </div>
+
+        <div class="group-row clickable" id="auth-opt-key">
+          <span class="ico-badge round ico-slate">
+            <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          </span>
+          <div class="row-body">
+            <div class="row-title">自定义渠道 / API Key</div>
+            <div class="row-sub">第三方中转、聚合站或自己的 Key，和官方登录随时切换</div>
+          </div>
+          <span class="chev">›</span>
+        </div>
+        <div id="auth-key-drawer" class="hidden" style="padding:12px 15px 14px;border-top:0.5px solid var(--rule-inset);display:flex;flex-direction:column;gap:8px;">
+          <input id="auth-key-url" class="clean-input" placeholder="Base URL（留空用默认官方地址）" />
+          <input id="auth-key-model" class="clean-input" placeholder="模型名（可选）" />
+          <input id="auth-key-secret" type="password" class="clean-input" placeholder="粘贴 API Key" />
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button id="btn-auth-key-cancel" class="act-pill neutral">取消</button>
+            <button id="btn-auth-key-save" class="act-pill primary">保存并启用</button>
+          </div>
+        </div>
+
+        <div class="group-row" id="auth-opt-term">
+          <span class="ico-badge round ico-blue">
+            <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          </span>
+          <div class="row-body">
+            <div class="row-title">在主机的终端登录</div>
+            <div id="auth-opt-term-sub" class="row-sub">登录一次，之后的对话都能用</div>
+          </div>
+          <button id="btn-auth-opt-term" class="act-pill soft">打开终端</button>
+        </div>
+      </div>
+
+      <p class="row-sub" style="margin:0 4px 16px;">换了以后，新开的对话才会用；已经开着的对话不变。</p>
+      <div style="text-align:center;">
+        <button id="btn-auth-still-use" class="auth-still-btn">仍然使用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── DSH-Go Style In-App OTA Update Sheet ── -->
+  <div id="ota-update-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel" style="max-width:440px;">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title">发现新版本</div>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+        <img src="/elara-icon.png" class="brand-avatar" style="width:46px;height:46px;border-radius:14px;" alt="ELARA" />
+        <div>
+          <div id="ota-sheet-ver" class="row-title" style="font-size:16px;">ELARA Omni</div>
+          <div id="ota-sheet-meta" class="row-sub">当前版本检查</div>
+        </div>
+      </div>
+      <div id="ota-sheet-notes" class="ota-notes-panel"></div>
+      <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-top:12px;">
+        <button id="btn-ota-sheet-later" class="act-pill neutral" style="height:40px;">稍后</button>
+        <a id="btn-ota-sheet-go" class="act-pill primary" style="height:40px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;" href="#" target="_blank" rel="noopener">立即更新</a>
+      </div>
+    </div>
+  </div>
+
   <!-- ── Pairing Token Modal ── -->
   <div id="auth-modal" class="sheet-backdrop hidden">
     <div class="sheet-panel">
@@ -1185,8 +1309,9 @@
   <script src="/command.js?v=13"></script>
   <script src="/hive.js?v=13"></script>
   <script src="/lab.js?v=13"></script>
-  <script src="/skydive.js?v=13"></script>
-  <script src="/features.js?v=13"></script>
-  <script src="/app.js?v=13"></script>
+  <script src="/skydive.js?v=14"></script>
+  <script src="/features.js?v=14"></script>
+  <script src="/evolve.js?v=14"></script>
+  <script src="/app.js?v=14"></script>
 </body>
 </html>

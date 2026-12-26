@@ -1,10 +1,17 @@
-# ELARA Omni (v0.11.0)
+# ELARA Omni (v0.12.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
 
-## 主机端新增能力评估与蜂巢文件接力合入
+## v0.12.0 引擎认证引导、双向跟手侧滑、手机实时扫码与开源自主进化
+
+- **DSH Go 同款多引擎登录/认证引导（`acp_hub.py` / `app.js`）**：切换 `Claude Agent`、`Codex`、`DSH`、`Gemini CLI`、`Qwen Code`、`OpenCode` 时自动探测本机 CLI 凭据与渠道 Key；未认证时主动弹出毛玻璃 **「登录 \<Agent\>」** 面板（官方账号登录 / 自定义渠道 API Key / 在主机终端一键打开登录 / 仍然使用），同时修复外部 CLI `stdin` 阻塞导致的 3 秒警告与报错卡片直达登录。
+- **自主进化 · 开源精华引擎（`self_evolve.py` / `evolve.js`）**：内置前沿前端与 Agent 开源雷达并支持任意 GitHub 仓库/关键词检索；抓取 README/Release 提炼**代码级升级提案**，一键在隔离工位副本修改代码并运行自动化测试（最多自动修复 2 轮），经你审阅统一 Diff 与测试报告后再确认合入，并支持原子**一键撤回**。
+- **双向实时跟手弹簧侧滑抽屉 + 高质感微动效**：对标 Emil Kowalski / Taste-Skill / DSH Go 手感，手机端任意位置右滑跟手拉出左侧导航、对话页左滑拉出右侧详情、反向轻滑弹性回弹关闭（120Hz `translate3d` + 渐进遮罩 + 滑动容器防误触），并升级 DSH Go 同款带勾选态蓝色开关与卡片光影层级。
+- **Android 手机端实时相机扫码直连 + DSH Go 风格 OTA 更新弹窗（`mobile_app/`）**：内置实时取景框扫码（`getUserMedia` + `BarcodeDetector`）、相册二维码截图识别与剪贴板粘贴，自动注入 `android.permission.CAMERA` 权限，彻底解决局域网 IP 变化重连不便；应用内新增毛玻璃 **「发现新版本」** OTA 弹窗。
+
+## 主机端能力评估与蜂巢文件接力合入
 
 - **多题型能力实测与策略对照（Agent 中心 → 能力评估）**：支持 `files-v1`（合成文件定位改写）、`bugfix-v1`（Bug 修复与独立单测验收）、`crossfile-v1`（跨文件多模块协同）与 `addtests-v1`（测试补齐与真实变异检验）四套固定题集；支持勾选同题对照 ELARA「标准执行 vs 辅助复读」记录通过率、耗时、Token 与估算费用；实测分数自动为蜂巢派活提供候选推荐与理由（仍由用户最终确认人选）。
 - **蜂巢子任务文件接力、确认合入、一键撤回与工位清理**：带项目目录的蜂巢协作支持可视化文件夹浏览与常用项目快捷填入，按 `after` 依赖自动将上游工位改动文件继承至下游独立工位并注入变更清单、代码差异与测试报告；完成工位支持「预览差异并合入原项目」（基线 SHA-256 冲突校验，`409` 中止），合入前自动存备份支持「撤回合入」（含合入后防误覆盖冲突校验），并支持「清理工位」释放过期 `data/workrooms/` 磁盘占用。
@@ -23,7 +30,7 @@
 4. **3 层自主进化引擎 + 顶流零闪烁交互**：轨迹记忆、避坑反思经验、一键技能结晶（Lv/XP）、`memory.md` + `mem0` 结构化事实记忆；晨雾蓝 / 深海石板双主题（与桌面工作台双向换肤同步）、零闪烁 rAF 流式排版、全站 Radix 悬浮下拉菜单、Sonner 轻提示与 `Ctrl+K` / `Ctrl+N` / `Ctrl+/` 快捷键。
 5. **手机扫码直连 + Android APK 自动构建与 OTA 推送更新**：
    - 本地零依赖生成离线配对二维码，同 Wi-Fi 或 Tailscale 手机扫码秒连；
-   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.11.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.11.0) 与 `latest.json` 应用内 OTA 更新清单。
+   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.12.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.12.0) 与 `latest.json` 应用内 OTA 更新清单（内置相机实时扫码与 OTA 更新弹窗）。
 
 ## 快速启动
 ```powershell

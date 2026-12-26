@@ -46,6 +46,177 @@ def invalidate_version_cache(bin_path: str = "") -> None:
             _VERSION_CACHE.clear()
 
 
+_AGENT_AUTH_META: dict[str, dict[str, str]] = {
+    "elara": {
+        "account_label": "用 DeepSeek 官方账号登录",
+        "account_sub": "免 API Key 直连官方平台，优先消耗赠金",
+        "key_kind": "openai_compat",
+        "default_url": "https://api.deepseek.com/v1",
+        "default_model": "deepseek-flash",
+        "login_cmd": "",
+    },
+    "dsh": {
+        "account_label": "用 DeepSeek 官方账号登录",
+        "account_sub": "登录一次自动同步到 ~/.dsh 凭据库",
+        "key_kind": "openai_compat",
+        "default_url": "https://api.deepseek.com/v1",
+        "default_model": "deepseek-flash",
+        "login_cmd": "dsh",
+    },
+    "claude": {
+        "account_label": "用 Claude 账号登录",
+        "account_sub": "打开终端/浏览器完成官方登录，之后所有对话可用",
+        "key_kind": "anthropic",
+        "default_url": "https://api.anthropic.com",
+        "default_model": "claude-sonnet-4-20250514",
+        "login_cmd": "claude",
+    },
+    "codex": {
+        "account_label": "用 ChatGPT 账号登录",
+        "account_sub": "用浏览器登录 ChatGPT / OpenAI 账号",
+        "key_kind": "openai_compat",
+        "default_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o",
+        "login_cmd": "codex login",
+    },
+    "gemini": {
+        "account_label": "用 Google 账号登录",
+        "account_sub": "在终端启动浏览器完成 Google 账号授权",
+        "key_kind": "openai_compat",
+        "default_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "default_model": "gemini-2.5-pro",
+        "login_cmd": "gemini",
+    },
+    "opencode": {
+        "account_label": "配置 OpenCode 账号",
+        "account_sub": "在终端运行 opencode auth login 或填自定义 Key",
+        "key_kind": "openai_compat",
+        "default_url": "https://api.deepseek.com/v1",
+        "default_model": "deepseek-chat",
+        "login_cmd": "opencode auth login",
+    },
+    "qwen": {
+        "account_label": "用通义千问账号登录",
+        "account_sub": "在终端启动浏览器完成 Qwen OAuth 登录或填 API Key",
+        "key_kind": "openai_compat",
+        "default_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "default_model": "qwen3-coder-plus",
+        "login_cmd": "qwen",
+    },
+}
+
+
+def _file_nonempty(p: Path) -> bool:
+    try:
+        return p.is_file() and p.stat().st_size > 2
+    except OSError:
+        return False
+
+
+def _json_has_key(p: Path, keys: tuple[str, ...]) -> bool:
+    try:
+        if not p.is_file() or p.stat().st_size > 256 * 1024:
+            return False
+        obj = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        return isinstance(obj, dict) and any(bool(obj.get(k)) for k in keys)
+    except (OSError, ValueError):
+        return False
+
+
+def probe_agent_auth(
+    agent_id: str,
+    *,
+    channels: list[ModelChannel] | None = None,
+    deepseek_signed_in: bool = False,
+    billing_route: str = "",
+) -> dict[str, Any]:
+    """Read-only check whether an agent has usable credentials (never returns secret values)."""
+    home = Path.home()
+    meta = _AGENT_AUTH_META.get(
+        agent_id,
+        {
+            "account_label": "在主机终端登录",
+            "account_sub": "按该 CLI 提示完成本地认证",
+            "key_kind": "openai_compat",
+            "default_url": "https://api.openai.com/v1",
+            "default_model": "gpt-4o",
+            "login_cmd": agent_id,
+        },
+    )
+    chs = channels or []
+
+    def has_ch_key(predicate: Callable[[ModelChannel], bool]) -> bool:
+        return any(bool(c.api_key.strip()) and predicate(c) for c in chs)
+
+    authenticated = False
+    method = "none"
+    label = "还没登录"
+
+    if agent_id == "elara":
+        if billing_route == "local_free":
+            authenticated, method, label = True, "local_free", "本地 Ollama 免费"
+        elif deepseek_signed_in and billing_route != "api_key":
+            authenticated, method, label = True, "oauth", "已登录 DeepSeek 账号"
+        elif has_ch_key(lambda _c: True):
+            authenticated, method, label = True, "api_key", "已配 API Key"
+        elif deepseek_signed_in:
+            authenticated, method, label = True, "oauth", "已登录 DeepSeek 账号"
+    elif agent_id == "dsh":
+        if deepseek_signed_in:
+            authenticated, method, label = True, "oauth", "已登录 DeepSeek 账号"
+        elif (
+            has_ch_key(lambda c: "deepseek" in (c.base_url + c.model).lower())
+            or bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
+            or _file_nonempty(home / ".dsh" / ".credentials.yaml")
+        ):
+            authenticated, method, label = True, "api_key", "已配置 DSH 凭据"
+    elif agent_id == "claude":
+        if has_ch_key(lambda c: c.kind == "anthropic" or "anthropic" in c.base_url.lower()) or bool(
+            os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        ):
+            authenticated, method, label = True, "api_key", "已配 Anthropic Key"
+        elif _file_nonempty(home / ".claude" / ".credentials.json") or _json_has_key(
+            home / ".claude.json", ("oauthAccount", "primaryApiKey")
+        ):
+            authenticated, method, label = True, "local_cli", "已登录 Claude 账号"
+    elif agent_id == "codex":
+        if has_ch_key(lambda c: "openai" in c.base_url.lower()) or bool(
+            os.environ.get("OPENAI_API_KEY", "").strip()
+        ):
+            authenticated, method, label = True, "api_key", "已配 OpenAI Key"
+        elif _file_nonempty(home / ".codex" / "auth.json"):
+            authenticated, method, label = True, "local_cli", "已登录 Codex 账号"
+    elif agent_id == "gemini":
+        if bool(os.environ.get("GEMINI_API_KEY", "").strip()) or has_ch_key(
+            lambda c: "generativelanguage" in c.base_url.lower() or "gemini" in c.model.lower()
+        ):
+            authenticated, method, label = True, "api_key", "已配 Gemini Key"
+        elif _file_nonempty(home / ".gemini" / "oauth_creds.json"):
+            authenticated, method, label = True, "local_cli", "已登录 Google 账号"
+    elif agent_id == "qwen":
+        if bool(os.environ.get("DASHSCOPE_API_KEY", "").strip()) or has_ch_key(
+            lambda c: "dashscope" in c.base_url.lower() or "qwen" in c.model.lower()
+        ):
+            authenticated, method, label = True, "api_key", "已配通义 Key"
+        elif _file_nonempty(home / ".qwen" / "oauth_creds.json"):
+            authenticated, method, label = True, "local_cli", "已登录 Qwen 账号"
+    elif agent_id == "opencode":
+        if has_ch_key(lambda _c: True) or _file_nonempty(
+            home / ".local" / "share" / "opencode" / "auth.json"
+        ):
+            authenticated, method, label = True, "api_key", "已配置认证"
+    else:
+        if has_ch_key(lambda _c: True):
+            authenticated, method, label = True, "api_key", "已配置共享渠道"
+
+    return {
+        "authenticated": authenticated,
+        "method": method,
+        "label": label,
+        **meta,
+    }
+
+
 @dataclass
 class AgentDescriptor:
     id: str
@@ -284,7 +455,14 @@ class AcpAgentHub:
     def get_descriptor(self, agent_id: str) -> AgentDescriptor | None:
         return next((a for a in self.all_descriptors() if a.id == agent_id), None)
 
-    def list_agents_status(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
+    def list_agents_status(
+        self,
+        *,
+        force_refresh: bool = False,
+        channels: list[ModelChannel] | None = None,
+        deepseek_signed_in: bool = False,
+        billing_route: str = "",
+    ) -> list[dict[str, Any]]:
         descs = self.all_descriptors()
         with self._lock:
             active_copy = dict(self._active_runs)
@@ -335,9 +513,58 @@ class AcpAgentHub:
                     "running_count": len(running),
                     "installing": bool(inst and inst.get("status") == "running"),
                     "install_log": (inst or {}).get("log", "")[-600:],
+                    "auth": probe_agent_auth(
+                        desc.id,
+                        channels=channels,
+                        deepseek_signed_in=deepseek_signed_in,
+                        billing_route=billing_route,
+                    ),
                 }
             )
         return out
+
+    def launch_auth_terminal(self, agent_id: str) -> tuple[bool, str]:
+        """Launch an interactive host terminal window so the user can sign in once to a CLI."""
+        desc = self.get_descriptor(agent_id)
+        if desc is None or desc.builtin:
+            return False, "该引擎无需终端登录，请使用 DeepSeek 账号或 API 中心。"
+        bin_path = _find_binary(desc.binary)
+        if not bin_path:
+            return False, f"{desc.name} 尚未安装，请先安装后再登录。"
+        login_cmds: dict[str, list[str]] = {
+            "claude": [bin_path],
+            "codex": [bin_path, "login"],
+            "gemini": [bin_path],
+            "dsh": [bin_path],
+            "opencode": [bin_path, "auth", "login"],
+            "qwen": [bin_path],
+        }
+        argv = login_cmds.get(agent_id, [bin_path])
+        env = _build_cli_env()
+        try:
+            if os.name == "nt":
+                # Open a visible interactive cmd/PowerShell window on host desktop
+                cmdline = subprocess.list2cmdline(argv)
+                subprocess.Popen(  # noqa: S603
+                    ["cmd.exe", "/k", cmdline],
+                    env=env,
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                )
+            else:
+                term = (
+                    shutil.which("x-terminal-emulator")
+                    or shutil.which("gnome-terminal")
+                    or shutil.which("xterm")
+                )
+                if not term:
+                    return (
+                        False,
+                        f"当前环境未检测到图形终端，请在主机终端运行：{' '.join(argv)}",
+                    )
+                subprocess.Popen([term, "-e", *argv], env=env)  # noqa: S603
+            return True, f"已在主机打开 {desc.name} 登录终端，完成登录后点击「刷新认证状态」。"
+        except Exception as exc:  # noqa: BLE001
+            return False, f"启动主机终端失败：{exc}"
 
     def active_runs_snapshot(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -489,6 +716,7 @@ class AcpAgentHub:
             proc = subprocess.Popen(  # noqa: S603
                 cmd,
                 cwd=str(cwd if cwd.exists() else Path.home()),
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 env=env,

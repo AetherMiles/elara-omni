@@ -135,6 +135,7 @@ window.createFeatures = function ({
       { title: "Skydive 实时语音看屏", sub: "远程指点电脑 + 流式逐句语音", run: () => setView("skydive") },
       { title: "蜂巢 · 派发任务", sub: "多 Agent 分工或各想各的", run: () => { setView("hive"); openHiveSheet(); } },
       { title: "Agent 中心 & 能力评估", sub: "管理本机 CLI、多题型实测与官方 DSH 桥接", run: () => setView("agents") },
+      { title: "自主进化 · 开源精华引擎", sub: "抓取热门开源项目 → 隔离工位改码测试 → Diff 确认合入", run: () => setView("evolve") },
       { title: "定时自动化（DSH Schedules）", sub: "管理每天或间隔自动运行的任务", run: () => { setView("features"); openFeatureSubpage("schedules"); } },
       { title: "切换深浅主题", sub: "在晨雾蓝与深海石板间切换", run: () => saveSetting({ theme: state.boot?.settings?.theme === "midnight" ? "mist_blue" : "midnight" }) },
     ];
