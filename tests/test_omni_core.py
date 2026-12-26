@@ -166,6 +166,12 @@ class OmniCoreTests(unittest.TestCase):
             ):
                 r = urllib.request.urlopen(f"http://127.0.0.1:{port}{p}", timeout=5)
                 self.assertEqual(r.status, 200)
+                if p == "/":
+                    html_txt = r.read().decode("utf-8")
+                    self.assertIn('<section id="view-home" class="view-pane">', html_txt)
+                    self.assertIn(
+                        '<aside id="inspector-pane" class="inspector-pane hidden">', html_txt
+                    )
                 if p == "/api/hive/dashboard":
                     board = json.loads(r.read().decode("utf-8"))
                     self.assertIn("recent", board)

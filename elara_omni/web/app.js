@@ -305,9 +305,7 @@
     $("btn-back").classList.toggle("hidden", isChat || isDesktop());
     $("btn-model-capsule").classList.toggle("hidden", !isChat);
     $("btn-inspector-toggle").classList.toggle("hidden", !isChat);
-    if (isWide()) {
-      $("inspector-pane").classList.toggle("hidden", !isChat);
-    }
+    $("inspector-pane").classList.toggle("hidden", !isChat);
     if (isChat) {
       $("top-act-ico").innerHTML = ICO_PHONE;
       $("btn-top-action").title = "Skydive 语音看屏";
@@ -529,7 +527,8 @@
     const evo = state.boot.evolution;
     const verTag = buildVersionTag(state.boot);
     $("evo-badge").textContent = `Lv.${evo.level} ${evo.rank} · ${evo.xp} XP`;
-    $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · ${esc(verTag)}`;
+    $("host-sub").innerHTML = `<span class="live-dot"></span><span class="host-sub-txt">运行中 · ${esc(verTag)}</span>`;
+    $("host-sub").title = `运行中 · ${verTag}`;
     $("insp-ver-val").textContent = `ELARA ${verTag}`;
 
     const defA = state.boot.agents.find((x) => x.id === state.boot.settings.default_agent && isHealthy(x));
@@ -546,6 +545,18 @@
     if (state.view==="home") setView("home");
     if (state.view==="chat" && !state.activeConvId && state.boot.conversations.length) {
       await selectConversation(state.boot.conversations[0].id);
+    }
+    if (state.boot.account?.refreshing) {
+      setTimeout(async () => {
+        try {
+          const acc = await api("/api/account");
+          if (state.boot && acc && typeof acc === "object") {
+            state.boot.account = acc;
+            renderAccountUI(acc);
+            updateRouteUI();
+          }
+        } catch {}
+      }, 1500);
     }
   }
 

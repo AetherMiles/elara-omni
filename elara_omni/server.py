@@ -404,7 +404,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "plugins": engine.registry.loaded_plugins,
                         "plugins_overview": engine.list_plugins_overview(),
                         "devhub": devhub_snap,
-                        "account": engine.account_snapshot(force=False),
+                        "account": engine.account_snapshot(force=False, non_blocking=True),
                         "dsh_bridge": engine.dsh_bridge.dsh_status(),
                         "schedules": engine.dsh_bridge.list_schedules(),
                         "tool_count": len(engine.registry.list_specs()),
@@ -472,9 +472,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 return
 
             if path == "/api/agents":
+                force_a = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
                 self._send_json(
                     {
-                        "agents": engine.hub.list_agents_status(),
+                        "agents": engine.hub.list_agents_status(force_refresh=force_a),
                         "active_runs": engine.hub.active_runs_snapshot(),
                     }
                 )
@@ -1190,6 +1191,15 @@ def main() -> int:
     engine = OmniEngine()
     httpd = ThreadingHTTPServer((args.host, args.port), _make_handler(engine, args.port))
     engine.store.recover_hives()
+
+    def _warmup_caches() -> None:
+        try:
+            engine.hub.list_agents_status()
+            engine.account_snapshot(force=False, non_blocking=False)
+        except Exception:  # noqa: BLE001
+            pass
+
+    threading.Thread(target=_warmup_caches, name="elara-warmup", daemon=True).start()
     lan = get_lan_ip()
     tok = engine.settings.get().pairing_token
     binfo = get_build_info()

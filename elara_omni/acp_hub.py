@@ -16,6 +16,7 @@ Every external Agent automatically inherits the unified Model Channel API Key & 
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import shutil
@@ -32,6 +33,17 @@ from elara_omni import VERSION
 from elara_omni.config import DATA_DIR, ModelChannel, detect_windows_proxy
 
 CUSTOM_AGENTS_FILE = DATA_DIR / "custom_agents.json"
+_VERSION_CACHE_LOCK = threading.Lock()
+_VERSION_CACHE: dict[str, tuple[float, int, str]] = {}
+_VERSION_CACHE_TTL_S = 120.0
+
+
+def invalidate_version_cache(bin_path: str = "") -> None:
+    with _VERSION_CACHE_LOCK:
+        if bin_path:
+            _VERSION_CACHE.pop(bin_path, None)
+        else:
+            _VERSION_CACHE.clear()
 
 
 @dataclass
@@ -172,9 +184,20 @@ def _decode_output(raw: bytes) -> str:
         return raw.decode("gbk", errors="replace")
 
 
-def _read_version(bin_path: str) -> str:
+def _read_version(bin_path: str, *, force: bool = False) -> str:
     if not bin_path or bin_path == "builtin":
         return "0.3.0"
+    try:
+        mtime_ns = Path(bin_path).stat().st_mtime_ns
+    except OSError:
+        mtime_ns = 0
+    now = time.monotonic()
+    if not force:
+        with _VERSION_CACHE_LOCK:
+            cached = _VERSION_CACHE.get(bin_path)
+            if cached and cached[1] == mtime_ns and (now - cached[0]) < _VERSION_CACHE_TTL_S:
+                return cached[2]
+    ver = ""
     try:
         proc = subprocess.run(
             [bin_path, "--version"],
@@ -184,13 +207,15 @@ def _read_version(bin_path: str) -> str:
             env=_build_cli_env(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if proc.returncode != 0:
-            return ""
-        txt = _decode_output(proc.stdout or proc.stderr).strip()
-        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-        return lines[0][:28] if lines else ""
+        if proc.returncode == 0:
+            txt = _decode_output(proc.stdout or proc.stderr).strip()
+            lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+            ver = lines[0][:28] if lines else ""
     except Exception:  # noqa: BLE001
-        return ""
+        ver = ""
+    with _VERSION_CACHE_LOCK:
+        _VERSION_CACHE[bin_path] = (now, mtime_ns, ver)
+    return ver
 
 
 class AcpAgentHub:
@@ -259,19 +284,39 @@ class AcpAgentHub:
     def get_descriptor(self, agent_id: str) -> AgentDescriptor | None:
         return next((a for a in self.all_descriptors() if a.id == agent_id), None)
 
-    def list_agents_status(self) -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
+    def list_agents_status(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
+        descs = self.all_descriptors()
         with self._lock:
             active_copy = dict(self._active_runs)
             inst_copy = dict(self._install_jobs)
-        for desc in self.all_descriptors():
-            path = _find_binary(desc.binary)
+
+        paths = {d.id: _find_binary(d.binary) for d in descs}
+        to_probe = [
+            (d.id, paths[d.id])
+            for d in descs
+            if not d.builtin and paths[d.id]
+        ]
+        versions: dict[str, str] = {}
+        if to_probe:
+            if len(to_probe) == 1:
+                aid, p = to_probe[0]
+                versions[aid] = _read_version(p, force=force_refresh)
+            else:
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(6, len(to_probe))
+                ) as pool:
+                    futs = {
+                        pool.submit(_read_version, p, force=force_refresh): aid
+                        for aid, p in to_probe
+                    }
+                    for fut, aid in futs.items():
+                        versions[aid] = fut.result()
+
+        out: list[dict[str, Any]] = []
+        for desc in descs:
+            path = paths[desc.id]
             installed = desc.builtin or bool(path)
-            ver = (
-                _read_version(path)
-                if (installed and not desc.builtin)
-                else (VERSION if desc.builtin else "")
-            )
+            ver = VERSION if desc.builtin else versions.get(desc.id, "")
             running = [r for r in active_copy.values() if r.get("agent_id") == desc.id]
             inst = inst_copy.get(desc.id)
             out.append(
@@ -373,6 +418,7 @@ class AcpAgentHub:
             if proc.stderr:
                 logs.append(_decode_output(proc.stderr)[-400:])
             ok = proc.returncode == 0
+            invalidate_version_cache()
             logs.append(
                 f"{'✅ 安装完成！' if ok else '❌ 安装失败（exit=' + str(proc.returncode) + '）'}"
             )

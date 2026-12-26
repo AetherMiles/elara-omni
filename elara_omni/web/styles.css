@@ -456,7 +456,8 @@ html, body {
 }
 .host-pill:hover { background: rgba(76, 99, 182, 0.08); }
 .host-title { font-size: 13px; font-weight: 600; line-height: 1.2; display: flex; align-items: center; gap: 6px; }
-.host-sub { font-size: 11px; color: var(--ink-faint); display: flex; align-items: center; gap: 5px; margin-top: 1px; }
+.host-sub { font-size: 11px; color: var(--ink-faint); display: flex; align-items: center; gap: 5px; margin-top: 1px; min-width: 0; white-space: nowrap; }
+.host-sub-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; flex-shrink: 0; }
 .live-dot.warn { background: var(--warn); }
 .bal-mini {

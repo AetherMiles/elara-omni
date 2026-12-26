@@ -124,8 +124,12 @@ class OmniEngine:
                 return c.api_key.strip()
         return ""
 
-    def account_snapshot(self, *, force: bool = False) -> dict[str, Any]:
-        return self.account.snapshot(api_key=self.get_deepseek_api_key(), force=force)
+    def account_snapshot(
+        self, *, force: bool = False, non_blocking: bool = False
+    ) -> dict[str, Any]:
+        return self.account.snapshot(
+            api_key=self.get_deepseek_api_key(), force=force, non_blocking=non_blocking
+        )
 
     def resolve_effective_channel(
         self, ch: ModelChannel

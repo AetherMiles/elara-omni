@@ -13,6 +13,7 @@ All credentials are stored strictly under git-ignored `data/deepseek_account.jso
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import hashlib
 import hmac
 import json
@@ -218,10 +219,17 @@ class DeepSeekAccountManager:
         self._lock = threading.Lock()
         self._data: dict[str, Any] = self._load()
         self._pending: dict[str, Any] | None = None
-        self._profile_cache: dict[str, Any] | None = None
-        self._balance_cache: dict[str, Any] | None = None
+        saved_prof = self._data.get("cached_profile")
+        saved_bal = self._data.get("cached_balance")
+        self._profile_cache: dict[str, Any] | None = (
+            saved_prof if isinstance(saved_prof, dict) else None
+        )
+        self._balance_cache: dict[str, Any] | None = (
+            saved_bal if isinstance(saved_bal, dict) else None
+        )
         self._models_cache: list[dict[str, Any]] | None = None
         self._cache_ts: float = 0.0
+        self._refreshing: bool = False
 
     def _load(self) -> dict[str, Any]:
         if self.path.exists():
@@ -418,6 +426,8 @@ class DeepSeekAccountManager:
         tok = self.get_token()
         with self._lock:
             self._data["token"] = ""
+            self._data.pop("cached_profile", None)
+            self._data.pop("cached_balance", None)
             self._pending = None
             self._profile_cache = None
             self._balance_cache = None
@@ -499,8 +509,67 @@ class DeepSeekAccountManager:
         except Exception:  # noqa: BLE001
             return None
 
+    def _refresh_sync(self, tok: str, api_key: str, proxy_url: str) -> None:
+        prof: dict[str, Any] | None = None
+        bal: dict[str, Any] | None = None
+        models: list[dict[str, Any]] = list(DEFAULT_DEEPSEEK_MODELS)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                f_prof = (
+                    pool.submit(self._fetch_account_profile, tok, proxy_url) if tok else None
+                )
+                f_bal = (
+                    pool.submit(self._fetch_account_balance, tok, proxy_url)
+                    if tok
+                    else (
+                        pool.submit(fetch_api_key_balance, api_key, proxy_url)
+                        if api_key.strip()
+                        else None
+                    )
+                )
+                f_models = pool.submit(
+                    fetch_deepseek_models,
+                    api_key=api_key,
+                    account_token=tok,
+                    proxy_url=proxy_url,
+                )
+                prof = f_prof.result() if f_prof else None
+                bal = f_bal.result() if f_bal else None
+                if bal is None and tok and api_key.strip():
+                    bal = fetch_api_key_balance(api_key, proxy_url)
+                models = f_models.result()
+        finally:
+            now = time.time()
+            with self._lock:
+                dirty = False
+                if prof is not None:
+                    self._profile_cache = prof
+                    if self._data.get("cached_profile") != prof:
+                        self._data["cached_profile"] = prof
+                        dirty = True
+                if bal is not None:
+                    self._balance_cache = bal
+                    if self._data.get("cached_balance") != bal:
+                        self._data["cached_balance"] = bal
+                        dirty = True
+                elif not tok and not api_key.strip():
+                    self._balance_cache = {"status": "no_key", "available": False}
+                self._models_cache = models
+                self._cache_ts = now
+                self._refreshing = False
+                if dirty:
+                    try:
+                        self._save()
+                    except OSError:
+                        pass
+
     def snapshot(
-        self, *, api_key: str = "", force: bool = False, proxy_url: str = ""
+        self,
+        *,
+        api_key: str = "",
+        force: bool = False,
+        proxy_url: str = "",
+        non_blocking: bool = False,
     ) -> dict[str, Any]:
         """Return safe account + balance + live model catalog snapshot (cached 45s)."""
         now = time.time()
@@ -508,24 +577,21 @@ class DeepSeekAccountManager:
         need_refresh = force or (now - self._cache_ts > 45.0) or self._models_cache is None
 
         if need_refresh:
-            prof = self._fetch_account_profile(tok, proxy_url) if tok else None
-            bal: dict[str, Any] | None = None
-            if tok:
-                bal = self._fetch_account_balance(tok, proxy_url)
-            if bal is None and api_key.strip():
-                bal = fetch_api_key_balance(api_key, proxy_url)
-            models = fetch_deepseek_models(
-                api_key=api_key, account_token=tok, proxy_url=proxy_url
-            )
-            with self._lock:
-                if prof is not None:
-                    self._profile_cache = prof
-                if bal is not None:
-                    self._balance_cache = bal
-                elif not tok and not api_key.strip():
-                    self._balance_cache = {"status": "no_key", "available": False}
-                self._models_cache = models
-                self._cache_ts = now
+            if non_blocking and not force:
+                start_bg = False
+                with self._lock:
+                    if not self._refreshing:
+                        self._refreshing = True
+                        start_bg = True
+                if start_bg:
+                    threading.Thread(
+                        target=self._refresh_sync,
+                        args=(tok, api_key, proxy_url),
+                        name="elara-account-refresh",
+                        daemon=True,
+                    ).start()
+            else:
+                self._refresh_sync(tok, api_key, proxy_url)
 
         with self._lock:
             pend = self._pending
@@ -541,5 +607,6 @@ class DeepSeekAccountManager:
                 "balance": self._balance_cache or {"status": "unknown", "available": False},
                 "models": list(self._models_cache or DEFAULT_DEEPSEEK_MODELS),
                 "pending": pending_view,
+                "refreshing": self._refreshing,
                 "links": {"top_up_url": TOP_UP_URL, "usage_url": USAGE_URL},
             }
