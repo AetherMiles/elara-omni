@@ -66,6 +66,19 @@ class HiveTests(unittest.TestCase):
         self.engine.store.save_hive(m)
         self.assertIsNone(self.engine.store.hive_dashboard(cid)["mission"])
 
+    def test_hive_handoff_receipt_attachment(self):
+        cid = self.engine.run_hive_async("交接目标", ["elara"])["id"]
+        self.finish(cid)
+        hid = "abcdef0123456789abcdef01"
+        updated = self.engine.store.attach_hive_handoff(cid, hid, "蜂巢送审标题", "knowledge_topic")
+        self.assertIsNotNone(updated)
+        board = self.engine.store.hive_dashboard(cid)
+        self.assertEqual(board["devhub_handoffs"][0]["handoff_id"], hid)
+        # Same revision still surfaces devhub_handoffs so approval status refreshes live
+        polled = self.engine.store.hive_dashboard(cid, board["revision"])
+        self.assertNotIn("mission", polled)
+        self.assertEqual(polled["devhub_handoffs"][0]["handoff_id"], hid)
+
     def test_partial_failure(self):
         self.engine.hub.run_external_agent.side_effect = RuntimeError("error")
         m = self.finish(self.engine.run_hive_async("目标", ["elara", "cli"], mode="parallel")["id"])

@@ -366,6 +366,37 @@ class OmniStore:
                 ),
             )
 
+    def attach_hive_handoff(
+        self, conv_id: str, handoff_id: str, title: str, kind: str
+    ) -> dict[str, Any] | None:
+        """Persist a DevHub APR handoff ticket on a Hive mission for approval status tracking."""
+        if not conv_id or not handoff_id:
+            return None
+        with self._lock, self._conn() as c:
+            row = c.execute(
+                "SELECT snapshot FROM hive_runs WHERE conv_id=?", (conv_id,)
+            ).fetchone()
+            if not row:
+                return None
+            mission = json.loads(row["snapshot"])
+            existing = list(mission.get("devhub_handoffs") or [])
+            if not any(h.get("handoff_id") == handoff_id for h in existing):
+                existing.insert(
+                    0,
+                    {
+                        "handoff_id": handoff_id,
+                        "title": title[:160],
+                        "kind": kind,
+                        "sent_at": _now(),
+                    },
+                )
+            mission["devhub_handoffs"] = existing[:8]
+            c.execute(
+                "UPDATE hive_runs SET snapshot=?, revision=revision+1 WHERE conv_id=?",
+                (json.dumps(mission, ensure_ascii=False), conv_id),
+            )
+            return mission
+
     def hive_dashboard(self, selected: str = "", revision: str = "") -> dict[str, Any]:
         with self._lock, self._conn() as c:
             recent = [
@@ -382,9 +413,15 @@ class OmniStore:
                 "SELECT revision, snapshot FROM hive_runs WHERE conv_id=?", (selected,)
             ).fetchone()
             key = f"{selected}:{row['revision']}" if row else ""
-            result: dict[str, Any] = {"recent": recent, "revision": key}
+            snap = json.loads(row["snapshot"]) if row else None
+            result: dict[str, Any] = {
+                "recent": recent,
+                "revision": key,
+                "selected_id": selected,
+                "devhub_handoffs": list((snap or {}).get("devhub_handoffs") or []),
+            }
             if not row or revision != key:
-                result["mission"] = json.loads(row["snapshot"]) if row else None
+                result["mission"] = snap
             return result
 
     def recover_hives(self) -> None:

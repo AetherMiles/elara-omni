@@ -109,3 +109,17 @@ body[data-theme=midnight] .hv-window { filter:brightness(.6) hue-rotate(26deg) }
   #hv-job .hv-row button { background:var(--accent-soft); padding:8px 2px }
   #hv-job .hv-goal { margin-top:12px }
 }
+
+.hv-apr-strip { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px }
+.hv-apr { display:inline-flex; align-items:center; gap:5px; padding:5px 11px; border-radius:999px; font-size:12px; font-weight:600; text-decoration:none; border:1px solid var(--rule); background:var(--accent-soft); color:var(--accent-on-soft) }
+.hv-apr:hover { filter:brightness(0.96) }
+.hv-apr.s-pending,.hv-apr.s-ticket { background:var(--warn-soft); color:var(--warn); border-color:transparent }
+.hv-apr.s-approved,.hv-apr.s-applied { background:#e6f6ee; color:#1f7a4d; border-color:#bce5cf }
+body[data-theme=midnight] .hv-apr.s-approved, body[data-theme=midnight] .hv-apr.s-applied { background:#1a362a; color:#79e5ae; border-color:#2c5e47 }
+.hv-apr.s-rejected,.hv-apr.s-expired { background:var(--danger-soft); color:var(--danger); border-color:transparent }
+.cr-tests { margin:6px 0; padding:8px 10px; border-radius:10px; background:var(--accent-soft); font-size:12px; line-height:1.5 }
+.cr-tests.ok { background:#e6f6ee; color:#1f7a4d }
+.cr-tests.fail { background:var(--danger-soft); color:var(--danger) }
+body[data-theme=midnight] .cr-tests.ok { background:#1a362a; color:#79e5ae }
+.cr-diff { margin-top:6px }
+.cr-diff pre { max-height:220px; font-size:12px; font-family:ui-monospace,Consolas,monospace }

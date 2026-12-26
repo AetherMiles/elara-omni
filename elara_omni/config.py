@@ -5,10 +5,14 @@ All private runtime data & API keys live strictly under git-ignored `data/`.
 
 from __future__ import annotations
 
+import datetime
+import functools
 import json
 import os
 import secrets
+import shutil
 import socket
+import subprocess
 import sys
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -38,6 +42,43 @@ def resolve_devhub_root() -> Path:
         return sibling
     legacy = Path(r"D:\projects\developer-hub")
     return legacy if legacy.exists() else sibling
+
+
+@functools.lru_cache(maxsize=1)
+def get_build_info() -> dict[str, Any]:
+    """Read running Git commit & startup timestamp once at host boot."""
+    commit = "unknown"
+    dirty = False
+    git_bin = shutil.which("git")
+    if git_bin:
+        try:
+            proc = subprocess.run(
+                [git_bin, "rev-parse", "--short", "HEAD"],
+                cwd=PROJECT_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                commit = proc.stdout.strip()[:12]
+            st = subprocess.run(
+                [git_bin, "status", "--porcelain"],
+                cwd=PROJECT_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if st.returncode == 0:
+                dirty = bool(st.stdout.strip())
+        except Exception:  # noqa: BLE001
+            pass
+    return {
+        "commit": commit,
+        "dirty": dirty,
+        "started_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
 
 
 DESKTOP_PROVIDERS_FILE = (

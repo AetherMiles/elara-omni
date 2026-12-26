@@ -7,11 +7,24 @@ reads credentials/sessions/tokens, and never returns deleted/invalidated memorie
 
 from __future__ import annotations
 
+import contextlib
 import os
+import re
 import sqlite3
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
+
+_HANDOFF_ID_RE = re.compile(r"^[0-9a-f]{24}$")
+_APR_STATUS_LABELS: dict[str, str] = {
+    "pending": "待审阅",
+    "approved": "已批准",
+    "applied": "已写入正式库",
+    "rejected": "已拒绝",
+    "expired": "已过期",
+}
 
 
 def resolve_devhub_db_path() -> Path | None:
@@ -33,13 +46,91 @@ def resolve_devhub_db_path() -> Path | None:
     return None
 
 
-def _connect_readonly(db_path: Path) -> sqlite3.Connection:
+@contextlib.contextmanager
+def _connect_readonly(db_path: Path) -> Iterator[sqlite3.Connection]:
     encoded = quote(db_path.as_posix(), safe="/:")
     uri = f"file:{encoded}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=1.5)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only = ON")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only = ON")
+        yield conn
+    finally:
+        conn.close()
+
+
+def _format_apr_code(raw_number: Any) -> str:
+    txt = str(raw_number or "").strip()
+    if txt.upper().startswith("APR-"):
+        return txt
+    try:
+        return f"APR-{int(txt):03d}"
+    except (TypeError, ValueError):
+        return txt or "APR-???"
+
+
+def _format_uuid(raw_id: Any) -> str:
+    txt = str(raw_id or "").strip()
+    try:
+        return str(uuid.UUID(txt))
+    except ValueError:
+        return txt
+
+
+def query_handoff_approvals(
+    handoff_ids: list[str], db_path: Path | None = None
+) -> list[dict[str, Any]]:
+    """Read-only lookup of Developer Hub APR-xxx candidates created from Omni handoff IDs."""
+    clean_ids = [h.strip().lower() for h in handoff_ids if _HANDOFF_ID_RE.fullmatch(str(h).strip())]
+    if not clean_ids:
+        return []
+    target = db_path or resolve_devhub_db_path()
+    if target is None or not target.is_file():
+        return []
+    try:
+        with _connect_readonly(target) as conn:
+            if not _table_exists(conn, "model_api_typedcandidate"):
+                return []
+            cols = {
+                str(r[1])
+                for r in conn.execute("PRAGMA table_info(model_api_typedcandidate)").fetchall()
+            }
+            if "idempotency_key" not in cols:
+                return []
+            clauses = " OR ".join("idempotency_key LIKE ?" for _ in clean_ids)
+            params = [f"omni:{hid}:%" for hid in clean_ids]
+            upd_col = "updated_at" if "updated_at" in cols else "created_at"
+            rows = conn.execute(
+                f"SELECT id, number, candidate_kind, status, title, idempotency_key, "
+                f"created_at, {upd_col} AS updated_at "
+                f"FROM model_api_typedcandidate WHERE {clauses} "
+                f"ORDER BY created_at DESC LIMIT 20",
+                params,
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                ik = str(r["idempotency_key"] or "")
+                parts = ik.split(":")
+                hid = parts[1] if len(parts) >= 2 else ""
+                cid = _format_uuid(r["id"])
+                st = str(r["status"] or "pending")
+                out.append(
+                    {
+                        "id": cid,
+                        "handoff_id": hid,
+                        "code": _format_apr_code(r["number"]),
+                        "status": st,
+                        "status_label": _APR_STATUS_LABELS.get(st, st),
+                        "candidate_kind": str(r["candidate_kind"] or ""),
+                        "title": str(r["title"] or ""),
+                        "detail_path": f"/ai/approvals/{cid}/" if cid else "/ai/approvals/",
+                        "created_at": str(r["created_at"] or ""),
+                        "updated_at": str(r["updated_at"] or ""),
+                    }
+                )
+            return out
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
@@ -138,7 +229,8 @@ def query_workspace_summary(db_path: Path | None = None) -> tuple[bool, str]:
                 ).fetchall()
                 pend_desc = (
                     "；".join(
-                        f"{r['number']}[{r['candidate_kind']}] {str(r['title'])[:32]}"
+                        f"{_format_apr_code(r['number'])}[{r['candidate_kind']}] "
+                        f"{str(r['title'])[:32]}"
                         for r in pend_rows
                     )
                     if pend_rows

@@ -172,6 +172,8 @@ class OmniCoreTests(unittest.TestCase):
                 if p == "/api/health":
                     obj = json.loads(r.read().decode("utf-8"))
                     self.assertEqual(obj["version"], VERSION)
+                    self.assertIn("commit", obj)
+                    self.assertIn("started_at", obj)
             dsh = json.loads(
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/dsh/status", timeout=5).read()
             )
@@ -242,6 +244,7 @@ class OmniCoreTests(unittest.TestCase):
         from plugins.comfyui_bridge import register_tools as register_comfy
         from plugins.devhub_bridge import (
             query_active_memories,
+            query_handoff_approvals,
             query_knowledge_and_projects,
             query_workspace_snapshot,
             query_workspace_summary,
@@ -276,8 +279,8 @@ class OmniCoreTests(unittest.TestCase):
                     id TEXT, title TEXT, content TEXT, updated_at TEXT
                 );
                 CREATE TABLE model_api_typedcandidate (
-                    id TEXT, number TEXT, candidate_kind TEXT, status TEXT,
-                    title TEXT, created_at TEXT
+                    id TEXT, number INTEGER, candidate_kind TEXT, status TEXT,
+                    title TEXT, idempotency_key TEXT, created_at TEXT, updated_at TEXT
                 );
                 INSERT INTO projects_project VALUES
                     ('p1', '机器人大脑', 'ROS2 与 VLA 协同', 'active', '2026-12-24');
@@ -288,7 +291,11 @@ class OmniCoreTests(unittest.TestCase):
                 INSERT INTO knowledge_knowledgetopic VALUES
                     ('k1', 'RoPE 位置编码', '复平面旋转相对位置编码', '2026-12-24');
                 INSERT INTO model_api_typedcandidate VALUES
-                    ('c1', 'APR-001', 'memory', 'pending', '待审经验', '2026-12-24');
+                    ('11111111222233334444555566667777', 1, 'memory', 'pending', '待审经验',
+                     'omni:aaaaaaaaaaaaaaaaaaaaaaaa:memory', '2026-12-24', '2026-12-24'),
+                    ('88888888222233334444555566667777', 2, 'knowledge_topic', 'applied',
+                     '蜂巢已落地结论', 'omni:bbbbbbbbbbbbbbbbbbbbbbbb:knowledge_topic',
+                     '2026-12-25', '2026-12-26');
                 """
             )
             conn.commit()
@@ -298,7 +305,21 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue(ok_s)
             self.assertIn("机器人大脑", summary)
             self.assertIn("可维护有效记忆：1 条", summary)
-            self.assertIn("APR-001", summary)
+            self.assertIn("APR-001[memory]", summary)
+
+            aprs = query_handoff_approvals(
+                ["aaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbb", "invalid"], db_path
+            )
+            self.assertEqual(len(aprs), 2)
+            by_hid = {a["handoff_id"]: a for a in aprs}
+            self.assertEqual(by_hid["aaaaaaaaaaaaaaaaaaaaaaaa"]["code"], "APR-001")
+            self.assertEqual(by_hid["aaaaaaaaaaaaaaaaaaaaaaaa"]["status_label"], "待审阅")
+            self.assertEqual(by_hid["bbbbbbbbbbbbbbbbbbbbbbbb"]["code"], "APR-002")
+            self.assertEqual(by_hid["bbbbbbbbbbbbbbbbbbbbbbbb"]["status_label"], "已写入正式库")
+            self.assertEqual(
+                by_hid["bbbbbbbbbbbbbbbbbbbbbbbb"]["detail_path"],
+                "/ai/approvals/88888888-2222-3333-4444-555566667777/",
+            )
 
             snap = query_workspace_snapshot(db_path)
             self.assertTrue(snap["available"])
@@ -325,7 +346,11 @@ class OmniCoreTests(unittest.TestCase):
                 register_comfy(reg)
                 list_spec = reg.get("list_ai_models")
                 assert list_spec is not None
-                ok_trav, msg_trav = list_spec.handler({"subdir": "../.."}, None)
+                ctx_c = ToolContext(cwd=Path(td), abort_event=threading.Event(), state={})
+                res_trav = list_spec.handler({"subdir": "../.."}, ctx_c)
+                ok_trav, msg_trav = (
+                    res_trav if isinstance(res_trav, tuple) else (res_trav.ok, res_trav.text)
+                )
                 self.assertFalse(ok_trav)
                 self.assertIn("禁止访问", msg_trav)
 

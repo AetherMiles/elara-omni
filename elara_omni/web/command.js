@@ -79,7 +79,18 @@ window.createCommandRoom = function({$,esc,api,toast,state}){
   function info(m){
     const stats=m.runtime;
     const result=stats?'<p>工具 '+stats.steps.length+' 次 · 回读 '+stats.verified+' 份 · '+(stats.strategy==="assisted"?"辅助复读":"标准执行")+'</p><p>'+stats.steps.map(s=>esc(s.tool)+(s.ok?" ✓":" ×")).join("　")+'</p>':"";
-    return result+(m.task?'<p>'+esc(m.task)+'</p>':"")+(m.after?.length?'<p>接收任务 '+m.after.join("、")+' 的交付</p>':"")+
+    const t=stats?.tests;
+    let testBox="";
+    if(t){
+      const base=t.baseline?(t.baseline.ok?"基线通过":"基线失败"):"无基线";
+      const fin=t.final?(t.final.ok?"终验通过 ✓":"终验失败 ✕"):"未终验";
+      const cls=t.final?(t.final.ok?"ok":"fail"):"";
+      const retry=t.retries?" · 自动修复重试 "+t.retries+" 次":"";
+      testBox='<div class="cr-tests '+cls+'"><b>实测验证</b>：'+base+' → '+fin+'（共跑 '+(t.runs||0)+' 次'+retry+'）'+
+        (t.final?.summary?'<br>'+esc(t.final.summary):"")+'</div>';
+    }
+    const diffBox=stats?.diff?'<details class="cr-diff"><summary>查看代码差异 (Diff)</summary><pre>'+esc(stats.diff)+'</pre></details>':"";
+    return result+testBox+diffBox+(m.task?'<p>'+esc(m.task)+'</p>':"")+(m.after?.length?'<p>接收任务 '+m.after.join("、")+' 的交付</p>':"")+
       (m.room?'<div class="cr-folder">独立目录<code>'+esc(m.room)+'</code>'+
         (m.changes?.length?"文件变更 · "+(m.change_count??"待核实")+"<br>"+m.changes.map(esc).join("<br>"):"未检测到可列出的源文件变更")+'</div>':"");
   }

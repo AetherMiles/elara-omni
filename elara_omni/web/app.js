@@ -495,6 +495,14 @@
     }
   }
 
+  function buildVersionTag(boot) {
+    if (!boot) return "";
+    const c = boot.commit && boot.commit !== "unknown"
+      ? ` · ${boot.commit}${boot.dirty ? "*" : ""}`
+      : "";
+    return `v${boot.version || ""}${c}`;
+  }
+
   async function sendToDevHubApproval(payload) {
     try {
       const r = await api("/api/devhub/handoff", {
@@ -506,9 +514,11 @@
         `/ai/approvals/omni-handoff/?id=${encodeURIComponent(r.handoff_id)}`
       );
       window.open(url, "_blank", "noopener");
-      toast("已打开 Developer Hub 待审确认页，请人工核对后写入 APR 队列", "ok");
+      toast("已打开 Developer Hub 待审确认页，提交后审批编号将自动回显", "ok");
+      return r;
     } catch (err) {
       toast("发送至 Developer Hub 失败：" + (err && err.message ? err.message : "请检查连接"), "error");
+      return null;
     }
   }
 
@@ -517,9 +527,10 @@
     document.body.dataset.theme = state.boot.settings.theme || "mist_blue";
     syncDevhubLinks();
     const evo = state.boot.evolution;
+    const verTag = buildVersionTag(state.boot);
     $("evo-badge").textContent = `Lv.${evo.level} ${evo.rank} · ${evo.xp} XP`;
-    $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · v${esc(state.boot.version)}`;
-    $("insp-ver-val").textContent = `ELARA v${state.boot.version}`;
+    $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · ${esc(verTag)}`;
+    $("insp-ver-val").textContent = `ELARA ${verTag}`;
 
     const defA = state.boot.agents.find((x) => x.id === state.boot.settings.default_agent && isHealthy(x));
     state.selectedAgentId = defA ? defA.id : "elara";
@@ -810,7 +821,7 @@
     es.onopen = () => {
       state.sseRetryMs = 1500;
       if (state.boot) {
-        $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · v${esc(state.boot.version)}`;
+        $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · ${esc(buildVersionTag(state.boot))}`;
       }
     };
     es.onerror = () => {
@@ -1052,6 +1063,7 @@
     openConversation(id) { setView("chat"); selectConversation(id); },
     manage() { setView("agents"); },
     sendToDevHub: sendToDevHubApproval,
+    resolveDevhubUrl,
   });
   const capabilityLab=window.createCapabilityLab({$,api,esc,toast,openDialog,state});
   const station=window.createStation({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast});
@@ -1787,7 +1799,7 @@
     $("set-theme").value = s.theme || "mist_blue";
     $("set-collapse").checked = Boolean(s.collapse_process_on_done);
     $("set-ota-url").value = s.ota_manifest_url || "";
-    $("about-ver").textContent = `v${state.boot.version} · ${state.boot.host.lan_url}`;
+    $("about-ver").textContent = `${buildVersionTag(state.boot)} · ${state.boot.host.lan_url}`;
     enhanceSelects($("view-settings"));
     updateEngineBadges();
   }

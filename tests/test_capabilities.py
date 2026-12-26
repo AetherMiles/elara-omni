@@ -66,7 +66,99 @@ class CapabilityTests(unittest.TestCase):
             ok, _ = r.invoke("write_file", {"path": relative, "content": "bad"})
             self.assertFalse(ok, relative)
         self.assertFalse(r.invoke("run_shell", {})[0])
+        self.assertFalse(r.invoke("run_tests", {"kind": "bash", "target": ""})[0])
+        self.assertFalse(r.invoke("run_tests", {"kind": "unittest", "target": "../escape.py"})[0])
+        self.assertFalse(r.invoke("run_tests", {"kind": "unittest", "target": "-c evil"})[0])
         self.assertEqual((self.room / ".env").read_text(), "private")
+
+    def test_workroom_baseline_test_verify_and_retry_loop(self):
+        (self.room / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf8")
+        (self.room / "test_calc.py").write_text(
+            "import unittest\nfrom calc import add\n\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(add(2, 3), 5)\n",
+            encoding="utf8",
+        )
+        replies = iter(
+            [
+                ProviderResponse(tool_calls=[ToolCall("t1", "read_file", {"path": "calc.py"})]),
+                # First edit is still wrong -> auto-verify runs unittest, fails, triggers retry 1!
+                ProviderResponse(
+                    tool_calls=[
+                        ToolCall(
+                            "t2",
+                            "edit_file",
+                            {"path": "calc.py", "old_text": "return a - b", "new_text": "return a"},
+                        )
+                    ]
+                ),
+                ProviderResponse(text="已尝试修复 calc.py"),
+                # Retry turn: fixes calc.py properly and finishes -> auto-verify passes!
+                ProviderResponse(
+                    tool_calls=[
+                        ToolCall(
+                            "t3",
+                            "edit_file",
+                            {
+                                "path": "calc.py",
+                                "old_text": "return a",
+                                "new_text": "return a + b",
+                            },
+                        )
+                    ]
+                ),
+                ProviderResponse(text="已根据测试失败输出修复 calc.py，加法测试已通过。"),
+            ]
+        )
+        with patch.object(file_runtime, "call_channel", side_effect=lambda *a, **kw: next(replies)):
+            ok, text, stats = file_runtime.run(
+                self.room, self.stop, None, {}, "sys", "修复 calc.py 中的 add 函数", False
+            )
+        self.assertTrue(ok, stats)
+        self.assertIn("已通过", text)
+        self.assertFalse(stats["tests"]["baseline"]["ok"])
+        self.assertTrue(stats["tests"]["final"]["ok"])
+        self.assertEqual(stats["tests"]["retries"], 1)
+        self.assertIn("+    return a + b", stats["diff"])
+        self.assertEqual(stats["unresolved"], [])
+
+    def test_workroom_test_failure_exhausts_retries_cleanly(self):
+        (self.room / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf8")
+        (self.room / "test_calc.py").write_text(
+            "import unittest\nfrom calc import add\n\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(add(2, 3), 5)\n",
+            encoding="utf8",
+        )
+        replies = iter(
+            [
+                ProviderResponse(tool_calls=[ToolCall("t1", "read_file", {"path": "calc.py"})]),
+                ProviderResponse(
+                    tool_calls=[
+                        ToolCall(
+                            "t2",
+                            "edit_file",
+                            {"path": "calc.py", "old_text": "return a - b", "new_text": "return 0"},
+                        )
+                    ]
+                ),
+                ProviderResponse(text="第一次尝试"),
+                ProviderResponse(text="第二次未改好"),
+                ProviderResponse(text="第三次仍未通过"),
+            ]
+        )
+        with patch.object(file_runtime, "call_channel", side_effect=lambda *a, **kw: next(replies)):
+            ok, text, stats = file_runtime.run(
+                self.room, self.stop, None, {}, "sys", "修复 calc.py", False
+            )
+        self.assertFalse(ok)
+        self.assertIn("测试验证未通过", text)
+        self.assertFalse(stats["tests"]["final"]["ok"])
+        self.assertEqual(stats["tests"]["retries"], file_runtime.MAX_TEST_RETRIES)
+        self.assertIn("tests:failed", stats["unresolved"])
+        self.assertIn("+    return 0", stats["diff"])
 
     def test_read_edit_conflict_syntax_and_readback(self):
         f = self.room / "data.json"

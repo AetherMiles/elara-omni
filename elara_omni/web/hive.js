@@ -1,8 +1,8 @@
 // One board per page. Snapshots are read-only and scoped to a conversation.
-window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDialog, openConversation, manage, refresh, sendToDevHub}) {
+window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDialog, openConversation, manage, refresh, sendToDevHub, resolveDevhubUrl}) {
   const cr=window.createCommandRoom({$,state,esc,api,toast});
   const ready = () => (state.boot?.agents || []).filter(isHealthy);
-  let defaults={}, busy=[];
+  let defaults={}, busy=[], handoffs=[], approvals=[];
   const labels = {blocked:"受阻",busy:"忙碌",ready:"就绪", queued:"排队", running:"执行中", done:"完成", failed:"失败",
     stopped:"已停止", interrupted:"已中断", partial:"部分完成"};
   const colors = ["#5476dc","#e78350","#219b90","#9369ce","#d2648b","#3286b0"];
@@ -90,10 +90,37 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("hv-manage").hidden=!!job;
     $("hv-patrol").disabled=members.length<2;
     if(members.length<2 && mode==="patrol") changeMode("lobby");
+    const aprStrip = (() => {
+      if (!job || (!handoffs.length && !approvals.length)) return "";
+      const byHid = Object.create(null);
+      for (const a of approvals) {
+        if (a.handoff_id) byHid[a.handoff_id] = a;
+      }
+      const pills = [];
+      for (const h of handoffs.slice(0, 4)) {
+        const matched = byHid[h.handoff_id];
+        if (matched) {
+          const href = resolveDevhubUrl ? resolveDevhubUrl(matched.detail_path) : matched.detail_path;
+          pills.push(
+            '<a class="hv-apr s-' + esc(matched.status) + '" href="' + esc(href) + '" target="_blank" rel="noopener">' +
+            esc(matched.code) + " · " + esc(matched.status_label) + " ↗</a>"
+          );
+        } else {
+          const href = resolveDevhubUrl
+            ? resolveDevhubUrl("/ai/approvals/omni-handoff/?id=" + encodeURIComponent(h.handoff_id))
+            : "#";
+          pills.push(
+            '<a class="hv-apr s-ticket" href="' + esc(href) + '" target="_blank" rel="noopener">' +
+            "已送审票据 · 待在 DevHub 提交 ↗</a>"
+          );
+        }
+      }
+      return pills.length ? '<div class="hv-apr-strip">' + pills.join("") + "</div>" : "";
+    })();
     $("hv-job").innerHTML=job?'<div class="hv-row">'+status(job)+clock(job)+button("chat","打开对话")+
       (job.status==="running"?(stopping===job.id?"正在停止…":button("stop","停止任务")):button("reflect","记下经验")+(sendToDevHub?button("devhub","送入 DevHub 待审"):"")+button("again","再次派活"))+
       '</div><div class="hv-goal">'+esc(job.goal)+'</div><progress aria-label="已完成成员" value="'+done+'" max="'+Math.max(1,members.length)+'"></progress>'+
-      (job.note?'<p>'+esc(job.note)+'</p>':""):"";
+      aprStrip+(job.note?'<p>'+esc(job.note)+'</p>':""):"";
     $("hv-floor").style.setProperty("--cols",Math.max(1,Math.min(members.length,3)));
     $("hv-floor").innerHTML=members.map((m,i)=>{
       const same=members.slice(0,i).filter(x=>(x.agent_id||x.id)===(m.agent_id||m.id)).length;
@@ -144,12 +171,21 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
       const changed=JSON.stringify(recent)!==JSON.stringify(data.recent);
       if(changed && recent.some(a=>a.status==="running")) refresh().catch(()=>{});
       recent=data.recent;
+      const nextHandoffs = Array.isArray(data.devhub_handoffs) ? data.devhub_handoffs : [];
+      const nextApprovals = Array.isArray(data.devhub_approvals) ? data.devhub_approvals : [];
+      const aprChanged =
+        JSON.stringify(handoffs) !== JSON.stringify(nextHandoffs) ||
+        JSON.stringify(approvals) !== JSON.stringify(nextApprovals);
+      handoffs = nextHandoffs;
+      approvals = nextApprovals;
       if("mission" in data){
         const reset=mission?.id!==data.mission?.id||!mission?.members.length;
         mission=data.mission;
         selected=mission?.id||"";
         revision=data.revision;
         if(reset || (mission && !lobby) || failures) render(reset);
+      } else if (aprChanged && mission && !lobby) {
+        render(false);
       }
       if(changed || data.mission || !recent.length) history();
       failures=0;
@@ -223,16 +259,31 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
       const parts = [];
       if (mission.summary) parts.push("## 综合结论\n\n" + mission.summary);
       for (const m of (mission.members || [])) {
-        if (m.output) parts.push(`## ${m.name}（${m.role || "成员"}）\n\n${m.output}`);
+        if (m.output) {
+          let sec = `## ${m.name}（${m.role || "成员"}）\n\n${m.output}`;
+          const t = m.runtime?.tests;
+          if (t && t.final) {
+            sec += `\n\n### 实测验证结果\n- 状态：${t.final.ok ? "通过" : "失败"}（共运行 ${t.runs || 0} 次，重试 ${t.retries || 0} 次）\n- 摘要：${t.final.summary || ""}`;
+          }
+          if (m.runtime?.diff) {
+            sec += `\n\n### 代码差异 (Diff)\n\`\`\`diff\n${m.runtime.diff.slice(0, 4000)}\n\`\`\``;
+          }
+          parts.push(sec);
+        }
       }
       const body = parts.join("\n\n---\n\n") || mission.goal || "";
-      sendToDevHub({
+      const res = await sendToDevHub({
         kind: "knowledge_topic",
+        mission_id: mission.id || "",
         title: `Hive 协作结论：${String(mission.goal || "未命名任务").slice(0, 120)}`,
         content: body,
         source_ref: `omni:hive:${mission.id || ""}`,
         diff_summary: `来自 ELARA Omni Hive 协作（模式：${mission.mode || "divide"}，成员：${(mission.members || []).length} 位）`,
       });
+      if (res && res.handoff_id) {
+        revision = "";
+        poll(generation);
+      }
     }
     else if(action==="again") sheet(mission);
     else if(action.startsWith("assign-")) sheet(lobby||!mission?null:mission,members[i]);

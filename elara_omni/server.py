@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from elara_omni import BUILD_CHANNEL, VERSION
-from elara_omni.config import CHANNEL_PRESETS, get_lan_ip
+from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
 from elara_omni.providers import test_channel
 from elara_omni.qr_svg import qr_svg_bytes
@@ -230,11 +230,15 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 return
 
             if path == "/api/health":
+                binfo = get_build_info()
                 self._send_json(
                     {
                         "ok": True,
                         "version": VERSION,
                         "channel": BUILD_CHANNEL,
+                        "commit": binfo["commit"],
+                        "dirty": binfo["dirty"],
+                        "started_at": binfo["started_at"],
                         "host_lan_url": f"http://{get_lan_ip()}:{port}",
                     }
                 )
@@ -274,7 +278,30 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 data["roles"] = ROLES
                 data["active"] = [a["agent_id"] for a in engine.hub.active_runs_snapshot()]
+                h_ids = [
+                    str(h.get("handoff_id") or "")
+                    for h in (data.get("devhub_handoffs") or [])
+                    if h.get("handoff_id")
+                ]
+                try:
+                    from plugins.devhub_bridge import query_handoff_approvals
+
+                    data["devhub_approvals"] = query_handoff_approvals(h_ids) if h_ids else []
+                except Exception:  # noqa: BLE001
+                    data["devhub_approvals"] = []
                 self._send_json(data)
+                return
+
+            if path == "/api/devhub/approvals":
+                raw_ids = (qs.get("handoff_ids") or [""])[0]
+                h_ids = [x.strip() for x in raw_ids.split(",") if x.strip()]
+                try:
+                    from plugins.devhub_bridge import query_handoff_approvals
+
+                    items = query_handoff_approvals(h_ids)
+                except Exception:  # noqa: BLE001
+                    items = []
+                self._send_json({"approvals": items})
                 return
 
             if path == "/api/devhub/summary":
@@ -296,10 +323,14 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     devhub_snap = query_workspace_snapshot()
                 except Exception:  # noqa: BLE001
                     devhub_snap = {"available": False}
+                binfo = get_build_info()
                 self._send_json(
                     {
                         "version": VERSION,
                         "channel": BUILD_CHANNEL,
+                        "commit": binfo["commit"],
+                        "dirty": binfo["dirty"],
+                        "started_at": binfo["started_at"],
                         "host": {
                             "lan_ip": lan,
                             "port": port,
@@ -929,10 +960,15 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if path == "/api/devhub/handoff":
                 try:
-                    hid, _item = create_devhub_handoff(body)
+                    hid, item = create_devhub_handoff(body)
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=400)
                     return
+                mission_id = str(body.get("mission_id") or "").strip()
+                if mission_id:
+                    engine.store.attach_hive_handoff(
+                        mission_id, hid, item["title"], item["kind"]
+                    )
                 self._send_json(
                     {
                         "ok": True,
@@ -1060,7 +1096,9 @@ def main() -> int:
     engine.store.recover_hives()
     lan = get_lan_ip()
     tok = engine.settings.get().pairing_token
-    print(f"[ELARA Omni v{VERSION}] Host running:")
+    binfo = get_build_info()
+    dirty_tag = "*" if binfo["dirty"] else ""
+    print(f"[ELARA Omni v{VERSION} · {binfo['commit']}{dirty_tag}] Host running:")
     print(f"  Desktop : http://127.0.0.1:{args.port}")
     print(f"  Mobile  : http://{lan}:{args.port}/?token={tok}")
     sys.stdout.flush()

@@ -12,7 +12,11 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,8 +34,9 @@ jobs:
       - name: Install ruff
         run: python -m pip install --upgrade ruff
 
-      - name: Check JS syntax
-        run: node --check elara_omni/web/app.js elara_omni/web/hive.js elara_omni/web/command.js elara_omni/web/lab.js
+      - name: Check every web JS file syntax
+        run: |
+          python -c "import pathlib, subprocess, sys; files = sorted(pathlib.Path('elara_omni/web').glob('*.js')); assert files, 'no js files'; [print('node --check', p) or subprocess.run(['node', '--check', str(p)], check=True) for p in files]"
 
       - name: Lint Python
         run: ruff check elara_omni plugins tests
