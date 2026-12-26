@@ -1,0 +1,282 @@
+// Zero-dependency real Chromium/Edge CDP E2E smoke test for ELARA Omni.
+// Usage: node scripts/browser_smoke.cjs [--url http://127.0.0.1:8765] [--browser PATH]
+"use strict";
+
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function findBrowser(explicit) {
+  if (explicit && fs.existsSync(explicit)) return explicit;
+  const candidates = process.platform === "win32"
+    ? [
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+      ]
+    : [
+        "/usr/bin/microsoft-edge",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+      ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  throw new Error("No Chromium/Edge binary found. Pass --browser <path>.");
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+    srv.on("error", reject);
+  });
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.seq = 0;
+    this.pending = new Map();
+    this.events = [];
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.addEventListener("open", resolve);
+      this.ws.addEventListener("error", reject);
+    });
+    this.ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id) {
+        const p = this.pending.get(msg.id);
+        if (!p) return;
+        this.pending.delete(msg.id);
+        clearTimeout(p.timer);
+        if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+        else p.resolve(msg.result);
+      } else {
+        this.events.push(msg);
+      }
+    });
+  }
+  send(method, params = {}) {
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP timeout: ${method}`));
+      }, 15000);
+      this.pending.set(id, { resolve, reject, timer });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expression) {
+    const res = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`JS exception: ${JSON.stringify(res.exceptionDetails)}`);
+    }
+    return res.result?.value;
+  }
+  close() {
+    try { this.ws.close(); } catch {}
+  }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  let targetUrl = "http://127.0.0.1:8765";
+  let browserArg = "";
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--url" && args[i + 1]) targetUrl = args[++i];
+    if (args[i] === "--browser" && args[i + 1]) browserArg = args[++i];
+  }
+
+  const browserBin = findBrowser(browserArg);
+  const cdpPort = await freePort();
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "elara-omni-smoke-"));
+
+  const proc = spawn(
+    browserBin,
+    [
+      "--headless=new",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--disable-background-networking",
+      "--no-proxy-server",
+      `--remote-debugging-port=${cdpPort}`,
+      `--user-data-dir=${profileDir}`,
+      "about:blank",
+    ],
+    { stdio: "ignore" }
+  );
+
+  let client = null;
+  try {
+    // Wait for DevTools HTTP endpoint
+    let target = null;
+    for (let i = 0; i < 40; i++) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+        const list = await res.json();
+        target = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+        if (target) break;
+      } catch {}
+      await pause(150);
+    }
+    assert.ok(target, "Failed to connect to headless browser DevTools endpoint");
+
+    client = new CdpClient(target.webSocketDebuggerUrl);
+    await client.ready;
+    await client.send("Page.enable");
+    await client.send("Runtime.enable");
+    await client.send("Network.enable");
+
+    const consoleErrors = [];
+    const failedUrls = [];
+
+    // 1) Desktop viewport (1440x900) initial load
+    await client.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await client.send("Page.navigate", { url: targetUrl });
+    await pause(900);
+
+    for (const ev of client.events) {
+      if (ev.method === "Runtime.exceptionThrown") {
+        consoleErrors.push(JSON.stringify(ev.params?.exceptionDetails?.text || ev.params));
+      }
+      if (ev.method === "Network.responseReceived") {
+        const st = ev.params?.response?.status || 0;
+        const u = ev.params?.response?.url || "";
+        if (st >= 400 && u.startsWith(targetUrl)) failedUrls.push(`${st} ${u}`);
+      }
+    }
+
+    const homeCheck = await client.eval(`(() => {
+      const home = document.getElementById("view-home");
+      const insp = document.getElementById("inspector-pane");
+      const overflow = document.documentElement.scrollWidth - window.innerWidth;
+      return {
+        homeVisible: !!home && !home.classList.contains("hidden"),
+        inspHidden: !!insp && insp.classList.contains("hidden"),
+        agentsCount: document.getElementById("st-count")?.textContent?.trim(),
+        approvals: document.getElementById("st-approvals")?.textContent?.trim(),
+        overflow,
+      };
+    })()`);
+    console.log("[1/5] Desktop Home:", JSON.stringify(homeCheck));
+    assert.equal(homeCheck.homeVisible, true, "Home view must be visible on initial load");
+    assert.equal(homeCheck.inspHidden, true, "Chat inspector must be hidden on home view");
+    assert.ok(homeCheck.overflow <= 2, `Desktop horizontal overflow: ${homeCheck.overflow}px`);
+
+    // 2) Navigate to Hive & open dispatch sheet + check recommendations & folder browse button
+    const hiveCheck = await client.eval(`(async () => {
+      document.querySelector('[data-nav="hive"]').click();
+      await new Promise(r => setTimeout(r, 450));
+      document.getElementById("btn-open-hive-sheet").click();
+      await new Promise(r => setTimeout(r, 450));
+      const sheetOpen = !document.getElementById("hive-sheet").classList.contains("hidden");
+      const hasBrowse = !!document.getElementById("btn-hv-browse");
+      const hasCleanup = !!document.getElementById("hv-cleanup");
+      const presets = document.querySelectorAll("#hv-source-presets .hv-preset-chip").length;
+      document.getElementById("hive-sheet").classList.add("hidden");
+      return { sheetOpen, hasBrowse, hasCleanup, presets };
+    })()`);
+    console.log("[2/5] Hive Sheet:", JSON.stringify(hiveCheck));
+    assert.equal(hiveCheck.sheetOpen, true);
+    assert.equal(hiveCheck.hasBrowse, true);
+    assert.equal(hiveCheck.hasCleanup, true);
+    assert.ok(hiveCheck.presets >= 1, "Expected at least 1 quick project preset");
+
+    // 3) Navigate to Agent Center -> Capability Lab & switch coding suites
+    const labCheck = await client.eval(`(async () => {
+      document.querySelector('[data-nav="agents"]').click();
+      await new Promise(r => setTimeout(r, 550));
+      const sel = document.getElementById("lab-suite");
+      const opts = [...sel.options].map(o => o.value);
+      sel.value = "bugfix-v1";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise(r => setTimeout(r, 150));
+      const meta = document.getElementById("lab-meta").textContent;
+      const hasCompare = !!document.getElementById("lab-compare");
+      return { opts, meta, hasCompare };
+    })()`);
+    console.log("[3/5] Capability Lab:", JSON.stringify(labCheck));
+    assert.ok(labCheck.opts.includes("bugfix-v1") && labCheck.opts.includes("addtests-v1"));
+    assert.equal(labCheck.hasCompare, true);
+    assert.ok(labCheck.meta.includes("Bug 修复"), `Unexpected lab meta: ${labCheck.meta}`);
+
+    // 4) Switch across Chat, API Hub, Skydive, Settings
+    const navCheck = await client.eval(`(async () => {
+      const seen = {};
+      for (const v of ["chat", "apihub", "skydive"]) {
+        document.querySelector('[data-nav="' + v + '"]').click();
+        await new Promise(r => setTimeout(r, 250));
+        seen[v] = !document.getElementById("view-" + v).classList.contains("hidden");
+      }
+      document.getElementById("btn-nav-settings").click();
+      await new Promise(r => setTimeout(r, 250));
+      seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
+      return seen;
+    })()`);
+    console.log("[4/5] Multi-View Navigation:", JSON.stringify(navCheck));
+    assert.deepEqual(navCheck, { chat: true, apihub: true, skydive: true, settings: true });
+
+    // 5) Mobile viewport (390x844) overflow check on Home
+    await client.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    const mobCheck = await client.eval(`(async () => {
+      document.getElementById("btn-brand-home").click();
+      await new Promise(r => setTimeout(r, 250));
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        homeVisible: !document.getElementById("view-home").classList.contains("hidden"),
+      };
+    })()`);
+    console.log("[5/5] Mobile 390px:", JSON.stringify(mobCheck));
+    assert.equal(mobCheck.homeVisible, true);
+    assert.ok(mobCheck.overflow <= 2, `Mobile horizontal overflow: ${mobCheck.overflow}px`);
+
+    // Final check for runtime JS exceptions & 4xx/5xx local responses
+    for (const ev of client.events) {
+      if (ev.method === "Runtime.exceptionThrown") {
+        const txt = JSON.stringify(ev.params?.exceptionDetails?.text || ev.params);
+        if (!consoleErrors.includes(txt)) consoleErrors.push(txt);
+      }
+    }
+    assert.equal(consoleErrors.length, 0, `Runtime JS errors: ${consoleErrors.join("; ")}`);
+    assert.equal(failedUrls.length, 0, `Failed HTTP assets: ${failedUrls.join("; ")}`);
+    console.log("ALL 5/5 ELARA Omni Browser E2E Smoke Checks PASSED!");
+  } finally {
+    if (client) client.close();
+    try { proc.kill(); } catch {}
+    await pause(300);
+    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+main().catch((err) => {
+  console.error("BROWSER SMOKE FAILED:", err);
+  process.exit(1);
+});

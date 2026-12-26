@@ -407,9 +407,14 @@ class OmniStore:
             return json.loads(row["snapshot"]) if row else None
 
     def record_hive_merge(
-        self, conv_id: str, member_idx: int, applied: list[dict[str, Any]]
+        self,
+        conv_id: str,
+        member_idx: int,
+        applied: list[dict[str, Any]],
+        *,
+        backup_id: str = "",
     ) -> dict[str, Any] | None:
-        """Persist confirmed workroom-to-source merge receipt on a Hive member snapshot."""
+        """Persist confirmed workroom-to-source merge receipt & backup ID on a Hive member."""
         if not conv_id:
             return None
         with self._lock, self._conn() as c:
@@ -425,6 +430,8 @@ class OmniStore:
             members[member_idx]["merged"] = {
                 "at": _now(),
                 "count": sum(1 for a in applied if not a.get("skipped")),
+                "backup_id": backup_id,
+                "undone_at": "",
                 "files": [
                     {"path": str(a.get("path") or ""), "op": str(a.get("op") or "")}
                     for a in applied[:100]
@@ -435,6 +442,50 @@ class OmniStore:
                 (json.dumps(mission, ensure_ascii=False), conv_id),
             )
             return mission
+
+    def record_hive_merge_undo(self, conv_id: str, member_idx: int) -> dict[str, Any] | None:
+        if not conv_id:
+            return None
+        with self._lock, self._conn() as c:
+            row = c.execute(
+                "SELECT snapshot FROM hive_runs WHERE conv_id=?", (conv_id,)
+            ).fetchone()
+            if not row:
+                return None
+            mission = json.loads(row["snapshot"])
+            members = mission.get("members") or []
+            if not 0 <= member_idx < len(members):
+                return None
+            merged = members[member_idx].get("merged")
+            if isinstance(merged, dict):
+                merged["undone_at"] = _now()
+            c.execute(
+                "UPDATE hive_runs SET snapshot=?, revision=revision+1 WHERE conv_id=?",
+                (json.dumps(mission, ensure_ascii=False), conv_id),
+            )
+            return mission
+
+    def recent_hive_sources(self, limit: int = 6) -> list[str]:
+        """Return distinct recently imported Hive project source paths."""
+        seen: list[str] = []
+        with self._lock, self._conn() as c:
+            for r in c.execute(
+                "SELECT json_extract(snapshot,'$.source') AS src "
+                "FROM hive_runs ORDER BY rowid DESC LIMIT 40"
+            ):
+                val = str(r["src"] or "").strip()
+                if val and val not in seen:
+                    seen.append(val)
+                    if len(seen) >= limit:
+                        break
+        return seen
+
+    def running_hive_ids(self) -> set[str]:
+        with self._lock, self._conn() as c:
+            return {
+                str(r["conv_id"])
+                for r in c.execute("SELECT conv_id FROM hive_runs WHERE status='running'")
+            }
 
     def hive_dashboard(self, selected: str = "", revision: str = "") -> dict[str, Any]:
         with self._lock, self._conn() as c:

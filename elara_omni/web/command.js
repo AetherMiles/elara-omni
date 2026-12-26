@@ -97,7 +97,10 @@ window.createCommandRoom = function({$,esc,api,toast,state}){
       (inhConf.length?'<div class="cr-inh-warn">⚠ 上游并行冲突 '+inhConf.length+' 处（已保留靠前任务版本）：'+inhConf.map(c=>esc(c.path)).join("、")+'</div>':"")+'</div>':"";
     const diffTxt=m.diff_preview||stats?.diff||"";
     const diffBox=diffTxt?'<details class="cr-diff"><summary>查看代码差异 (Diff)</summary><pre>'+esc(diffTxt)+'</pre></details>':"";
-    const mergedBadge=m.merged?'<div class="cr-merged">✓ 已合入原项目 · '+m.merged.count+' 份（'+esc((m.merged.at||"").replace("T"," "))+'）</div>':"";
+    const mergedBadge=m.merged?(m.merged.undone_at
+      ?'<div class="cr-merged undone">↩ 已撤回合入（'+esc(m.merged.undone_at.replace("T"," "))+'）</div>'
+      :'<div class="cr-merged"><span>✓ 已合入原项目 · '+m.merged.count+' 份（'+esc((m.merged.at||"").replace("T"," "))+'）</span>'+
+        (m.merged.backup_id&&idx>=0?'<button class="hv-undo-btn" data-hv="undo-merge-'+idx+'">撤回合入</button>':"")+'</div>'):"";
     const canMerge=!!(job?.source && m.room && idx>=0 && m.change_count>0 && m.status!=="running" && m.status!=="queued");
     const mergeBtn=canMerge?'<button class="hv-merge-btn" data-hv="merge-'+idx+'">预览差异并合入原项目</button>':"";
     return result+testBox+inhBox+diffBox+mergedBadge+(m.task?'<p>'+esc(m.task)+'</p>':"")+(m.after?.length?'<p>接收任务 '+m.after.join("、")+' 的交付</p>':"")+
@@ -183,7 +186,7 @@ window.createCommandRoom = function({$,esc,api,toast,state}){
   return {board,identity,info,load,choice:()=>selected};
 };
 
-window.createStation=function({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast}){
+window.createStation=function({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast,resolveDevhubUrl}){
   const routes={deepseek_account:"官方账号",api_key:"API 密钥",local_free:"本地 Ollama"};
   const route=()=>routes[state.boot?.settings?.billing_route]||"官方账号";
   const model=()=>{
@@ -196,9 +199,17 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
     const boot=state.boot;
     if(!boot)return;
     const agents=boot.agents.filter(isHealthy);
+    const omniPend=boot.pending_approvals?.length||0;
+    const dhPend=boot.devhub?.available?Number(boot.devhub.pending_approvals||0):0;
     $("st-count").textContent=agents.length;
     $("st-agents").textContent=agents.map(a=>a.name).join(" · ")||"去 Agent 中心添加";
-    $("st-approvals").textContent=boot.pending_approvals?.length||0;
+    $("st-approvals").textContent=omniPend+dhPend;
+    if($("st-approvals-sub")){
+      $("st-approvals-sub").textContent=
+        omniPend&&dhPend?`Omni ${omniPend} · DevHub ${dhPend} ↗`:
+        dhPend?`DevHub 待审 ${dhPend} 项 ↗`:
+        omniPend?`Omni 待确认 ${omniPend} 项 ↗`:"查看请求 ↗";
+    }
     $("st-model").textContent=route();
     $("st-model-id").textContent=model();
     $("st-title").textContent=(state.activeConv?.title||"新对话").slice(0,48);
@@ -241,7 +252,9 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
   };
   $("st-approval").onclick=()=>{
     const a=state.boot?.pending_approvals?.[0];
+    const dhPend=state.boot?.devhub?.available?Number(state.boot.devhub.pending_approvals||0):0;
     if(a?.conv_id){setView("chat");selectConversation(a.conv_id);}
+    else if(dhPend>0 && resolveDevhubUrl){window.open(resolveDevhubUrl("/ai/approvals/"),"_blank","noopener");}
     else toast("暂无待处理的审批");
   };
   $("st-skills-link").onclick=()=>{launch();$("hv-lessons").open=true;};

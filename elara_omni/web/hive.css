@@ -125,8 +125,19 @@ body[data-theme=midnight] .cr-tests.ok { background:#1a362a; color:#79e5ae }
 .cr-diff pre { max-height:220px; font-size:12px; font-family:ui-monospace,Consolas,monospace }
 .cr-inherited { margin:6px 0; padding:8px 10px; border-radius:10px; background:var(--accent-soft); font-size:12px; line-height:1.55; color:var(--ink) }
 .cr-inh-warn { margin-top:4px; color:var(--warn); font-weight:600 }
-.cr-merged { margin:6px 0; padding:6px 10px; border-radius:10px; background:#e6f6ee; color:#1f7a4d; font-size:12px; font-weight:600 }
+.cr-merged { margin:6px 0; padding:6px 10px; border-radius:10px; background:#e6f6ee; color:#1f7a4d; font-size:12px; font-weight:600; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.cr-merged.undone { background:var(--warn-soft); color:var(--warn) }
 body[data-theme=midnight] .cr-merged { background:#1a362a; color:#79e5ae }
+#view-hive .hv-undo-btn { padding:3px 9px; border-radius:8px; background:var(--glass-card); color:var(--danger); font-size:12px }
+.hv-source-row { display:flex; gap:8px; align-items:center }
+.hv-source-row .clean-input { flex:1; min-width:0 }
+.hv-preset-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px }
+.hv-preset-chip { border:1px solid var(--rule); background:var(--glass-card); color:var(--ink-muted); border-radius:999px; padding:4px 10px; font-size:12px; cursor:pointer }
+.hv-preset-chip:hover { background:var(--accent-soft); color:var(--accent-on-soft); border-color:transparent }
+.hv-folder-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:6px 0; padding:6px 10px; border-radius:10px; background:var(--rule-inset); font-size:12px }
+.hv-folder-head code { overflow-wrap:anywhere; flex:1 }
+.hv-folder-item { display:block; width:100%; text-align:left; border:0; background:transparent; color:var(--ink); padding:7px 8px; border-radius:8px; font-size:13px; cursor:pointer }
+.hv-folder-item:hover { background:var(--accent-soft); color:var(--accent-on-soft) }
 #view-hive .hv-merge-btn { display:inline-block; margin-top:8px; padding:7px 12px; border-radius:10px; background:#485fc7; color:white; font-size:12px }
 #view-hive .hv-merge-btn:hover:not(:disabled) { background:#3a50b4; color:white }
 .hv-recommend { margin:0 0 10px; padding:10px 12px; border-radius:14px; background:var(--accent-soft); font-size:12px }

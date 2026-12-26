@@ -1,63 +1,44 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-25 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页](https://github.com/AetherMiles/elara-omni/releases/tag/v0.10.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.11.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.11.0)
 
-## Agent 能力评估与 ELARA 执行策略 · 2026-12-25
+## v0.11.0 核心升级总览 · 2026-12-26
 
-本轮为 v0.10.0 之后的主机端更新，已配对的手机随主机加载页面。当前没有新增 APK 发布。
+1. **部署版本可见 & 首屏秒开（~60–100 ms）**：
+   - `GET /api/health`、`GET /api/bootstrap` 与左下角状态栏/设置页实时显示运行中的 Git commit 与启动时间；
+   - 默认首屏直出「工作台」且默认隐藏对话右侧栏，消除冷启动白屏与版面跳动；CLI 版本探测改并发 + `(path, mtime_ns)` 缓存，账号/余额改非阻塞后台预热（启动耗时降约 40 倍）；
+   - 工作台「待我审批」卡片同时汇总展示 Omni 本地确认与 Developer Hub `pending_approvals`，点击可直达对应审阅页。
+2. **蜂巢 → Developer Hub `APR-xxx` 审批编号实时回显**：
+   - 蜂巢「送入 DevHub 待审」生成的交接票据持久化在任务快照中，`/api/hive/dashboard` 通过只读 `plugins/devhub_bridge.py` 实时回查审批单号与状态（`APR-xxx · 待审阅 / 已批准 / 已写入正式库 / 已拒绝 ↗`）。
+3. **独立工位实测验证改码（`file_runtime.py`）**：
+   - 授权 ELARA 读写工位副本后，自动记录项目既有测试基线（白名单支持 `unittest` / `pytest` / `node --test` / `node --check`，无 shell、30s 超时）、改码后自动复测、失败时携带输出最多自动修复重试 2 轮，并在成员卡片展示测试报告与 `difflib` 统一代码差异。
+4. **4 题型能力实测、标准 vs 辅助策略对照与推荐派活（`capabilities.py` / `lab.js`）**：
+   - 题集扩展为 `files-v1`（合成文件）、`bugfix-v1`（Bug 修复单测）、`crossfile-v1`（跨文件协同）、`addtests-v1`（测试补齐 + 真实变异检验）；
+   - 统计真实 Token 与路由估算费用（本地 Ollama 记 `¥0 本地`），支持勾选「同题对照标准 vs 辅助策略（ELARA）」输出通过率/均分/均耗时/费用对比卡（不污染线上自动策略样本）；
+   - 新增 `recommend_members()` 在蜂巢派活弹窗展示推荐人选、评分理由与「采用推荐」一键预选（最终仍由用户确认启动）。
+5. **上下游子任务文件接力、确认合入、一键撤回与工位清理（`workrooms.py` / `hive.py`）**：
+   - 派活弹窗新增 **「📁 浏览目录」** 可视化文件夹选择与常用项目快捷胶囊；
+   - 带项目目录的任务自动保存 `.baseline_manifest.json` 基线清单，按 `after` 依赖将上游改动文件继承至下游工位（并行改同一文件时显式告警），并注入上游变更清单、Diff 与测试报告；
+   - 任意完成工位均支持点击 **「预览差异并合入原项目」**（`GET /api/hive/merge-preview` + `POST /api/hive/merge` 强制 `confirmed=true` + 原项目基线 SHA-256 冲突拦截返回 `409`）；
+   - 合入前自动备份原件至 `.merge_backups/`，支持 **「撤回合入」**（`POST /api/hive/merge/undo`，同样执行合入后防误覆盖冲突校验）；蜂巢工具栏新增 **「清理工位」** 安全回收过期 `data/workrooms/` 空间。
+6. **前端模块化与真浏览器烟雾验收**：
+   - 将原 `app.js` 按域拆分为 `app.js`、`hive.js`、`command.js`、`lab.js`、`skydive.js`、`features.js`；
+   - `.github/workflows/ci.yml` 覆盖 `ubuntu-latest` + `windows-latest` 双矩阵，逐文件执行 `node --check`、`ruff`、`unittest`；本机另提供零依赖真浏览器 CDP 烟雾验收脚本 `node scripts/browser_smoke.cjs`。
 
-### 使用方式
+## 使用与维护命令
 
-1. 打开「Agent 中心 → 能力评估」。所有内置、外部和自定义成员均有记录入口。展开查看最近 300 个后台任务及 100 组蜂巢中的完成、失败、停止和中断次数。完成只代表程序执行结束，不等于交付通过。后台失败按关键词显示排查线索，分类会有误差，尤其是旧记录。
-2. 勾选 ELARA 和 Claude Agent 等已安装且空闲的成员，点击「实测已选」，核实用量再确认。每批最多 12 个成员，使用相同的随机合成订单，在单独的临时 Git 目录依次执行。外部 CLI 保留本机权限和各自的账号配置。只有信任工具后再运行。
-3. `files-v1` 检查实际文件。正确提取跨文件编号、筛选和汇总、定点修改状态、保留其余配置及输入文件各 25 分。只说完成而没交文件得 0 分。启动失败且无交付、停止或超时不打分。进程异常但交付部分文件时单独标记。只适合评估这类文件任务，不代表通用智力、视频质量或编程水平。比较时优先使用相同批次编号及相同版本。与 ELARA 同批的成员若通过 ELARA 未通过的检查，展开成员即可看到差距。
-4. 在「蜂巢 → 派任务」显式勾选允许 ELARA 读写本次副本。默认仍只用文字。授权后提供目录、限定文本搜索、读取、单处替换与写入，最多 8 轮、24 次工具调用。同一失败调用累计三次就停止。禁止使用终端或插件。模型可接收到读取的文件片段，导入前先移除敏感信息。
-5. 「ELARA · 运行策略」可以选择自动、标准或辅助复读。按路由、渠道和模型分别保存，最近 12 个有工具操作的任务用于展示。自动模式下，六个同策略样本内两次有未纠正错误时打开辅助复读。三次出错均未纠正或六次连续无错则退回标准。统计涵盖普通对话的文件操作、授权的蜂巢文件任务和内置实测。可以手动固定，或重置当前策略历史并保留测评分数。辅助复读只改变发生错误时的工具调用，不训练模型权重，也不自动重写源码或提示词。
+```powershell
+# 逐文件检查前端语法
+Get-ChildItem elara_omni\web\*.js | ForEach-Object { node --check $_.FullName }
 
-### 维护与边界
+# 静态检查、类型检查与单元测试
+ruff check elara_omni plugins tests
+mypy --explicit-package-bases elara_omni plugins tests
+python -m unittest discover -s tests -v
 
-- `elara_omni/file_runtime.py` 实现独立工位的文件工具循环。修改已有文件须先完整读取，检查版本，校验 JSON 或 Python 语法，临时文件提交后回读。单文件上限 256 KB，完整读入模型的文本最多 18000 字符，自动复读限 4 KB。更大文件可以先搜索定位。工位目录隔离不代替系统级沙箱。
-- `engine.py` 与 `tools.py` 处理普通对话。保留原有审批权限，同次请求内检查已读文件是否变化，写后比对内容，辅助复读只复用已经读过的路径及行段。达到工具上限、空答复、未修复的写入失败均不标完成。普通对话可操作真实文件，不提供自动撤销。
-- `capabilities.py` 负责统一评测、临时目录和评分。每个成员约 240 秒后发停止信号。网络请求或子进程可能延迟退出，已提交的模型请求仍可能计费。测评中断后不自动续跑。
-- `store.py` 增量创建 `agent_trials` 和 `runtime_state`。每成员最多保存 40 次实测，页面展示最近 10 次。测评表不保存模型回答、密钥和文件正文。历史任务库本身仍有原始输出，勿提交 data 目录。
-- 接口沿用原主机配对。只读查询为 `GET /api/agents/capabilities`。启动、停止、切换分别为 `POST /api/agents/evaluate`、`POST /api/agents/evaluate/stop`、`POST /api/agents/policy`。启动必须有 confirmed 及 agent_ids，停止使用当前批次 id。
-- 运行 `python -m unittest discover -s tests -q`、`ruff check elara_omni tests`、`mypy elara_omni`。见 tests/test_capabilities.py、test_hive.py 和 test_omni_core.py。回归用隔离文件、模拟回复和假 CLI，浏览器测试覆盖启动确认、状态刷新及策略切换。真实计费与各家工具兼容性需在已配置的主机上实测。
+# 真浏览器端到端烟雾验收（先确保 8765 已启动）
+node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
+```
 
-借鉴 [Claude Code 公开的执行循环](https://code.claude.com/docs/en/how-claude-code-works) 和 [Anthropic 的 Agent 评估方法](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)。本站独立实现，未使用 Claude Code 私有代码、权重或内部数据。
-
-### 下一阶段建议
-
-优先补充按语言和复杂度分组的多题回归，记录重复试验的通过率、延迟和费用。其次对比标准与辅助执行在相同题集上的效果，样本充足后再用于总指挥路由。外部工具增加系统级执行隔离及合并前差异审查。暂时不要用一次得分自动更换用户选定的 Agent。
-
-## 从一次任务开始
-
-从工作台填写目标，点击「组建团队」。也可以在对话输入框保留草稿并点「转给蜂巢」。只有点击「开始协作」才会实际调用模型。
-
-![工作台，隔离环境截图](workstation.png)
-
-- **总指挥** 根据目标在勾选的候选中选人，拆出 2 至 6 个子任务。默认只授权内置 ELARA，可勾选更多本机工具。模型可以把同一候选分配给多个步骤。请求包括一次规划、各子任务和一次验收。规划格式不合规时最多重新规划一次。未勾选成员、无效编号、循环依赖均不能调度。
-- **分工做** 手动填写各工位的职责。单选谁就运行谁。需要内置助手分饰两角时，显式勾选双角色。
-- **各想各的** 分别生成独立方案，至少两人成功时额外调用模型汇总。
-- 系统每轮最多 4 个并发工位。总指挥模式按依赖执行，下游收到每份直接上游交付的前 4500 字。失败只阻断依赖分支。看板每约 1.8 秒同步运行状态，未变时省略详情。状态变化间隔很短的步骤可能只看到最终结果。
-- 点击任务树中的节点或工位查看职责、交接、执行时间、结果、目录和文件变更。窄屏可横向滚动任务树。就绪代表程序已检测到，具体账号、模型和额度需在使用前核实。
-
-![模拟三项任务交接和验收](hive-command.png)
-
-![工位布局示意](hive-overview.png)
-
-## 工作区和数据
-
-主机按任务与工位创建 `data/workrooms/<对话 ID>/task-NN`。留空创建空目录。填写项目绝对路径时，仅复制支持的源码和文档，每份上限 64 MB、2500 文件，排除隐藏目录、常见私有文件、符号链接与硬链接。文件筛选不保证识别所有敏感内容。请使用已去敏的项目。规划可发送前 80 个文件名给当前模型。外部 CLI 直接操作副本。内置助手默认使用文字上下文，开启本次文件工具授权后可读写工位文本。外部工具通过独立工作目录和本地 Git 仓库隔离正常相对路径写入，仍具当前系统用户权限。避免给不可信工具授权。
-
-文件不自动回写，不在不同工位间自动复制。请在工位详情查看结果，确认后自行合并。删除对话不会移除工位文件，避免丢失交付。文件变化清单使用同一扩展名规则，界面最多列出 100 条。
-
-总指挥按目标覆盖 40%、验证证据 40%、可用性 20% 计算模型评分。总分至少 80、单项至少 60 且全员成功才标为通过。评分仅反映模型阅读成员自述和变更清单后的判断，需另做真实验收。
-
-「提炼技能」先审阅并编辑通用步骤，确认后才写入技能库。同名修改创建新版本，旧版仍可引用或删除。派活时展开「技能与经验」，可按文本筛选、按目标相关性排列、选择技能和引用经验。每版显示完成模型验收的次数及其中通过的次数。独立的「记下经验」仍使用原经验库。
-
-## 维护和恢复
-
-- `hive.py` 负责任务生命周期，`control.py` 实现计划校验、分支调度和验收，`workrooms.py` 管理副本。数据库在原 SQLite 增量加表 `hive_runs` 和 `hive_recipes`。主机重启后保留已交付结果，中断任务不自动复跑。单独重派会新建任务，停止前已发出的请求可能仍计费。
-- 主机网页使用 `app.js`、`hive.js`、`command.js` 和配套样式。桌面、手机浏览器和 Android 连接同一主机。APK 沿用原 Capacitor 调试构建，版本 0.10.0，versionCode 10000。云端调试签名可能与旧包不同，覆盖安装前请保留配对信息。发布物包括 APK、latest.json 和 SHA256SUMS。
-- 建议在临时目录复制 elara_omni、plugins、tests 后执行 `python -m unittest discover -s tests -q`。另运行 `ruff check elara_omni tests` 和 `mypy elara_omni`。浏览器演示使用隔离测试库和模拟回复，无真实计费。
-- 设计参考包括 [Pixel Agents](https://github.com/pixel-agents-hq/pixel-agents)、[Star Office UI](https://github.com/ringhyacinth/Star-Office-UI) 和 [Vibe Kanban](https://github.com/BloopAI/vibe-kanban)。人物和场景采用本项目的 SVG 和 CSS。
+- Android APK 随 `v0.11.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 11000`，含 `ELARA-Omni-v0.11.0.apk`、`latest.json` 与 `SHA256SUMS`）。
+- 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。

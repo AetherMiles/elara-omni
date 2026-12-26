@@ -408,10 +408,36 @@ class HiveTests(unittest.TestCase):
             workrooms.apply_merge(room2, src, before)
         self.assertFalse((src / "changelog.md").exists())
 
-        # Restore baseline in src -> confirmed merge succeeds atomically
+        # Restore baseline in src -> confirmed merge succeeds atomically with undo backup
         (src / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf8")
-        applied = workrooms.apply_merge(room2, src, before)
+        applied = workrooms.apply_merge(room2, src, before, backup_root=root)
         self.assertTrue(applied["ok"])
         self.assertEqual(applied["count"], 2)
+        self.assertTrue(applied["backup_id"])
         self.assertIn("return a + b", (src / "calc.py").read_text(encoding="utf8"))
         self.assertEqual((src / "changelog.md").read_text(encoding="utf8"), "# Fixed add()\n")
+
+        # Post-merge manual edit in src -> undo MUST abort with MergeConflictError
+        (src / "calc.py").write_text("def add(a, b):\n    return a + b + 1\n", encoding="utf8")
+        with self.assertRaises(workrooms.MergeConflictError):
+            workrooms.undo_merge(root, applied["backup_id"], src)
+        self.assertTrue((src / "changelog.md").exists())
+
+        # Restore post-merge content -> undo succeeds cleanly & removes added changelog.md
+        (src / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf8")
+        undone = workrooms.undo_merge(root, applied["backup_id"], src)
+        self.assertTrue(undone["ok"])
+        self.assertEqual(undone["count"], 2)
+        self.assertIn("return a - b", (src / "calc.py").read_text(encoding="utf8"))
+        self.assertFalse((src / "changelog.md").exists())
+
+        # Workroom cleanup respects active_ids and keep_recent
+        extra_old = workrooms.DATA_DIR / "workrooms" / "c_old_stale"
+        extra_old.mkdir(parents=True, exist_ok=True)
+        (extra_old / "tmp.txt").write_text("x" * 2048, encoding="utf8")
+        stats_before = workrooms.workroom_storage_stats(active_ids={cid}, keep_recent=0)
+        self.assertGreaterEqual(stats_before["cleanable_dirs"], 1)
+        cleaned = workrooms.cleanup_workrooms(active_ids={cid}, keep_recent=0)
+        self.assertEqual(cleaned["removed"], 1)
+        self.assertFalse(extra_old.exists())
+        self.assertTrue(root.exists())

@@ -126,7 +126,7 @@
           <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
           <div class="st-sky">
             <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
-            <small>ELARA　/　OMNI　 ·　 0.10</small>
+            <small>ELARA　/　OMNI　 ·　 0.11</small>
             <h2>今天想和团队做什么？</h2>
             <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
             <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
@@ -136,7 +136,7 @@
             <button id="st-team"><span>就绪成员</span><b id="st-count">—</b><small id="st-agents"></small></button>
             <button id="st-work"><span>蜂巢运行中</span><b id="st-live">—</b><small>进入可视化总部 ↗</small></button>
             <button id="st-billing"><span>模型路由</span><b id="st-model">—</b><small id="st-model-id"></small></button>
-            <button id="st-approval"><span>待我审批</span><b id="st-approvals">—</b><small>查看请求 ↗</small></button>
+            <button id="st-approval"><span>待我审批</span><b id="st-approvals">—</b><small id="st-approvals-sub">查看请求 ↗</small></button>
           </div>
           <div class="st-columns">
             <article><header class="st-head"><h3>最近对话</h3><button id="st-chat">＋ 新对话</button></header><div id="st-activity"></div></article>
@@ -236,6 +236,7 @@
               </div>
               <button id="hv-manage" data-hv="manage">＋ 添加成员</button>
               <button id="hv-team">就绪团队</button>
+              <button id="hv-cleanup" title="清理已结束的旧工位目录以释放磁盘">清理工位</button>
               <button id="hv-refresh">↻ 刷新</button>
             </div>
             <div id="hv-job"></div>
@@ -979,7 +980,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.10.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.11.0</div>
           </div>
         </div>
       </div>
@@ -1057,6 +1058,19 @@
       <button id="hv-merge-confirm" class="act-pill primary">确认合入原项目</button>
     </div>
   </dialog>
+  <dialog id="hv-folder-dialog" class="hv-merge-dialog">
+    <h2>选择项目目录</h2>
+    <div class="hv-folder-head">
+      <code id="hv-folder-cur"></code>
+      <button type="button" id="hv-folder-up" class="act-pill neutral" style="height:28px;font-size:12px;">↑ 上级</button>
+    </div>
+    <div id="hv-folder-list" class="hv-merge-files"></div>
+    <p id="hv-folder-warn" class="hv-tip"></p>
+    <div class="hv-merge-actions">
+      <button type="button" id="hv-folder-close" class="act-pill neutral">取消</button>
+      <button type="button" id="hv-folder-pick" class="act-pill primary">选用当前目录</button>
+    </div>
+  </dialog>
   <div id="hive-sheet" class="sheet-backdrop hidden">
     <div class="sheet-panel">
       <div class="sheet-handle"></div>
@@ -1102,7 +1116,11 @@
       <div id="hv-roles"></div>
       <p id="cr-cost" class="hv-tip"></p>
       <label class="section-eyebrow" for="hv-source">独立工作区 · 可选导入</label>
-      <input id="hv-source" class="clean-input" placeholder="留空创建空目录，或输入具体项目绝对路径">
+      <div class="hv-source-row">
+        <input id="hv-source" class="clean-input" placeholder="留空创建空目录，或点右侧选择项目目录">
+        <button type="button" id="btn-hv-browse" class="act-pill soft" style="white-space:nowrap;">📁 浏览</button>
+      </div>
+      <div id="hv-source-presets" class="hv-preset-row"></div>
       <p class="hv-tip">每个工位单独复制常见源码和文档，最多 64 MB 或 2500 个文件。请先移除敏感内容。总指挥会收到文件名。外部 CLI 可读写副本。独立目录不提供系统级沙箱。</p>
       <label id="hv-permit"><input type="checkbox" id="hv-files"> 允许 ELARA 在本次副本中读写文本</label>
       <p class="hv-tip">开启后，读取的内容可发给当前模型，每个内置工位最多 8 轮。默认只用文字，不开放终端。</p>
@@ -1164,9 +1182,11 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
-  <script src="/command.js?v=12"></script>
-  <script src="/hive.js?v=12"></script>
-  <script src="/lab.js?v=12"></script>
+  <script src="/command.js?v=13"></script>
+  <script src="/hive.js?v=13"></script>
+  <script src="/lab.js?v=13"></script>
+  <script src="/skydive.js?v=13"></script>
+  <script src="/features.js?v=13"></script>
   <script src="/app.js?v=13"></script>
 </body>
 </html>

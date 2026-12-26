@@ -225,6 +225,26 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     }catch{toast("未能刷新本机成员");}
   };
   $("hv-team").onclick=()=>{lobby=true;render(true);history();};
+  if($("hv-cleanup")) $("hv-cleanup").onclick=async()=>{
+    try{
+      const st=await api("/api/hive/workrooms");
+      const mb=b=>(Number(b||0)/(1024*1024)).toFixed(1)+" MB";
+      if(!st.cleanable_dirs){
+        toast("当前共 "+st.total_dirs+" 个工位（"+mb(st.total_bytes)+"），已自动保留最近 "+st.keep_recent+" 个，无需清理");
+        return;
+      }
+      const ok=await openDialog({
+        title:"清理过期工位目录",
+        body:"检测到 "+st.total_dirs+" 个工位目录共占用 "+mb(st.total_bytes)+"。将保留所有运行中任务及最近 "+st.keep_recent+" 个已完成工位，清理 "+st.cleanable_dirs+" 个旧工位（预计释放 "+mb(st.cleanable_bytes)+"），不影响已合入的原项目文件与对话记录。",
+        confirmText:"确认清理",
+        danger:true
+      });
+      if(!ok) return;
+      const res=await api("/api/hive/workrooms/cleanup",{method:"POST",body:JSON.stringify({confirmed:true,keep_recent:st.keep_recent})});
+      if(!res.ok) return toast(res.error||"清理失败","err");
+      toast("已清理 "+res.removed+" 个旧工位，释放 "+mb(res.freed_bytes),"ok");
+    }catch{toast("读取工位磁盘状态失败","err");}
+  };
   for(const v of ["lobby","patrol","list"]) $("hv-"+v).onclick=()=>changeMode(v);
   $("hv-expand").onclick=()=>{
     if(mode==="patrol") changeMode("lobby");
@@ -289,6 +309,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     else if(action==="again") sheet(mission);
     else if(action.startsWith("assign-")) sheet(lobby||!mission?null:mission,members[i]);
     else if(action.startsWith("merge-") && mission) openMergeDialog(mission.id, i);
+    else if(action.startsWith("undo-merge-") && mission) undoMemberMerge(mission.id, Number(action.slice(11)));
     else if(action==="stop" && confirm("停止本次协作？已发出的模型请求可能仍会计费。")){
       const id=mission.id;
       b.disabled=true;
@@ -299,6 +320,79 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
       }catch{b.disabled=false;toast("未能停止，请检查连接");}
     }
   });
+
+  async function undoMemberMerge(cid, idx){
+    const ok=await openDialog({
+      title:"撤回本次合入",
+      body:"系统将先校验合入后原项目文件是否被你手工修改（若有修改会拒绝覆盖并报错），校验通过后恢复合入前的原文件并移除新增文件。",
+      confirmText:"确认撤回",
+      danger:true
+    });
+    if(!ok) return;
+    try{
+      const res=await api("/api/hive/merge/undo",{method:"POST",body:JSON.stringify({id:cid,member:idx,confirmed:true})});
+      if(!res.ok) return toast(res.error||"撤回失败","err");
+      toast("已撤回本次合入，恢复 "+res.count+" 份文件","ok");
+      revision="";
+      poll(generation);
+    }catch{toast("撤回合入失败，请检查原项目状态","err");}
+  }
+
+  let folderCur="", folderParent="";
+  async function loadFolderDialog(targetPath){
+    const cur=$("hv-folder-cur"), listBox=$("hv-folder-list"), warn=$("hv-folder-warn");
+    warn.textContent="";
+    listBox.innerHTML='<p class="hv-tip">正在读取目录…</p>';
+    try{
+      const q=targetPath?"?"+new URLSearchParams({path:targetPath}):"";
+      const data=await api("/api/files"+q);
+      if(data.error||data.kind!=="dir"){
+        warn.textContent=data.error||"请选择文件夹路径";
+        listBox.innerHTML="";
+        return;
+      }
+      folderCur=data.path||"";
+      folderParent=data.parent||"";
+      cur.textContent=folderCur;
+      const dirs=(data.entries||[]).filter(e=>e.is_dir);
+      listBox.innerHTML=dirs.map(d=>
+        '<button type="button" class="hv-folder-item" data-dir="'+esc(d.path)+'">📁 '+esc(d.name)+'</button>'
+      ).join("")||'<p class="hv-tip">当前目录下没有子文件夹，可直接点下方「选用当前目录」。</p>';
+      listBox.querySelectorAll("[data-dir]").forEach(btn=>{
+        btn.onclick=()=>loadFolderDialog(btn.dataset.dir);
+      });
+    }catch{
+      warn.textContent="无法读取目录，请检查主机连接。";
+      listBox.innerHTML="";
+    }
+  }
+  if($("btn-hv-browse")) $("btn-hv-browse").onclick=()=>{
+    const dlg=$("hv-folder-dialog");
+    if(!dlg) return;
+    dlg.showModal();
+    loadFolderDialog($("hv-source").value.trim()||state.boot?.settings?.default_workspace||"");
+  };
+  if($("hv-folder-up")) $("hv-folder-up").onclick=()=>{if(folderParent) loadFolderDialog(folderParent);};
+  if($("hv-folder-close")) $("hv-folder-close").onclick=()=>$("hv-folder-dialog")?.close();
+  if($("hv-folder-pick")) $("hv-folder-pick").onclick=()=>{
+    if(folderCur) $("hv-source").value=folderCur;
+    $("hv-folder-dialog")?.close();
+  };
+
+  async function loadSourcePresets(){
+    const box=$("hv-source-presets");
+    if(!box) return;
+    try{
+      const data=await api("/api/hive/project-presets");
+      const items=data.presets||[];
+      box.innerHTML=items.map(p=>
+        '<button type="button" class="hv-preset-chip" data-src="'+esc(p.path)+'" title="'+esc(p.path)+'">'+esc(p.label)+'</button>'
+      ).join("");
+      box.querySelectorAll("[data-src]").forEach(btn=>{
+        btn.onclick=()=>{$("hv-source").value=btn.dataset.src;};
+      });
+    }catch{box.innerHTML="";}
+  }
 
   let mergeState=null;
   async function openMergeDialog(cid, idx){
@@ -436,6 +530,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
       $("hive-checks").appendChild(b);
     }
     renderRecommendations();
+    loadSourcePresets();
     roleFields();
     $("hive-sheet").classList.remove("hidden");
     $("hive-goal").focus();

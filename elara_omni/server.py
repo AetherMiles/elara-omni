@@ -180,6 +180,8 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/app.js",
                 "/hive.js",
                 "/command.js",
+                "/skydive.js",
+                "/features.js",
                 "/station.css",
                 "/lab.js",
                 "/lab.css",
@@ -334,6 +336,37 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json(preview)
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=400)
+                return
+
+            if path == "/api/hive/project-presets":
+                from elara_omni import workrooms
+                from elara_omni.config import PROJECT_ROOT, resolve_devhub_root
+
+                candidates: list[tuple[str, str]] = [
+                    ("Developer Hub", str(resolve_devhub_root())),
+                    ("ELARA Omni", str(PROJECT_ROOT)),
+                    ("默认工作区", engine.settings.get().default_workspace),
+                ]
+                for recent_src in engine.store.recent_hive_sources():
+                    candidates.append((Path(recent_src).name or recent_src, recent_src))
+                presets: list[dict[str, str]] = []
+                seen_paths: set[str] = set()
+                for lbl, raw_p in candidates:
+                    try:
+                        valid = str(workrooms.project(raw_p))
+                    except ValueError:
+                        continue
+                    if valid not in seen_paths:
+                        seen_paths.add(valid)
+                        presets.append({"label": lbl, "path": valid})
+                self._send_json({"presets": presets[:10]})
+                return
+
+            if path == "/api/hive/workrooms":
+                from elara_omni import workrooms
+
+                active_ids = engine.store.running_hive_ids()
+                self._send_json(workrooms.workroom_storage_stats(active_ids))
                 return
 
             if path == "/api/devhub/approvals":
@@ -1024,13 +1057,69 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         Path(source_raw),
                         before,
                         files=files if isinstance(files, list) else None,
+                        backup_root=root,
                     )
-                    engine.store.record_hive_merge(cid, raw_member, res["applied"])
+                    engine.store.record_hive_merge(
+                        cid, raw_member, res["applied"], backup_id=str(res.get("backup_id") or "")
+                    )
                     self._send_json(res)
                 except workrooms.MergeConflictError as exc:
                     self._send_json(
                         {"error": str(exc), "conflicts": exc.conflicts}, status=409
                     )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
+            if path == "/api/hive/merge/undo":
+                from elara_omni import workrooms
+
+                cid = str(body.get("id") or "").strip()
+                raw_member = body.get("member")
+                try:
+                    if body.get("confirmed") is not True:
+                        raise ValueError("撤回合入前需要显式确认（confirmed=true）")
+                    if type(raw_member) is not int:
+                        raise ValueError("子任务编号必须为整数")
+                    mission = engine.store.get_hive_mission(cid)
+                    if not mission:
+                        raise ValueError("协作记录不存在")
+                    members = mission.get("members") or []
+                    if not 0 <= raw_member < len(members):
+                        raise ValueError("子任务编号无效")
+                    member = members[raw_member]
+                    merged = member.get("merged") or {}
+                    backup_id = str(merged.get("backup_id") or "")
+                    if not backup_id:
+                        raise ValueError("该次合入未保存备份，无法一键撤回")
+                    if merged.get("undone_at"):
+                        raise ValueError("该次合入已撤回")
+                    source_raw = str(mission.get("source") or "").strip()
+                    root = workrooms.DATA_DIR / "workrooms" / cid
+                    res = workrooms.undo_merge(root, backup_id, Path(source_raw))
+                    engine.store.record_hive_merge_undo(cid, raw_member)
+                    self._send_json(res)
+                except workrooms.MergeConflictError as exc:
+                    self._send_json(
+                        {"error": str(exc), "conflicts": exc.conflicts}, status=409
+                    )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
+            if path == "/api/hive/workrooms/cleanup":
+                from elara_omni import workrooms
+
+                try:
+                    if body.get("confirmed") is not True:
+                        raise ValueError("清理旧工位目录需要显式确认（confirmed=true）")
+                    keep_recent = max(0, min(20, int(body.get("keep_recent", 3))))
+                    active_ids = engine.store.running_hive_ids()
+                    res = workrooms.cleanup_workrooms(active_ids, keep_recent=keep_recent)
+                    res["stats"] = workrooms.workroom_storage_stats(
+                        active_ids, keep_recent=keep_recent
+                    )
+                    self._send_json(res)
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=400)
                 return

@@ -9,12 +9,14 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 from elara_omni.config import DATA_DIR
 
 BASELINE_FILE = ".baseline_manifest.json"
+MERGE_BACKUPS_DIR = ".merge_backups"
 MAX_DIFF_FILE_BYTES = 256 * 1024
 
 SKIP = {
@@ -406,8 +408,9 @@ def apply_merge(
     before: dict[str, str],
     *,
     files: list[str] | None = None,
+    backup_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Atomically merge verified workroom edits back into source after explicit confirmation."""
+    """Atomically merge verified workroom edits back into source with pre-merge undo backup."""
     preview = preview_merge(room, source, before, files=files)
     if preview["conflicts"]:
         paths = "、".join(c["path"] for c in preview["conflicts"][:4])
@@ -421,6 +424,15 @@ def apply_merge(
     src = Path(preview["source"])
     resolved_room = Path(preview["room"])
     applied: list[dict[str, Any]] = []
+
+    backup_id = ""
+    backup_dir: Path | None = None
+    backup_entries: list[dict[str, Any]] = []
+    if backup_root is not None and preview["pending_count"] > 0:
+        room_tag = hashlib.sha1(str(resolved_room).encode()).hexdigest()[:6]
+        backup_id = f"mb_{int(time.time())}_{os.getpid()}_{room_tag}"
+        backup_dir = backup_root / MERGE_BACKUPS_DIR / backup_id
+        (backup_dir / "orig").mkdir(parents=True, exist_ok=True)
 
     for item in preview["items"]:
         rel = str(item["path"])
@@ -437,15 +449,23 @@ def apply_merge(
                 [{"path": rel, "op": op, "reason": "合入期间文件被外部修改"}],
             )
 
+        if backup_dir is not None and op in ("modified", "deleted") and dst.is_file():
+            orig_dst = _safe_rel_path(backup_dir / "orig", rel)
+            orig_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(dst, orig_dst)
+
         if op == "deleted":
             if dst.exists() and dst.is_file() and not dst.is_symlink():
                 dst.unlink()
             applied.append({"path": rel, "op": "deleted", "skipped": False})
+            if backup_dir is not None:
+                backup_entries.append({"path": rel, "op": "deleted", "post_sha": ""})
         else:
             room_file = _safe_rel_path(resolved_room, rel)
             if not room_file.is_file() or room_file.is_symlink():
                 raise ValueError(f"工位源文件缺失：{rel}")
             data = room_file.read_bytes()
+            post_sha = hashlib.sha256(data).hexdigest()
             dst.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as f:
                 tmp = Path(f.name)
@@ -457,12 +477,182 @@ def apply_merge(
             finally:
                 tmp.unlink(missing_ok=True)
             applied.append({"path": rel, "op": op, "skipped": False})
+            if backup_dir is not None:
+                backup_entries.append({"path": rel, "op": op, "post_sha": post_sha})
+
+    if backup_dir is not None and backup_entries:
+        (backup_dir / "backup_manifest.json").write_text(
+            json.dumps(
+                {
+                    "backup_id": backup_id,
+                    "source": str(src),
+                    "created_at": time.time(),
+                    "items": backup_entries,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf8",
+        )
 
     return {
         "ok": True,
         "source": str(src),
         "applied": applied,
         "count": sum(1 for a in applied if not a.get("skipped")),
+        "backup_id": backup_id if backup_entries else "",
+    }
+
+
+def undo_merge(backup_root: Path, backup_id: str, source: Path) -> dict[str, Any]:
+    """Safely roll back a previous apply_merge after verifying post-merge SHA-256 unchanged."""
+    if not backup_id or "/" in backup_id or "\\" in backup_id or ".." in backup_id:
+        raise ValueError("无效的合入备份编号")
+    src = project(str(source))
+    bdir = (backup_root / MERGE_BACKUPS_DIR / backup_id).resolve()
+    if not bdir.is_relative_to((backup_root / MERGE_BACKUPS_DIR).resolve()) or not bdir.is_dir():
+        raise ValueError("未找到对应的合入备份，无法撤回")
+    manifest_file = bdir / "backup_manifest.json"
+    if not manifest_file.is_file():
+        raise ValueError("合入备份清单损坏，无法撤回")
+    meta = json.loads(manifest_file.read_text(encoding="utf8"))
+    if Path(str(meta.get("source") or "")).resolve() != src:
+        raise ValueError("合入备份与当前源项目路径不匹配")
+
+    items = list(meta.get("items") or [])
+    if not items:
+        raise ValueError("备份清单为空，无需撤回")
+
+    conflicts: list[dict[str, Any]] = []
+    for it in items:
+        rel = str(it.get("path") or "")
+        op = str(it.get("op") or "")
+        expected_post = str(it.get("post_sha") or "")
+        dst = _safe_rel_path(src, rel)
+        cur_sha = _file_sha(dst) or ""
+        if cur_sha != expected_post:
+            conflicts.append(
+                {
+                    "path": rel,
+                    "op": op,
+                    "reason": "合入后该文件在原项目又被修改，已拒绝盲目覆盖",
+                }
+            )
+    if conflicts:
+        paths = "、".join(c["path"] for c in conflicts[:4])
+        raise MergeConflictError(f"撤回前检测到冲突（未改动任何文件）：{paths}", conflicts)
+
+    restored: list[dict[str, Any]] = []
+    for it in items:
+        rel = str(it["path"])
+        op = str(it["op"])
+        dst = _safe_rel_path(src, rel)
+        if op == "added":
+            if dst.exists() and dst.is_file() and not dst.is_symlink():
+                dst.unlink()
+            restored.append({"path": rel, "action": "removed_added"})
+        else:
+            orig_file = _safe_rel_path(bdir / "orig", rel)
+            if not orig_file.is_file():
+                raise ValueError(f"缺少备份原件：{rel}")
+            data = orig_file.read_bytes()
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as f:
+                tmp = Path(f.name)
+            try:
+                tmp.write_bytes(data)
+                if dst.exists():
+                    tmp.chmod(dst.stat().st_mode)
+                os.replace(tmp, dst)
+            finally:
+                tmp.unlink(missing_ok=True)
+            restored.append({"path": rel, "action": "restored_original"})
+
+    return {"ok": True, "source": str(src), "restored": restored, "count": len(restored)}
+
+
+def _dir_size_bytes(folder: Path) -> int:
+    total = 0
+    for root, _, files in os.walk(folder):
+        base = Path(root)
+        for fn in files:
+            p = base / fn
+            try:
+                if not p.is_symlink():
+                    total += p.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def workroom_storage_stats(
+    active_ids: set[str], *, keep_recent: int = 3
+) -> dict[str, Any]:
+    """Report disk footprint of data/workrooms and how many stale dirs can be safely cleaned."""
+    base = (DATA_DIR / "workrooms").resolve()
+    if not base.is_dir():
+        return {
+            "total_dirs": 0,
+            "total_bytes": 0,
+            "cleanable_dirs": 0,
+            "cleanable_bytes": 0,
+            "keep_recent": keep_recent,
+        }
+    entries: list[tuple[float, Path, int]] = []
+    for child in base.iterdir():
+        if not child.is_dir() or child.is_symlink():
+            continue
+        try:
+            mtime = child.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        entries.append((mtime, child, _dir_size_bytes(child)))
+    entries.sort(key=lambda x: x[0], reverse=True)
+    inactive = [e for e in entries if e[1].name not in active_ids]
+    cleanable = inactive[max(0, keep_recent) :]
+    return {
+        "total_dirs": len(entries),
+        "total_bytes": sum(e[2] for e in entries),
+        "cleanable_dirs": len(cleanable),
+        "cleanable_bytes": sum(e[2] for e in cleanable),
+        "keep_recent": keep_recent,
+    }
+
+
+def cleanup_workrooms(
+    active_ids: set[str], *, keep_recent: int = 3
+) -> dict[str, Any]:
+    """Remove stale completed workroom folders strictly inside DATA_DIR/workrooms."""
+    base = (DATA_DIR / "workrooms").resolve()
+    if not base.is_dir():
+        return {"ok": True, "removed": 0, "kept": 0, "freed_bytes": 0}
+    entries: list[tuple[float, Path, int]] = []
+    for child in base.iterdir():
+        if not child.is_dir() or child.is_symlink():
+            continue
+        try:
+            mtime = child.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        entries.append((mtime, child, _dir_size_bytes(child)))
+    entries.sort(key=lambda x: x[0], reverse=True)
+    inactive = [e for e in entries if e[1].name not in active_ids]
+    targets = inactive[max(0, keep_recent) :]
+    removed = 0
+    freed = 0
+    for _, folder, sz in targets:
+        resolved = folder.resolve()
+        if not resolved.is_relative_to(base) or resolved == base:
+            continue
+        shutil.rmtree(resolved, ignore_errors=True)
+        if not resolved.exists():
+            removed += 1
+            freed += sz
+    return {
+        "ok": True,
+        "removed": removed,
+        "kept": len(entries) - removed,
+        "freed_bytes": freed,
     }
 
 
