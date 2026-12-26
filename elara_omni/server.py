@@ -32,6 +32,7 @@ from elara_omni.apk_relay import (
 )
 from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
+from elara_omni.media_ingest import ingest_chat_attachment
 from elara_omni.phone_bridge import PHONE_BRIDGE
 from elara_omni.providers import test_channel
 from elara_omni.qr_svg import qr_svg_bytes
@@ -260,7 +261,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             self.end_headers()
             self.wfile.write(body)
 
-        def _read_json(self, max_bytes: int = 4_000_000) -> dict[str, Any]:
+        def _read_json(self, max_bytes: int = 12_000_000) -> dict[str, Any]:
             n = int(self.headers.get("Content-Length") or "0")
             if n <= 0 or n > max_bytes:
                 return {}
@@ -313,9 +314,12 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/index.html",
                 "/styles.css",
                 "/voice.css",
+                "/call.css",
                 "/planner.css",
                 "/app.js",
                 "/ui_popovers.js",
+                "/call_stage.js",
+                "/avatars_ui.js",
                 "/hive.js",
                 "/command.js",
                 "/planner.js",
@@ -641,7 +645,34 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "tool_count": len(engine.registry.list_specs()),
                         "mcp_servers": engine.mcp.list_servers(),
                         "pending_approvals": engine.list_pending_approvals(),
+                        "avatars": engine.avatars.list_avatars(),
+                        "active_avatar": engine.avatars.get_active(),
                     }
+                )
+                return
+
+            if path == "/api/avatars":
+                self._send_json(
+                    {
+                        "avatars": engine.avatars.list_avatars(),
+                        "active_avatar": engine.avatars.get_active(),
+                    }
+                )
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/portrait"):
+                aid = path.split("/")[3]
+                raw_img, mime_img = engine.avatars.read_portrait(aid)
+                if not raw_img:
+                    self._send_json({"error": "形象图片不存在"}, status=404)
+                    return
+                self._send_bytes(
+                    raw_img,
+                    mime_img,
+                    extra_headers={
+                        "Cache-Control": "no-cache",
+                        "X-Content-Type-Options": "nosniff",
+                    },
                 )
                 return
 
@@ -1041,6 +1072,64 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if not self._check_auth(parsed):
                 self._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
                 return
+            if path == "/api/attachments/ingest":
+                body_att = self._read_json(max_bytes=44_000_000)
+                try:
+                    res_att = ingest_chat_attachment(
+                        filename=str(body_att.get("filename") or "attachment.bin"),
+                        content_b64=str(body_att.get("content_b64") or ""),
+                        mime=str(body_att.get("mime") or ""),
+                        transcribe_audio_fn=_transcribe_audio_offline,
+                    )
+                    self._send_json(res_att)
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/avatars":
+                body_av = self._read_json(max_bytes=16_000_000)
+                try:
+                    av = engine.avatars.create_avatar(
+                        name=str(body_av.get("name") or ""),
+                        role=str(body_av.get("role") or "全能个人伴侣"),
+                        persona_prompt=str(body_av.get("persona_prompt") or ""),
+                        voice_id=str(body_av.get("voice_id") or "xiaoyi"),
+                        driver_mode=str(body_av.get("driver_mode") or "live_2d"),
+                        model_3d_ref=str(body_av.get("model_3d_ref") or ""),
+                        live_endpoint=str(body_av.get("live_endpoint") or ""),
+                        portrait_b64=str(body_av.get("portrait_b64") or ""),
+                        tags=list(body_av.get("tags") or [])
+                        if isinstance(body_av.get("tags"), list)
+                        else [],
+                        make_active=bool(body_av.get("make_active", True)),
+                    )
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "avatar": av,
+                            "avatars": engine.avatars.list_avatars(),
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/avatars/activate":
+                body_act = self._read_json()
+                try:
+                    av = engine.avatars.set_active(str(body_act.get("id") or ""))
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "active_avatar": av,
+                            "avatars": engine.avatars.list_avatars(),
+                        }
+                    )
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=404)
+                return
+
             if path == "/api/transfer/upload":
                 import base64
 
@@ -1250,8 +1339,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 txt = str(body.get("content") or "").strip()
                 raw_imgs = body.get("images")
                 img_list = raw_imgs if isinstance(raw_imgs, list) else []
-                if not txt and not img_list:
-                    self._send_json({"error": "消息或图片不能同时为空"}, status=400)
+                raw_atts = body.get("attachments")
+                att_list = raw_atts if isinstance(raw_atts, list) else []
+                if not txt and not img_list and not att_list:
+                    self._send_json({"error": "消息、图片或附件不能同时为空"}, status=400)
                     return
                 try:
                     msg = engine.send_message_async(
@@ -1261,6 +1352,8 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         channel_id=str(body.get("channel_id") or "") or None,
                         attach_screen=bool(body.get("attach_screen", False)),
                         images=[str(x) for x in img_list[:4]],
+                        attachments=att_list,
+                        is_call=bool(body.get("is_call", False)),
                     )
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=409)
@@ -1942,6 +2035,20 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if path.startswith("/api/transfer/"):
                 tid = path[len("/api/transfer/") :].strip("/")
                 self._send_json({"ok": TRANSFER_HUB.delete_item(tid)})
+                return
+            if path.startswith("/api/avatars/"):
+                aid = path.split("/")[3]
+                try:
+                    engine.avatars.delete_avatar(aid)
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "avatars": engine.avatars.list_avatars(),
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
             if path.startswith("/api/lessons/"):
                 engine.evolution.delete_lesson(path.split("/")[3])

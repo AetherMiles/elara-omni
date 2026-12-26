@@ -1,0 +1,577 @@
+/* ── Universal Multimodal Attachments + ChatGPT Live Voice/Video Call + Digital Human Asset Hub ── */
+
+/* Composer Drag-and-Drop Luminous Ring */
+.composer-card.drag-over {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(59, 102, 245, 0.18), var(--shadow-soft) !important;
+  background: var(--surface-elevated);
+}
+
+/* Attachment Chips (Images + Docs + Audio + Video Keyframes) */
+.att-file-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  padding: 6px 28px 6px 10px;
+  border-radius: 12px;
+  background: rgba(59, 102, 245, 0.08);
+  border: 1px solid rgba(59, 102, 245, 0.18);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.att-file-chip.video { background: rgba(139, 92, 246, 0.09); border-color: rgba(139, 92, 246, 0.22); }
+.att-file-chip.audio { background: rgba(16, 185, 129, 0.09); border-color: rgba(16, 185, 129, 0.24); }
+.att-file-chip .att-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(59, 102, 245, 0.14);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.att-file-chip.video .att-ico { background: rgba(139, 92, 246, 0.16); color: #7C3AED; }
+.att-file-chip.audio .att-ico { background: rgba(16, 185, 129, 0.16); color: #059669; }
+.att-file-chip .att-ico svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.att-file-meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.att-file-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.att-file-sub { font-size: 11px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.att-file-chip .att-rm {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 23, 42, 0.12);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.att-file-chip .att-rm:hover { background: var(--danger); color: #fff; }
+
+/* Committed Message Attachment Badges + DevHub Handoff */
+.msg-att-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.msg-att-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  font-size: 12px;
+  font-weight: 500;
+}
+.msg-att-handoff {
+  border: none;
+  background: rgba(255, 255, 255, 0.24);
+  color: inherit;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.msg-att-handoff:hover { background: rgba(255, 255, 255, 0.38); }
+
+/* Chat Quick Call Pill Buttons in Top Toolbar */
+.chat-call-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.chat-call-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.16s ease, border-color 0.16s ease;
+}
+.chat-call-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chat-call-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(59, 102, 245, 0.08); }
+.chat-call-btn:active { transform: scale(0.96); }
+.chat-call-btn.video { color: #6D28D9; border-color: rgba(124, 58, 237, 0.24); }
+.chat-call-btn.video:hover { background: rgba(124, 58, 237, 0.1); border-color: #7C3AED; }
+
+/* ── ChatGPT-Style Fullscreen Live Voice & Video Call Stage ── */
+.call-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 1800;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(env(safe-area-inset-top, 0px) + 14px) 18px calc(env(safe-area-inset-bottom, 0px) + 22px);
+  background: radial-gradient(circle at 50% 34%, #E8F1FF 0%, #D9E6FD 36%, #F3F7FF 100%);
+  color: #172033;
+  overflow: hidden;
+  transition: opacity 0.22s ease;
+}
+[data-theme="midnight"] .call-stage {
+  background: radial-gradient(circle at 50% 34%, #1C2742 0%, #101727 52%, #0B101B 100%);
+  color: #F2F6FF;
+}
+.call-stage.video-mode {
+  background: #080C15;
+  color: #F8FAFC;
+}
+.call-stage.hidden { display: none; }
+
+.call-video-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: #060912;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.call-video-backdrop.hidden { display: none; }
+#call-video-el {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+#call-video-el.rear, #call-video-el.screen { transform: none; }
+#call-video-el.screen { object-fit: contain; background: #050810; }
+.call-video-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(6, 10, 20, 0.62) 0%, rgba(6, 10, 20, 0.04) 28%, rgba(6, 10, 20, 0.06) 66%, rgba(6, 10, 20, 0.78) 100%);
+}
+
+/* Call Top Bar */
+.call-top-bar {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.call-identity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: inherit;
+  cursor: pointer;
+}
+[data-theme="midnight"] .call-identity-pill,
+.call-stage.video-mode .call-identity-pill {
+  background: rgba(15, 23, 42, 0.56);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #F8FAFC;
+}
+.call-id-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid rgba(59, 102, 245, 0.45);
+}
+.call-id-meta { text-align: left; }
+.call-id-name { font-size: 13.5px; font-weight: 700; line-height: 1.2; }
+.call-id-sub { font-size: 11.5px; opacity: 0.74; font-variant-numeric: tabular-nums; }
+
+.call-top-tools { display: flex; align-items: center; gap: 8px; }
+.call-mini-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+[data-theme="midnight"] .call-mini-btn,
+.call-stage.video-mode .call-mini-btn {
+  background: rgba(15, 23, 42, 0.56);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #F8FAFC;
+}
+.call-mini-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+.call-mini-btn.active { border-color: var(--accent); color: var(--accent); }
+.call-stage.video-mode .call-mini-btn.active { background: rgba(59, 102, 245, 0.36); color: #fff; border-color: #93C5FD; }
+
+/* Center Voice Portrait Stage */
+.call-center {
+  position: relative;
+  z-index: 3;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  pointer-events: none;
+}
+.call-stage.video-mode .call-center {
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding-top: 12px;
+}
+
+.call-avatar-orb {
+  --call-energy: 0.12;
+  position: relative;
+  width: 188px;
+  height: 188px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: width 0.25s ease, height 0.25s ease;
+}
+.call-stage.video-mode .call-avatar-orb {
+  width: 96px;
+  height: 96px;
+  border-radius: 24px;
+  padding: 6px;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+.call-aura {
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(59, 102, 245, 0.38) 0%, rgba(124, 58, 237, 0.18) 52%, transparent 72%);
+  transform: scale(calc(1 + var(--call-energy) * 0.42));
+  transition: transform 0.09s linear, background 0.25s ease;
+  pointer-events: none;
+}
+.call-avatar-orb.speaking .call-aura {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.48) 0%, rgba(99, 102, 241, 0.28) 55%, transparent 74%);
+  animation: callBreath 1.4s ease-in-out infinite;
+}
+.call-avatar-orb.thinking .call-aura {
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.42) 0%, rgba(59, 102, 245, 0.2) 55%, transparent 74%);
+  animation: callBreath 0.9s ease-in-out infinite;
+}
+.call-stage.video-mode .call-aura { inset: -4px; border-radius: 26px; }
+
+@keyframes callBreath {
+  0%, 100% { opacity: 0.72; transform: scale(1.04); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+.call-avatar-img {
+  position: relative;
+  z-index: 2;
+  width: 162px;
+  height: 162px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid rgba(255, 255, 255, 0.88);
+  box-shadow: 0 18px 46px rgba(37, 74, 178, 0.24);
+  transform: scale(calc(1 + var(--call-energy) * 0.06));
+  transition: transform 0.09s linear;
+}
+.call-stage.video-mode .call-avatar-img {
+  width: 82px;
+  height: 82px;
+  border-radius: 18px;
+  border-width: 2px;
+}
+
+.call-status-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  font-size: 13px;
+  font-weight: 600;
+}
+[data-theme="midnight"] .call-status-chip,
+.call-stage.video-mode .call-status-chip {
+  background: rgba(15, 23, 42, 0.6);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #F8FAFC;
+}
+.call-eq-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 14px;
+}
+.call-eq-mini i {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transform: scaleY(0.3);
+  transition: transform 0.08s linear;
+}
+.call-stage.video-mode .call-eq-mini i { background: #60A5FA; }
+
+/* Bottom Captions + Action Dock */
+.call-bottom {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 680px;
+  width: 100%;
+  margin: 0 auto;
+}
+.call-captions {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  font-size: 14px;
+  line-height: 1.5;
+  max-height: 112px;
+  overflow-y: auto;
+  text-align: center;
+}
+[data-theme="midnight"] .call-captions,
+.call-stage.video-mode .call-captions {
+  background: rgba(15, 23, 42, 0.66);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #F8FAFC;
+}
+.call-captions.hidden { display: none; }
+.call-cap-who { font-size: 11.5px; font-weight: 700; opacity: 0.68; margin-bottom: 2px; }
+
+.call-quick-input-row {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.call-quick-input-row input {
+  flex: 1;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(255, 255, 255, 0.82);
+  color: #172033;
+  font-size: 13.5px;
+  outline: none;
+}
+[data-theme="midnight"] .call-quick-input-row input,
+.call-stage.video-mode .call-quick-input-row input {
+  background: rgba(15, 23, 42, 0.64);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #F8FAFC;
+}
+
+.call-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+}
+[data-theme="midnight"] .call-dock,
+.call-stage.video-mode .call-dock {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.call-ctrl-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.88);
+  color: #1E293B;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.18s ease, color 0.18s ease;
+}
+[data-theme="midnight"] .call-ctrl-btn,
+.call-stage.video-mode .call-ctrl-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #F8FAFC;
+}
+.call-ctrl-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+.call-ctrl-btn:hover { transform: translateY(-1px); }
+.call-ctrl-btn:active { transform: scale(0.94); }
+.call-ctrl-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.call-ctrl-btn.muted { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.42); color: #EF4444; }
+.call-ctrl-btn.hangup { background: #EF4444; border-color: #EF4444; color: #fff; width: 58px; height: 58px; box-shadow: 0 8px 22px rgba(239, 68, 68, 0.42); }
+
+/* ── Digital Human Asset Hub (#view-avatars) ── */
+.av-hero-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 20px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, rgba(59, 102, 245, 0.10), rgba(124, 58, 237, 0.06) 60%, var(--surface) 100%);
+  border: 1px solid var(--rule);
+  box-shadow: var(--shadow-soft);
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.av-hero-portrait {
+  width: 84px;
+  height: 84px;
+  border-radius: 24px;
+  object-fit: cover;
+  border: 2.5px solid rgba(59, 102, 245, 0.42);
+  box-shadow: 0 10px 24px rgba(59, 102, 245, 0.18);
+  flex-shrink: 0;
+}
+.av-hero-info { flex: 1; min-width: 210px; }
+.av-hero-name { font-size: 19px; font-weight: 800; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.av-hero-persona { margin-top: 6px; font-size: 13px; color: var(--ink-muted); line-height: 1.5; }
+.av-hero-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+
+.av-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.av-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+.av-card:hover { border-color: rgba(59, 102, 245, 0.36); transform: translateY(-1px); }
+.av-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(59, 102, 245, 0.14), var(--shadow-soft);
+}
+.av-card-top { display: flex; align-items: center; gap: 12px; }
+.av-card-img {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  object-fit: cover;
+  border: 1.5px solid var(--rule);
+  flex-shrink: 0;
+}
+.av-card-meta { min-width: 0; flex: 1; }
+.av-card-name { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.av-card-role { font-size: 12.5px; color: var(--ink-muted); margin-top: 2px; }
+.av-card-persona {
+  font-size: 12.5px;
+  color: var(--ink-faint);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 36px;
+}
+.av-card-tags { display: flex; gap: 5px; flex-wrap: wrap; }
+.av-card-foot { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
+
+.av-create-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.av-create-preview {
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  object-fit: cover;
+  border: 2px dashed rgba(59, 102, 245, 0.42);
+  background: var(--surface-alt);
+}
+
+@media (max-width: 640px) {
+  .call-avatar-orb { width: 152px; height: 152px; }
+  .call-avatar-img { width: 132px; height: 132px; }
+  .call-dock { gap: 10px; padding: 8px 14px; }
+  .call-ctrl-btn { width: 46px; height: 46px; }
+  .call-ctrl-btn.hangup { width: 52px; height: 52px; }
+  .chat-call-btn span { display: none; }
+}

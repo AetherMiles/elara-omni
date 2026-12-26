@@ -223,14 +223,21 @@ async function main() {
     assert.equal(labCheck.hasCompare, true);
     assert.ok(labCheck.meta.includes("Bug 修复"), `Unexpected lab meta: ${labCheck.meta}`);
 
-    // 4) Switch across Chat, Companion Planner (NLP live test!), API Hub, Skydive, Self-Evolve, Settings
+    // 4) Switch across Chat, Companion Planner (NLP live test!), Avatars Hub, API Hub, Skydive, Self-Evolve, Settings
     const navCheck = await client.eval(`(async () => {
       const seen = {};
-      for (const v of ["chat", "companion", "apihub", "skydive", "evolve"]) {
+      for (const v of ["chat", "companion", "avatars", "apihub", "skydive", "evolve"]) {
         document.querySelector('[data-nav="' + v + '"]').click();
         await new Promise(r => setTimeout(r, 320));
         seen[v] = !document.getElementById("view-" + v).classList.contains("hidden");
       }
+      document.querySelector('[data-nav="avatars"]').click();
+      await new Promise(r => setTimeout(r, 250));
+      const avCards = document.querySelectorAll("#av-grid .av-card").length;
+      const hasCallStage = !!document.getElementById("call-stage");
+      const hasVoiceCallBtn = !!document.getElementById("btn-chat-voice-call");
+      const hasVideoCallBtn = !!document.getElementById("btn-chat-video-call");
+      const fileAccept = document.getElementById("chat-img-file")?.getAttribute("accept") || "";
       document.querySelector('[data-nav="companion"]').click();
       await new Promise(r => setTimeout(r, 200));
       const inp = document.getElementById("pln-quick-input");
@@ -252,11 +259,21 @@ async function main() {
       document.getElementById("btn-nav-settings").click();
       await new Promise(r => setTimeout(r, 250));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
-      return { seen, evoCards, hasAuthSheet, hasOtaSheet, hasVoiceOrb, nlpOk: nlpPreview.includes("18:40") && nlpPreview.includes("今晚"), phonePaneVisible };
+      return {
+        seen, evoCards, avCards, hasCallStage, hasVoiceCallBtn, hasVideoCallBtn,
+        universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
+        hasAuthSheet, hasOtaSheet, hasVoiceOrb,
+        nlpOk: nlpPreview.includes("18:40") && nlpPreview.includes("今晚"), phonePaneVisible,
+      };
     })()`);
     console.log("[4/5] Multi-View Navigation:", JSON.stringify(navCheck));
-    assert.deepEqual(navCheck.seen, { chat: true, companion: true, apihub: true, skydive: true, evolve: true, settings: true });
+    assert.deepEqual(navCheck.seen, { chat: true, companion: true, avatars: true, apihub: true, skydive: true, evolve: true, settings: true });
     assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
+    assert.ok(navCheck.avCards >= 3, `Expected built-in Digital Humans, got ${navCheck.avCards}`);
+    assert.equal(navCheck.hasCallStage, true, "Fullscreen Live Voice/Video Call stage must exist");
+    assert.equal(navCheck.hasVoiceCallBtn, true, "Chat voice call trigger must exist");
+    assert.equal(navCheck.hasVideoCallBtn, true, "Chat video call trigger must exist");
+    assert.equal(navCheck.universalAcceptOk, true, "Chat uploader must accept docs, video & audio");
     assert.equal(navCheck.hasAuthSheet, true, "DSH-Go agent auth sheet must exist");
     assert.equal(navCheck.hasOtaSheet, true, "DSH-Go OTA update sheet must exist");
     assert.equal(navCheck.hasVoiceOrb, true, "ChatGPT-style sky voice orb must exist");

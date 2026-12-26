@@ -1,6 +1,12 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.21.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.21.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.22.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.22.0)
+
+## v0.22.0 全模态上传 + 全屏实时语音/视频通话 + 双端数字人资产库与 Developer Hub 同步 · 2026-12-26
+
+- **全模态文件/文档/图片/视频/语音上传（`media_ingest.py` / `engine.py` / `server.py` / `app.js` / `mobile_local_backend.js`）**：新增 `POST /api/attachments/ingest`（零依赖 MarkItDown 风格离线解析 Word/Excel/PPT/PDF/CSV/Markdown/代码 + 音频转写 + 32 MB 上限）；前端支持拖拽/粘贴/多选文档、图片、语音与视频自动抽取 3 帧关键帧，文档/语音支持一键交接至 Developer Hub 审批队列。
+- **全屏实时语音通话与实时视频通话（`call_stage.js` / `call.css`）**：对话顶栏与数字人页一键发起语音或视频通话（支持前/后摄与桌面共享屏幕、每轮说话自动抓帧送视觉模型、人声光环脉动、实时字幕、点头像打断播报与通话中切换数字人）。
+- **数字人资产库 + Developer Hub 双向同步（`avatars.py` / `avatars_ui.js` + Developer Hub `/studio/avatars/`）**：新增 `/api/avatars*` 全套接口与侧栏「数字人资产」页，自动发现并加载本机 Developer Hub `/studio/avatars/` 私有资产，支持自建/试听/切换并全局联动聊天、人设提示词与实时通话。
 
 ## v0.21.0 伴侣与规划高质感重构 + 晨雾工作台协调重塑 + 遥测命中精准修复与下拉零偏移 · 2026-12-26
 

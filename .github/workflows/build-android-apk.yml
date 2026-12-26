@@ -59,7 +59,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持直接覆盖升级）：伴侣与规划高质感全面重构（7天周条 + 今日时间轴 Time-Blocking + 番茄专注钟 + 冲突检测 + 任务详情/子任务/重复周期 + 标准 .ics 导出 + 结构化记忆卡片 + 对话直控日程工具）+ 工作台晨雾毛玻璃重塑 + 根治 Token 缓存命中率 1086% 统计与下拉菜单二次点击偏移'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持直接覆盖升级）：类 ChatGPT 通用多模态上传（文档 PDF/Word/Excel/PPT/代码、图片、视频自动抽帧、语音转写 + 一键交接 Developer Hub）+ 全屏实时语音通话与实时摄像头/共享屏视频通话（全双工连续对话 + 点头像打断）+ 数字人资产库（自建/切换/试听 + 双向同步 Developer Hub 数字人工坊）'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

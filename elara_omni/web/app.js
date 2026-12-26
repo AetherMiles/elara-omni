@@ -10,6 +10,7 @@
     selectedChannelId: "",
     attachScreen: false,
     pendingImages: [],
+    pendingAttachments: [],
     voiceHandsFree: false,
     _voiceAwaitingSpeakEnd: false,
     hiveMode: "divide",
@@ -138,7 +139,7 @@
 
   function setView(name) {
     state.view = name;
-    for (const v of ["home", "chat", "companion", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
+    for (const v of ["home", "chat", "companion", "avatars", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
     document.querySelectorAll(".sb-nav-btn").forEach((b) => {
@@ -151,7 +152,7 @@
     $("inspector-pane").classList.toggle("hidden", !isChat);
     if (isChat) {
       $("top-act-ico").innerHTML = ICO_PHONE;
-      $("btn-top-action").title = "Skydive 语音看屏";
+      $("btn-top-action").title = "发起实时语音通话";
     } else if (name === "hive") {
       $("top-act-ico").innerHTML = ICO_PLUS;
       $("btn-top-action").title = "派发任务";
@@ -162,6 +163,7 @@
     closeOverlays();
     if (name === "home") station.home();
     if (name === "companion") companionPlanner?.show?.();
+    if (name === "avatars") avatarsHub?.show?.();
     if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "apihub") renderApiHubPage();
@@ -489,6 +491,7 @@
     state.selectedChannelId = state.boot.active_channel_id || (state.boot.channels[0]?.id || "");
     updateEngineBadges();
     renderAccountUI(state.boot.account);
+    syncActiveAvatarGlobally(state.boot.active_avatar);
     renderAgentPills();
     renderConversations();
     renderInspectorPlugins();
@@ -744,8 +747,18 @@
       }
       let bubble = "";
       if (m.role === "user") {
-        const imgTag = m.meta?.image_count ? `<div class="msg-img-tag">🖼 已附 ${Number(m.meta.image_count)} 张图片识图</div>` : "";
-        bubble = `<div class="msg-bubble">${imgTag}${esc(m.content)}</div>`;
+        const atts = Array.isArray(m.meta?.attachments) ? m.meta.attachments : [];
+        const attRow = atts.length
+          ? `<div class="msg-att-row">${atts.map((a, ai) => {
+              const icon = a.kind === "video" ? "🎬" : (a.kind === "audio" ? "🎙" : "📄");
+              const sub = a.chars ? ` · ${a.chars >= 1000 ? `${(a.chars / 1000).toFixed(1)}K` : a.chars}字` : "";
+              const canHandoff = a.kind === "document" || a.kind === "audio";
+              return `<span class="msg-att-badge">${icon} ${esc(a.filename)}${sub}${canHandoff ? ` <button type="button" class="msg-att-handoff" data-att-devhub="${idx}:${ai}" title="提交摘要到 Developer Hub 审批队列">↗ DevHub</button>` : ""}</span>`;
+            }).join("")}</div>`
+          : "";
+        const imgTag = m.meta?.image_count ? `<div class="msg-img-tag">🖼 已附 ${Number(m.meta.image_count)} 张视觉画面</div>` : "";
+        const callTag = m.meta?.is_call ? `<div class="msg-img-tag">📞 实时通话语音</div>` : "";
+        bubble = `<div class="msg-bubble">${callTag}${attRow}${imgTag}${esc(m.content)}</div>`;
       } else if (isErrorContent(m.content)) {
         const isStepLimit = m.content.includes("轮次上限") || m.content.includes("步数上限");
         const isAuthErr = (
@@ -808,6 +821,20 @@
       b.onclick = async () => {
         await navigator.clipboard.writeText(state.messages[Number(b.dataset.copyMsg)]?.content || "");
         toast("已复制到剪贴板", "ok");
+      };
+    });
+    list.querySelectorAll("[data-att-devhub]").forEach((b) => {
+      b.onclick = () => {
+        const [mi, ai] = String(b.dataset.attDevHub || b.dataset.attDevhub || "").split(":").map(Number);
+        const att = state.messages[mi]?.meta?.attachments?.[ai];
+        if (!att) return;
+        sendToDevHubApproval({
+          kind: "knowledge_topic",
+          title: `附件资料 · ${att.filename}`,
+          content: `附件来源：${att.filename}（${att.kind}）\n\n摘要预览：\n${att.preview || state.messages[mi]?.content || ""}`,
+          source_ref: `elara-upload:${att.filename}`,
+          diff_summary: `从对话附件一键交接至 Developer Hub 知识与审批队列`,
+        });
       };
     });
     list.querySelectorAll("[data-retry-msg]").forEach((b) => {
@@ -990,7 +1017,9 @@
           const rb = $("sky-reply-box");
           rb.classList.remove("hidden"); rb.innerHTML = renderMd(doneMsg.content);
         }
-        if (doneMsg && doneMsg.content && state.voiceHandsFree) {
+        if (doneMsg && doneMsg.content && callStage?.isActive?.()) {
+          callStage.onAssistantReply(doneMsg.content);
+        } else if (doneMsg && doneMsg.content && state.voiceHandsFree) {
           skydive?.onAssistantReplyForVoice?.(doneMsg.content);
         }
         selectConversation(state.activeConvId, false);
@@ -1057,22 +1086,111 @@
   function renderPendingImages() {
     const box = $("composer-attachments");
     if (!box) return;
-    if (!state.pendingImages.length) {
+    if (!state.pendingImages.length && !state.pendingAttachments.length) {
       box.classList.add("hidden");
       box.innerHTML = "";
       return;
     }
     box.classList.remove("hidden");
-    box.innerHTML = state.pendingImages.map((img, i) => `
+    const imgHtml = state.pendingImages.map((img, i) => `
       <div class="att-chip">
-        <img src="${img.previewUrl}" alt="图片" />
+        <img src="${img.previewUrl}" alt="视觉画面" />
         <button type="button" class="att-rm" data-rm-img="${i}" title="移除">×</button>
       </div>`).join("");
+    const attHtml = state.pendingAttachments.map((a, i) => {
+      const cls = a.kind === "video" ? "video" : (a.kind === "audio" ? "audio" : "doc");
+      const svg = a.kind === "video"
+        ? '<svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>'
+        : (a.kind === "audio"
+          ? '<svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>'
+          : '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>');
+      const sub = a.kind === "video"
+        ? `已提取 ${a.frames || 0} 个视频关键帧`
+        : (a.kind === "audio"
+          ? (a.chars ? `已转写 ${a.chars} 字` : "语音已就绪")
+          : (a.chars ? `已解析 ${a.chars >= 1000 ? `${(a.chars / 1000).toFixed(1)}K` : a.chars} 字` : "文件已就绪"));
+      return `
+        <div class="att-file-chip ${cls}" title="${esc(a.preview || a.filename)}">
+          <span class="att-ico">${svg}</span>
+          <div class="att-file-meta">
+            <div class="att-file-name">${esc(a.filename)}</div>
+            <div class="att-file-sub">${esc(sub)}</div>
+          </div>
+          <button type="button" class="att-rm" data-rm-att="${i}" title="移除">×</button>
+        </div>`;
+    }).join("");
+    box.innerHTML = imgHtml + attHtml;
     box.querySelectorAll("[data-rm-img]").forEach((b) => {
       b.onclick = () => {
         state.pendingImages.splice(Number(b.dataset.rmImg), 1);
         renderPendingImages();
       };
+    });
+    box.querySelectorAll("[data-rm-att]").forEach((b) => {
+      b.onclick = () => {
+        state.pendingAttachments.splice(Number(b.dataset.rmAtt), 1);
+        renderPendingImages();
+      };
+    });
+  }
+
+  function extractVideoKeyframes(file) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const vid = document.createElement("video");
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = "auto";
+      vid.src = url;
+      const frames = [];
+      const cleanup = () => { URL.revokeObjectURL(url); resolve(frames); };
+      const timer = setTimeout(cleanup, 12000);
+      vid.onerror = () => { clearTimeout(timer); cleanup(); };
+      vid.onloadedmetadata = async () => {
+        const dur = Number.isFinite(vid.duration) && vid.duration > 0.2 ? vid.duration : 1;
+        const points = dur < 2 ? [0.2] : [dur * 0.15, dur * 0.5, dur * 0.82];
+        const maxD = 960;
+        let w = vid.videoWidth || 640;
+        let h = vid.videoHeight || 360;
+        if (w > maxD || h > maxD) {
+          const sc = maxD / Math.max(w, h);
+          w = Math.max(1, Math.round(w * sc));
+          h = Math.max(1, Math.round(h * sc));
+        }
+        const cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d");
+        for (const t of points) {
+          await new Promise((rSeek) => {
+            const onSeek = () => {
+              vid.removeEventListener("seeked", onSeek);
+              try {
+                ctx.drawImage(vid, 0, 0, w, h);
+                const dataUrl = cv.toDataURL("image/jpeg", 0.78);
+                const b64 = dataUrl.split(",")[1] || "";
+                if (b64) frames.push({ b64, previewUrl: dataUrl });
+              } catch {}
+              rSeek();
+            };
+            vid.addEventListener("seeked", onSeek, { once: true });
+            try { vid.currentTime = Math.min(dur - 0.05, Math.max(0, t)); } catch { rSeek(); }
+          });
+        }
+        clearTimeout(timer);
+        cleanup();
+      };
+    });
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("读取文件失败"));
+      reader.onload = () => {
+        const s = String(reader.result || "");
+        resolve(s.includes(",") ? s.split(",", 2)[1] : s);
+      };
+      reader.readAsDataURL(file);
     });
   }
 
@@ -1106,34 +1224,91 @@
     });
   }
 
-  async function addImageFiles(fileList) {
-    const files = Array.from(fileList || []).filter((f) => f && /^image\//i.test(f.type || ""));
+  async function addUniversalFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
     for (const f of files) {
-      if (state.pendingImages.length >= 4) { toast("单次最多上传 4 张图片", "info"); break; }
-      const item = await compressImageFile(f);
-      if (item) state.pendingImages.push(item);
+      const mime = String(f.type || "").toLowerCase();
+      const low = String(f.name || "").toLowerCase();
+      const isImg = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/.test(low);
+      const isVid = mime.startsWith("video/") || /\.(mp4|mov|mkv|avi|m4v|webm)$/.test(low);
+      if (isImg) {
+        if (state.pendingImages.length >= 4) { toast("单次最多附带 4 张图片/视频帧", "info"); continue; }
+        const item = await compressImageFile(f);
+        if (item) state.pendingImages.push(item);
+        renderPendingImages();
+      } else if (isVid) {
+        toast(`正在提取视频关键帧：${f.name}…`);
+        const frames = await extractVideoKeyframes(f);
+        const room = Math.max(0, 4 - state.pendingImages.length);
+        const added = frames.slice(0, room);
+        state.pendingImages.push(...added);
+        state.pendingAttachments.push({
+          id: `vid_${Date.now()}`,
+          filename: f.name,
+          kind: "video",
+          frames: added.length,
+          text: `用户上传了视频文件「${f.name}」（${(f.size / 1048576).toFixed(1)} MB），已自动抽取 ${added.length} 张按时间分布的关键画面帧附在本次消息中，请结合这些画面连续分析视频内容。`,
+          preview: `视频关键帧 × ${added.length}`,
+          chars: 0,
+        });
+        renderPendingImages();
+        toast(added.length ? `已提取 ${added.length} 帧视频画面` : "视频关键帧提取失败，可尝试 MP4 格式", added.length ? "ok" : "err");
+      } else {
+        if (state.pendingAttachments.length >= 6) { toast("单次最多附带 6 个文档/音频文件", "info"); continue; }
+        if (f.size > 32 * 1024 * 1024) { toast(`${f.name} 超过 32 MB 限制`, "err"); continue; }
+        try {
+          toast(`正在解析附件：${f.name}…`);
+          const b64 = await fileToBase64(f);
+          const r = await api("/api/attachments/ingest", {
+            method: "POST",
+            body: JSON.stringify({ filename: f.name, mime: f.type || "", content_b64: b64 }),
+          });
+          if (!r || !r.ok) throw new Error(r?.error || "解析失败");
+          state.pendingAttachments.push(r);
+          renderPendingImages();
+          toast(`已解析「${r.filename}」(${r.chars || 0} 字)`, "ok");
+        } catch (err) {
+          toast(`解析 ${f.name} 失败：${err?.message || err}`, "err");
+        }
+      }
     }
-    renderPendingImages();
   }
 
   $("btn-chat-attach")?.addEventListener("click", () => $("chat-img-file")?.click());
   $("chat-img-file")?.addEventListener("change", async (e) => {
-    await addImageFiles(e.target.files);
+    await addUniversalFiles(e.target.files);
     e.target.value = "";
   });
   $("composer-input")?.addEventListener("paste", (e) => {
     const items = Array.from(e.clipboardData?.items || []);
-    const imgs = items.filter((it) => it.kind === "file" && /^image\//i.test(it.type)).map((it) => it.getAsFile()).filter(Boolean);
-    if (imgs.length) addImageFiles(imgs);
+    const files = items.filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean);
+    if (files.length) addUniversalFiles(files);
   });
+  const compCard = $("composer-card");
+  if (compCard) {
+    compCard.addEventListener("dragover", (e) => { e.preventDefault(); compCard.classList.add("drag-over"); });
+    compCard.addEventListener("dragleave", () => compCard.classList.remove("drag-over"));
+    compCard.addEventListener("drop", (e) => {
+      e.preventDefault();
+      compCard.classList.remove("drag-over");
+      if (e.dataTransfer?.files?.length) addUniversalFiles(e.dataTransfer.files);
+    });
+  }
 
   async function sendPrompt(text, opts = {}) {
     const inp = $("composer-input");
-    const rawImages = state.pendingImages.map((x) => x.b64);
-    const content = (text || inp.value).trim() || (rawImages.length ? "请查看并分析我发送的图片内容。" : "");
-    if (!content && !rawImages.length) return;
-    inp.value = ""; inp.style.height = "auto";
+    const extraImgs = Array.isArray(opts.extraImages) ? opts.extraImages : [];
+    const rawImages = [...state.pendingImages.map((x) => x.b64), ...extraImgs].slice(0, 4);
+    const rawAttachments = state.pendingAttachments.slice(0, 6);
+    const content = (text || inp.value).trim() || (
+      rawAttachments.length
+        ? "请阅读并分析我上传的文件/音视频内容，提炼核心要点。"
+        : (rawImages.length ? "请查看并分析我发送的图片/视频画面。" : "")
+    );
+    if (!content && !rawImages.length && !rawAttachments.length) return;
+    if (!opts.isCall) { inp.value = ""; inp.style.height = "auto"; }
     state.pendingImages = [];
+    state.pendingAttachments = [];
     renderPendingImages();
     if (!state.activeConvId) {
       const created = await api("/api/conversations", {
@@ -1144,9 +1319,13 @@
     state.pinnedToBottom = true;
     state.streamText = ""; state.streamReasoning = ""; state.streamSteps = [];
     state.ttsSpokenCursor = 0;
+    const optimisticMeta = {};
+    if (rawImages.length) optimisticMeta.image_count = rawImages.length;
+    if (rawAttachments.length) optimisticMeta.attachments = rawAttachments;
+    if (opts.isCall) optimisticMeta.is_call = true;
     state.messages.push({
       role: "user", content, steps: [],
-      meta: rawImages.length ? { image_count: rawImages.length } : {},
+      meta: optimisticMeta,
     });
     renderCommittedMessages();
     paintStreamSlot();
@@ -1161,10 +1340,12 @@
         content, agent_id: state.selectedAgentId, channel_id: state.selectedChannelId,
         attach_screen: Boolean(opts.attachScreen || state.attachScreen),
         images: rawImages,
+        attachments: rawAttachments,
+        is_call: Boolean(opts.isCall),
       }),
     });
     if (sent.error) {
-      if (!inp.value) inp.value = content;
+      if (!opts.isCall && !inp.value) inp.value = content;
       toast(sent.error);
       await selectConversation(state.activeConvId, false);
     }
@@ -1388,6 +1569,46 @@
   const companionPlanner = window.createCompanionPlanner
     ? window.createCompanionPlanner({ $, api, esc, state, toast, openDialog, saveSetting, sendPrompt, setView })
     : null;
+
+  function syncActiveAvatarGlobally(av) {
+    if (!av) return;
+    const src = avatarsHub?.portraitSrc ? avatarsHub.portraitSrc(av) : (av.portrait_url || "/elara-icon.png");
+    if ($("chat-av-mini")) $("chat-av-mini").src = src;
+    if ($("chat-av-name")) $("chat-av-name").textContent = av.name || "艾拉拉";
+    const heroImg = document.querySelector("#empty-hero .hero-logo");
+    if (heroImg) heroImg.src = src;
+    const brandImg = document.querySelector("#btn-brand-home .brand-avatar");
+    if (brandImg) brandImg.src = src;
+    document.querySelectorAll(".pln-brief-avatar, .cmp-cloud-mascot").forEach((img) => { img.src = src; });
+    if ($("sky-voice-sel") && av.voice_id && [...$("sky-voice-sel").options].some((o) => o.value === av.voice_id)) {
+      $("sky-voice-sel").value = av.voice_id;
+    }
+    callStage?.syncActiveAvatar?.(av);
+    if (state.boot?.settings && av.name && state.boot.settings.companion_name !== av.name) {
+      state.boot.settings.companion_name = av.name;
+      companionPlanner?.syncWidget?.();
+    }
+  }
+
+  const avatarsHub = window.createAvatarsHub
+    ? window.createAvatarsHub({
+        $, api, esc, state, toast, openDialog, resolveDevhubUrl,
+        onActiveChanged: syncActiveAvatarGlobally,
+        onStartCall: (m) => callStage?.openCall?.({ mode: m }),
+      })
+    : null;
+
+  const callStage = window.createCallStage
+    ? window.createCallStage({
+        $, api, esc, state, toast, sendPrompt, skydive,
+        getActiveAvatar: () => avatarsHub?.getActive?.() || state.boot?.active_avatar,
+        openAvatarPicker: () => avatarsHub?.openQuickPicker?.(),
+      })
+    : null;
+
+  $("btn-chat-voice-call")?.addEventListener("click", () => callStage?.openCall?.({ mode: "voice" }));
+  $("btn-chat-video-call")?.addEventListener("click", () => callStage?.openCall?.({ mode: "video" }));
+  $("btn-chat-avatar-pill")?.addEventListener("click", () => avatarsHub?.openQuickPicker?.());
   window.__elaraOpenView = (v) => { if (v) setView(v); };
 
   const features = window.createFeatures({
@@ -1737,8 +1958,9 @@
   };
 
   $("btn-top-action").onclick = () => {
-    if (state.view === "chat") setView("skydive");
+    if (state.view === "chat") callStage?.openCall?.({ mode: "voice" });
     else if (state.view === "home") bootstrap();
+    else if (state.view === "avatars") avatarsHub?.show?.();
     else if (state.view === "hive") openHiveSheet();
     else if (state.view === "agents") { renderAgentsPage(); toast("已刷新 Agent 状态"); }
     else if (state.view === "settings") api("/api/account?refresh=1").then((acc) => { state.boot.account = acc; renderSettingsPage(); toast("已刷新账号与余额", "ok"); });
@@ -1879,6 +2101,8 @@
       closePopover();
       $("cmd-palette").classList.add("hidden");
       $("sky-fs-modal").classList.add("hidden");
+      $("avatar-picker-sheet")?.classList.add("hidden");
+      if (callStage?.isActive?.()) callStage.closeCall();
     }
   });
   document.querySelectorAll("#hub-route-grid .route-card").forEach((b) => {

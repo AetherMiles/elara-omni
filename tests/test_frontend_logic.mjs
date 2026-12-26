@@ -359,3 +359,49 @@ test("Standalone vision wire builder, sharded storage, reminders & memory-apply 
   assert.ok(mr.memory.includes("回答保持精炼中文"));
   assert.equal(helpers.getState().evoXp, beforeXp + 15);
 });
+
+test("Standalone universal attachment ingest & Digital Human Asset Hub CRUD", async () => {
+  const { ctx } = loadStandaloneBackend();
+
+  // 1. Ingest UTF-8 text/Markdown attachment locally
+  const b64 = Buffer.from("# 会议纪要\n本周完成实时视频通话与数字人资产库。", "utf8").toString("base64");
+  const attRes = await (await ctx.fetch("/api/attachments/ingest", {
+    method: "POST",
+    body: JSON.stringify({ filename: "notes.md", mime: "text/markdown", content_b64: b64 }),
+  })).json();
+  assert.equal(attRes.ok, true);
+  assert.equal(attRes.kind, "document");
+  assert.ok(attRes.text.includes("数字人资产库"));
+
+  // 2. List built-in Digital Humans, create custom, activate & delete
+  const list0 = await (await ctx.fetch("/api/avatars")).json();
+  assert.ok(list0.avatars.length >= 3);
+  assert.equal(list0.active_avatar.id, "builtin_elara");
+
+  const created = await (await ctx.fetch("/api/avatars", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "星澜 · 口语陪练",
+      role: "英语口语私教",
+      voice_id: "xiaoxiao",
+      driver_mode: "live_2d",
+      persona_prompt: "温柔耐心，随时纠正发音。",
+      make_active: true,
+    }),
+  })).json();
+  assert.equal(created.ok, true);
+  assert.equal(created.active_avatar.name, "星澜 · 口语陪练");
+
+  const actRes = await (await ctx.fetch("/api/avatars/activate", {
+    method: "POST",
+    body: JSON.stringify({ id: "builtin_muse" }),
+  })).json();
+  assert.equal(actRes.ok, true);
+  assert.equal(actRes.active_avatar.id, "builtin_muse");
+
+  const delRes = await (await ctx.fetch(`/api/avatars/${created.avatar.id}`, {
+    method: "DELETE",
+  })).json();
+  assert.equal(delRes.ok, true);
+  assert.ok(!delRes.avatars.some((a) => a.id === created.avatar.id));
+});

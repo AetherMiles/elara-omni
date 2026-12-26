@@ -1049,6 +1049,128 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue(r_upd.ok)
             self.assertEqual(eng.store.list_plans()[0]["status"], "done")
 
+    def test_universal_media_ingest_and_avatar_hub_cross_sync(self) -> None:
+        import base64
+        import io
+        import os
+        import zipfile
+
+        from elara_omni import avatars as av_mod
+        from elara_omni import media_ingest
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            old_up = media_ingest.UPLOADS_DIR
+            media_ingest.UPLOADS_DIR = root / "uploads"
+            try:
+                # 1. Plain Markdown / code ingest
+                md_b64 = base64.b64encode("# 架构设计\n关键结论：零迁移。".encode()).decode()
+                r_md = media_ingest.ingest_chat_attachment(
+                    filename="design.md", content_b64=md_b64, mime="text/markdown"
+                )
+                self.assertTrue(r_md["ok"])
+                self.assertEqual(r_md["kind"], "document")
+                self.assertIn("零迁移", r_md["text"])
+
+                # 2. Zero-dependency DOCX XML extraction
+                docx_buf = io.BytesIO()
+                with zipfile.ZipFile(docx_buf, "w") as zf:
+                    zf.writestr(
+                        "word/document.xml",
+                        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                        "<w:body><w:p><w:r><w:t>数字人资产规划</w:t></w:r></w:p></w:body></w:document>",
+                    )
+                r_docx = media_ingest.ingest_chat_attachment(
+                    filename="spec.docx",
+                    content_b64=base64.b64encode(docx_buf.getvalue()).decode(),
+                )
+                self.assertEqual(r_docx["kind"], "document")
+                self.assertIn("数字人资产规划", r_docx["text"])
+
+                # 3. Zero-dependency XLSX extraction
+                xlsx_buf = io.BytesIO()
+                with zipfile.ZipFile(xlsx_buf, "w") as zf:
+                    zf.writestr(
+                        "xl/sharedStrings.xml",
+                        "<sst><si><t>指标</t></si><si><t>通过率</t></si></sst>",
+                    )
+                    zf.writestr(
+                        "xl/worksheets/sheet1.xml",
+                        "<worksheet><sheetData>"
+                        '<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row>'
+                        "<row><c><v>100</v></c></row></sheetData></worksheet>",
+                    )
+                r_xlsx = media_ingest.ingest_chat_attachment(
+                    filename="metrics.xlsx",
+                    content_b64=base64.b64encode(xlsx_buf.getvalue()).decode(),
+                )
+                self.assertIn("指标", r_xlsx["text"])
+                self.assertIn("100", r_xlsx["text"])
+
+                # 4. Audio file with mock STT callback
+                r_aud = media_ingest.ingest_chat_attachment(
+                    filename="memo.m4a",
+                    content_b64=base64.b64encode(b"fake-audio-bytes").decode(),
+                    mime="audio/mp4",
+                    transcribe_audio_fn=lambda _b64, _ext: (True, "明天九点开会"),
+                )
+                self.assertEqual(r_aud["kind"], "audio")
+                self.assertEqual(r_aud["text"], "明天九点开会")
+            finally:
+                media_ingest.UPLOADS_DIR = old_up
+
+            # 5. AvatarHub lifecycle + Developer Hub studio_avatars cross-hub discovery
+            hub_dir = root / "devhub_data" / "studio_avatars" / "1"
+            hub_dir.mkdir(parents=True)
+            (hub_dir / "av_hubdemo01.json").write_text(
+                json.dumps(
+                    {
+                        "id": "av_hubdemo01",
+                        "name": "艾拉拉 · 极光版",
+                        "role": "漫剧编导",
+                        "voice_id": "xiaoxiao",
+                        "driver_mode": "live_2d",
+                        "persona_prompt": "视觉叙事专家。",
+                        "active": True,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (hub_dir / "av_hubdemo01.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+
+            old_act = av_mod.ACTIVE_FILE
+            old_env = os.environ.get("HUB_DATA_DIR")
+            av_mod.ACTIVE_FILE = root / "active_avatar.json"
+            os.environ["HUB_DATA_DIR"] = str(root / "devhub_data")
+            try:
+                hub = av_mod.AvatarHub(avatars_dir=root / "omni_avatars")
+                all_av = hub.list_avatars()
+                hub_av = next((x for x in all_av if x["id"] == "hub_av_hubdemo01"), None)
+                self.assertIsNotNone(hub_av)
+                self.assertEqual(hub_av["source"], "devhub")  # type: ignore[index]
+                raw_p, mime_p = hub.read_portrait("hub_av_hubdemo01")
+                self.assertEqual(mime_p, "image/png")
+                self.assertTrue(raw_p.startswith(b"\x89PNG"))
+
+                # Create, activate & delete Omni custom Digital Human
+                created = hub.create_avatar(
+                    name="测试数字人",
+                    role="口语陪练",
+                    voice_id="yunxi",
+                    persona_prompt="鼓励式互动。",
+                    make_active=True,
+                )
+                self.assertEqual(hub.get_active()["id"], created["id"])
+                hub.delete_avatar(created["id"])
+                self.assertNotEqual(hub.get_active()["id"], created["id"])
+            finally:
+                av_mod.ACTIVE_FILE = old_act
+                if old_env is None:
+                    os.environ.pop("HUB_DATA_DIR", None)
+                else:
+                    os.environ["HUB_DATA_DIR"] = old_env
+
 
 if __name__ == "__main__":
     unittest.main()

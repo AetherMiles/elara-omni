@@ -11,11 +11,12 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.21.0" />
-  <link rel="stylesheet" href="/voice.css?v=25" />
-  <link rel="stylesheet" href="/planner.css?v=25" />
+  <link rel="stylesheet" href="/styles.css?v=0.22.0" />
+  <link rel="stylesheet" href="/voice.css?v=26" />
+  <link rel="stylesheet" href="/call.css?v=26" />
+  <link rel="stylesheet" href="/planner.css?v=26" />
   <link rel="stylesheet" href="/hive.css?v=12" />
-  <link rel="stylesheet" href="/station.css?v=25" />
+  <link rel="stylesheet" href="/station.css?v=26" />
   <link rel="stylesheet" href="/lab.css?v=12" />
 </head>
 <body data-theme="mist_blue">
@@ -43,6 +44,9 @@
         </button>
         <button class="sb-nav-btn" data-nav="companion">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>伴侣与规划
+        </button>
+        <button class="sb-nav-btn" data-nav="avatars">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M19 4l.8 2.2L22 7l-2.2.8L19 10l-.8-2.2L16 7l2.2-.8z"/></svg>数字人资产
         </button>
         <button class="sb-nav-btn" data-nav="hive">
           <svg viewBox="0 0 24 24"><polygon points="12 2 20 6.5 20 15.5 12 20 4 15.5 4 6.5 12 2"/><circle cx="12" cy="11" r="2.2"/></svg>蜂巢
@@ -149,7 +153,7 @@
           <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
           <div class="st-sky">
             <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
-            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.21.0</small>
+            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.22.0</small>
             <h2>今天想和团队做什么？</h2>
             <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
             <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
@@ -169,7 +173,25 @@
         </div></div>
       </section>
       <section id="view-chat" class="view-pane hidden">
-        <div class="st-toolbar"><b id="st-title">新对话</b><button id="st-route"></button><button id="st-transfer" title="带入输入框中的草稿">转给蜂巢 ↗</button></div>
+        <div class="st-toolbar">
+          <b id="st-title">新对话</b>
+          <button id="btn-chat-avatar-pill" type="button" class="chat-call-btn" title="切换当前数字人">
+            <img id="chat-av-mini" src="/elara-icon.png" style="width:18px;height:18px;border-radius:50%;object-fit:cover;" alt="" />
+            <span id="chat-av-name">艾拉拉</span>
+          </button>
+          <button id="st-route"></button>
+          <div class="chat-call-group">
+            <button id="btn-chat-voice-call" type="button" class="chat-call-btn" title="发起 ChatGPT 式全双工实时语音通话">
+              <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              <span>语音通话</span>
+            </button>
+            <button id="btn-chat-video-call" type="button" class="chat-call-btn video" title="发起实时摄像头/共享屏幕视频通话">
+              <svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+              <span>视频通话</span>
+            </button>
+          </div>
+          <button id="st-transfer" title="带入输入框中的草稿">转给蜂巢 ↗</button>
+        </div>
         <div id="messages-scroll" class="messages-scroll">
           <div class="chat-column">
             <div id="empty-hero" class="empty-hero">
@@ -214,15 +236,15 @@
         </div>
 
         <div class="composer-dock">
-          <div class="composer-card">
+          <div id="composer-card" class="composer-card">
             <div id="composer-attachments" class="composer-attachments hidden"></div>
-            <input id="chat-img-file" type="file" accept="image/*" multiple class="hidden" />
-            <textarea id="composer-input" rows="1" placeholder="问我任何问题，或直接下达电脑操控 / 编程任务…"></textarea>
+            <input id="chat-img-file" type="file" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.tsv,.json,.xml,.html,.py,.js,.ts,.java,.go,.rs,.c,.cpp,.sql,.yaml,.yml,.log" multiple class="hidden" />
+            <textarea id="composer-input" rows="1" placeholder="问我任何问题，拖拽/上传文档、图片、视频、语音，或直接发起语音/视频通话…"></textarea>
             <div class="composer-foot">
               <div class="composer-left-pills">
-                <button id="btn-chat-attach" type="button" class="foot-pill" title="拍照或上传图片识图">
+                <button id="btn-chat-attach" type="button" class="foot-pill" title="上传文档 / 文件 / 图片 / 视频 / 语音（支持拖拽与粘贴）">
                   <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-                  发图
+                  附件
                 </button>
                 <button id="btn-pick-engine" class="foot-pill">
                   <span id="chip-engine-lbl">ELARA Omni</span>
@@ -540,6 +562,82 @@
           </div>
         </div>
       </div>
+
+      <!-- ══ VIEW 1.8: DIGITAL HUMAN ASSET HUB (Built-in + Omni Custom + Developer Hub Sync) ══ -->
+      <section id="view-avatars" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <header class="pln-top-bar" style="margin-bottom:14px;">
+              <div>
+                <h1 class="page-title" style="margin:0;">数字人资产库</h1>
+                <p class="page-subtitle" style="margin:3px 0 0;">自建或同步 Developer Hub 数字人 · 一键切换聊天人设、专属音色与实时语音/视频通话形象</p>
+              </div>
+              <div class="pln-top-actions">
+                <button type="button" id="btn-av-refresh" class="act-pill neutral" style="height:33px;font-size:12.5px;">↻ 同步 DevHub</button>
+                <button type="button" id="btn-av-open-create" class="act-pill primary" style="height:33px;font-size:12.5px;">＋ 创建数字人</button>
+              </div>
+            </header>
+
+            <div id="av-hero-card" class="av-hero-card"></div>
+
+            <!-- Collapsible Create Digital Human Form -->
+            <div id="av-create-card" class="group-card pad hidden" style="margin-bottom:16px;">
+              <div class="row-title" style="margin-bottom:10px;font-size:15.5px;">创建专属数字人资产</div>
+              <div class="av-create-preview-row">
+                <img id="av-create-preview" src="/elara-icon.png" class="av-create-preview" alt="形象预览" />
+                <div style="flex:1;min-width:180px;">
+                  <input id="av-photo-file" type="file" accept="image/*" class="hidden" />
+                  <button type="button" id="btn-av-pick-photo" class="act-pill soft" style="height:33px;font-size:12.5px;">🖼 上传形象照片 / 头像</button>
+                  <div class="row-sub" style="margin-top:5px;">也可在 Developer Hub「AI 快速生图」出图后一键点「设为数字人资产」，此处自动同步。</div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px;">
+                <input id="av-in-name" class="clean-input" placeholder="数字人名称（如：艾拉拉 · 架构师）" maxlength="60" />
+                <input id="av-in-role" class="clean-input" placeholder="身份定位（如：全能个人伴侣 / 英语口语教练）" maxlength="60" />
+              </div>
+              <div class="pill-wrap-row" style="margin-bottom:10px;">
+                <button type="button" class="eng-pill" data-av-role-preset="全能个人伴侣">全能伴侣</button>
+                <button type="button" class="eng-pill" data-av-role-preset="研发架构师">研发架构师</button>
+                <button type="button" class="eng-pill" data-av-role-preset="英语口语陪练">口语陪练</button>
+                <button type="button" class="eng-pill" data-av-role-preset="个人成长教练">成长教练</button>
+                <button type="button" class="eng-pill" data-av-role-preset="AI 视频编导">视频编导</button>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;margin-bottom:10px;">
+                <select id="av-in-voice" class="clean-input">
+                  <option value="xiaoyi">晓伊 · 灵动女声</option>
+                  <option value="xiaoxiao">晓晓 · 温暖女声</option>
+                  <option value="yunxi">云希 · 清爽男声</option>
+                  <option value="yunyang">云扬 · 沉稳男声</option>
+                  <option value="yunjian">云健 · 活力男声</option>
+                </select>
+                <button type="button" id="btn-av-test-voice" class="act-pill neutral" style="height:38px;">试听</button>
+                <select id="av-in-driver" class="clean-input">
+                  <option value="live_2d">Live 2D 声动形象（推荐）</option>
+                  <option value="vrm_3d">3D VRM 桌面伴侣</option>
+                  <option value="livetalking">LiveTalking / MuseTalk 实时视频口型</option>
+                </select>
+              </div>
+              <textarea id="av-in-persona" class="clean-input" rows="3" maxlength="800" placeholder="填写专属人设、语气与特长（将在对话、语音通话、视频通话中自动注入系统提示词）…" style="margin-bottom:8px;"></textarea>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+                <input id="av-in-3dref" class="clean-input" placeholder="可选：3D 模型路径（如 elara.vrm / custom.glb）" />
+                <input id="av-in-endpoint" class="clean-input" placeholder="可选：本机 LiveTalking 接口（如 http://127.0.0.1:8010）" />
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" id="btn-av-cancel-create" class="act-pill neutral">取消</button>
+                <button type="button" id="btn-av-save" class="act-pill primary">创建并立即启用</button>
+              </div>
+            </div>
+
+            <div class="h-scroll-row" style="margin-bottom:12px;">
+              <button type="button" class="filter-chip active" data-av-filter="all">全部数字人</button>
+              <button type="button" class="filter-chip" data-av-filter="devhub">Developer Hub 同步</button>
+              <button type="button" class="filter-chip" data-av-filter="omni">本机自建</button>
+              <button type="button" class="filter-chip" data-av-filter="builtin">内置预设</button>
+            </div>
+            <div id="av-grid" class="av-grid"></div>
+          </div>
+        </div>
+      </section>
 
       <!-- ══ VIEW 2: HIVE ══ -->
       <section id="view-hive" class="view-pane hidden">
@@ -1129,6 +1227,11 @@
                   <div class="tile-title">AI 快速生图</div>
                   <div class="tile-sub">极光旧梦 / Krea2 / Qwen</div>
                 </a>
+                <a class="tile-card tile-link" href="http://127.0.0.1:8000/studio/avatars/" data-devhub-path="/studio/avatars/" target="_blank" rel="noopener">
+                  <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></span>
+                  <div class="tile-title">数字人资产工坊</div>
+                  <div class="tile-sub">创建、换装并与通话实时同步</div>
+                </a>
                 <a class="tile-card tile-link" href="http://127.0.0.1:8000/studio/director/" data-devhub-path="/studio/director/" target="_blank" rel="noopener">
                   <span class="ico-badge round ico-rose"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m10 9 5 3-5 3V9Z"/></svg></span>
                   <div class="tile-title">AI 视频编导</div>
@@ -1394,7 +1497,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.19.0</div>
+                  <div id="about-ver" class="row-sub">v0.22.0</div>
                 </div>
               </div>
             </div>
@@ -1490,7 +1593,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.19.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.22.0</div>
           </div>
         </div>
       </div>
@@ -1872,19 +1975,98 @@
     </div>
   </div>
 
+  <!-- ── ChatGPT-Style Fullscreen Live Voice Call & Live Video Call Stage ── -->
+  <div id="call-stage" class="call-stage hidden" role="dialog" aria-label="实时语音与视频通话">
+    <div id="call-video-backdrop" class="call-video-backdrop hidden">
+      <video id="call-video-el" playsinline autoplay muted></video>
+      <div class="call-video-scrim"></div>
+    </div>
+
+    <div class="call-top-bar">
+      <button type="button" id="call-identity-pill" class="call-identity-pill" title="切换数字人">
+        <img id="call-id-thumb" src="/elara-icon.png" class="call-id-thumb" alt="数字人" />
+        <div class="call-id-meta">
+          <div id="call-id-name" class="call-id-name">艾拉拉</div>
+          <div id="call-id-sub" class="call-id-sub">语音通话 · 00:00</div>
+        </div>
+      </button>
+      <div class="call-top-tools">
+        <button type="button" id="btn-call-captions" class="call-mini-btn active" title="显示或隐藏实时字幕">
+          <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 11h4M7 15h10M15 11h2"/></svg>
+          字幕
+        </button>
+        <button type="button" id="btn-call-screen" class="call-mini-btn" title="共享当前屏幕画面给 AI 实时看屏">
+          <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          共享屏
+        </button>
+        <button type="button" id="btn-call-flip" class="call-mini-btn hidden" title="切换前后摄像头">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          翻转
+        </button>
+      </div>
+    </div>
+
+    <div class="call-center">
+      <div id="call-avatar-orb" class="call-avatar-orb" title="播报中点击头像可立即打断">
+        <div class="call-aura"></div>
+        <img id="call-avatar-img" src="/elara-icon.png" class="call-avatar-img" alt="数字人" />
+      </div>
+      <div class="call-status-chip">
+        <span id="call-eq-mini" class="call-eq-mini"><i></i><i></i><i></i><i></i></span>
+        <span id="call-status-text">语音通话中 · 我在听…</span>
+      </div>
+    </div>
+
+    <div class="call-bottom">
+      <div id="call-captions" class="call-captions"></div>
+      <div class="call-quick-input-row">
+        <input id="call-quick-input" type="text" placeholder="不便开口？也可以直接打字发给通话中的数字人…" />
+        <button type="button" id="btn-call-quick-send" class="act-pill primary" style="height:40px;">发送</button>
+      </div>
+      <div class="call-dock">
+        <button type="button" id="btn-call-mute" class="call-ctrl-btn" title="静音麦克风">
+          <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
+        <button type="button" id="btn-call-cam" class="call-ctrl-btn" title="开启或关闭视频摄像头">
+          <svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+        </button>
+        <button type="button" id="btn-call-switch-av" class="call-ctrl-btn" title="切换通话中的数字人">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        </button>
+        <button type="button" id="btn-call-hangup" class="call-ctrl-btn hangup" title="挂断通话">
+          <svg viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Quick Digital Human Picker Sheet (Usable inside Chat & Live Call) ── -->
+  <div id="avatar-picker-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel" style="max-width:440px;">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title">
+        <span>选择当前数字人</span>
+        <button type="button" id="btn-av-picker-manage" class="act-pill soft" style="height:28px;font-size:12px;">管理 / 创建 ↗</button>
+      </div>
+      <div id="avatar-picker-list" class="group-card" style="margin-bottom:0;"></div>
+    </div>
+  </div>
+
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=25"></script>
-  <script src="/ui_popovers.js?v=25"></script>
-  <script src="/command.js?v=25"></script>
+  <script src="/mobile_local_backend.js?v=26"></script>
+  <script src="/ui_popovers.js?v=26"></script>
+  <script src="/call_stage.js?v=26"></script>
+  <script src="/avatars_ui.js?v=26"></script>
+  <script src="/command.js?v=26"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=25"></script>
-  <script src="/skydive.js?v=25"></script>
-  <script src="/features.js?v=25"></script>
-  <script src="/evolve.js?v=25"></script>
-  <script src="/app.js?v=25"></script>
+  <script src="/planner.js?v=26"></script>
+  <script src="/skydive.js?v=26"></script>
+  <script src="/features.js?v=26"></script>
+  <script src="/evolve.js?v=26"></script>
+  <script src="/app.js?v=26"></script>
 </body>
 </html>

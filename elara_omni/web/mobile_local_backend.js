@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.21.0";
+  const APP_VER = "0.22.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const DS_PLATFORM = "https://platform.deepseek.com";
@@ -325,6 +325,162 @@
     max_tool_steps: 24,
     pairing_token: "standalone",
   }, load("settings", {}));
+
+  // ── Standalone Digital Human Asset Hub (Built-in + Custom, synced in localStorage) ──
+  const BUILTIN_AVATARS = [
+    {
+      id: "builtin_elara", name: "艾拉拉", role: "全能个人伴侣",
+      persona_prompt: "你是用户的专属全能个人智能体「艾拉拉」，温暖灵动、记性极好，擅长日常陪伴、日程规划、手机与电脑操控、多模态识图看视频和工程开发。",
+      voice_id: "xiaoyi", voice_label: "晓伊 · 灵动女声", voice_rate: "+0%",
+      driver_mode: "live_2d", model_3d_ref: "elara_default.vrm", live_endpoint: "",
+      source: "builtin", tags: ["默认", "伴侣", "3D"], portrait_url: "/elara-icon.png",
+    },
+    {
+      id: "builtin_muse", name: "小慕 · 成长教练", role: "目标与学习伴侣",
+      persona_prompt: "你是温暖而有条理的个人成长教练「小慕」，擅长把目标拆解为可执行时间块、启发思考并陪伴每日收尾复盘。",
+      voice_id: "xiaoxiao", voice_label: "晓晓 · 温暖女声", voice_rate: "+0%",
+      driver_mode: "live_2d", model_3d_ref: "", live_endpoint: "",
+      source: "builtin", tags: ["规划", "学习", "温柔"], portrait_url: "/elara-icon.png",
+    },
+    {
+      id: "builtin_architect", name: "星穹 · 研发架构师", role: "全栈与 AI 工程专家",
+      persona_prompt: "你是严谨高效的系统架构师「星穹」，回答直击根因、优先基于代码与测试给出可验证方案。",
+      voice_id: "yunxi", voice_label: "云希 · 清爽男声", voice_rate: "+5%",
+      driver_mode: "live_2d", model_3d_ref: "", live_endpoint: "",
+      source: "builtin", tags: ["编程", "架构", "高效"], portrait_url: "/elara-icon.png",
+    },
+  ];
+  const VOICE_LABELS_SA = {
+    xiaoyi: "晓伊 · 灵动女声", xiaoxiao: "晓晓 · 温暖女声",
+    yunxi: "云希 · 清爽男声", yunyang: "云扬 · 沉稳男声", yunjian: "云健 · 活力男声",
+  };
+  let customAvatars = load("avatars_custom", []);
+  let activeAvatarId = load("active_avatar_id", "builtin_elara");
+
+  function listAvatarsLocal() {
+    const merged = [...customAvatars, ...BUILTIN_AVATARS].map((a) => Object.assign({}, a, { active: false }));
+    let hit = merged.find((a) => a.id === activeAvatarId);
+    if (!hit && merged.length) hit = merged[0];
+    if (hit) hit.active = true;
+    return merged;
+  }
+  function getActiveAvatarLocal() {
+    const all = listAvatarsLocal();
+    return all.find((a) => a.active) || all[0];
+  }
+  function createAvatarLocal(body) {
+    const name = String(body.name || "").trim();
+    if (!name || name.length > 60) throw new Error("请填写数字人名称（1–60 字）。");
+    const vid = VOICE_LABELS_SA[body.voice_id] ? body.voice_id : "xiaoyi";
+    const dm = ["live_2d", "vrm_3d", "livetalking"].includes(body.driver_mode) ? body.driver_mode : "live_2d";
+    let pUrl = "/elara-icon.png";
+    const pb64 = String(body.portrait_b64 || "").trim();
+    if (pb64) {
+      pUrl = pb64.startsWith("data:image/") ? pb64 : `data:image/jpeg;base64,${pb64}`;
+    }
+    const item = {
+      id: uid("av"),
+      name,
+      role: String(body.role || "全能个人伴侣").trim().slice(0, 60) || "全能个人伴侣",
+      persona_prompt: String(body.persona_prompt || "").trim().slice(0, 800),
+      voice_id: vid,
+      voice_label: VOICE_LABELS_SA[vid],
+      voice_rate: "+0%",
+      driver_mode: dm,
+      model_3d_ref: String(body.model_3d_ref || "").trim().slice(0, 120),
+      live_endpoint: String(body.live_endpoint || "").trim().slice(0, 240),
+      source: "omni",
+      tags: Array.isArray(body.tags) ? body.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 6) : [],
+      portrait_url: pUrl,
+      updated_at: nowIso(),
+    };
+    customAvatars.unshift(item);
+    if (body.make_active !== false) activeAvatarId = item.id;
+    save("avatars_custom", customAvatars);
+    save("active_avatar_id", activeAvatarId);
+    return listAvatarsLocal().find((a) => a.id === item.id) || item;
+  }
+  function setActiveAvatarLocal(id) {
+    const all = listAvatarsLocal();
+    const hit = all.find((a) => a.id === id);
+    if (!hit) throw new Error("未找到指定数字人资产。");
+    activeAvatarId = id;
+    save("active_avatar_id", activeAvatarId);
+    return getActiveAvatarLocal();
+  }
+  function deleteAvatarLocal(id) {
+    if (!customAvatars.some((a) => a.id === id)) throw new Error("内置数字人不可删除。");
+    customAvatars = customAvatars.filter((a) => a.id !== id);
+    if (activeAvatarId === id) activeAvatarId = "builtin_elara";
+    save("avatars_custom", customAvatars);
+    save("active_avatar_id", activeAvatarId);
+  }
+
+  async function ingestAttachmentLocal(body) {
+    const filename = String(body.filename || "attachment.txt").replace(/.*[\\/]/, "").slice(0, 120) || "file.bin";
+    const mime = String(body.mime || "").toLowerCase();
+    let b64 = String(body.content_b64 || "").trim();
+    if (b64.startsWith("data:") && b64.includes(",")) b64 = b64.split(",", 2)[1].trim();
+    const ext = (filename.includes(".") ? filename.slice(filename.lastIndexOf(".")).toLowerCase() : "");
+    // Prefer paired PC MarkItDown parser for Office/PDF/Audio when connected over LAN!
+    const pc = savedPcHost();
+    if (pc?.origin && [".pdf", ".docx", ".xlsx", ".pptx", ".wav", ".mp3", ".m4a", ".ogg", ".webm"].includes(ext)) {
+      try {
+        const hdrs = { "Content-Type": "application/json" };
+        if (pc.token) hdrs["X-Elara-Token"] = pc.token;
+        const pr = await realFetch(`${pc.origin}/api/attachments/ingest`, {
+          method: "POST", headers: hdrs, body: JSON.stringify(body),
+        });
+        if (pr.ok) return await pr.json();
+      } catch {}
+    }
+    if (!b64) throw new Error("附件内容为空。");
+    let binStr = "";
+    try { binStr = atob(b64); } catch { throw new Error("附件 Base64 数据无效。"); }
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+    if (bytes.length > 32 * 1024 * 1024) throw new Error("单个附件不能超过 32 MB。");
+
+    const isAudio = mime.startsWith("audio/") || [".wav", ".mp3", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".webm"].includes(ext);
+    const isVideo = mime.startsWith("video/") || [".mp4", ".mov", ".mkv", ".avi", ".m4v"].includes(ext);
+    const isImage = mime.startsWith("image/") || [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext);
+    let kind = isImage ? "image" : (isVideo ? "video" : (isAudio ? "audio" : "document"));
+    let text = "";
+
+    if (isAudio) {
+      const sttCh = channels.find((c) => c.api_key && /(siliconflow|openai|groq)/i.test(c.base_url || ""));
+      if (sttCh) {
+        try {
+          const fd = new FormData();
+          fd.append("file", new Blob([bytes], { type: mime || "audio/wav" }), filename);
+          fd.append("model", /siliconflow/i.test(sttCh.base_url) ? "FunAudioLLM/SenseVoiceSmall" : "whisper-1");
+          fd.append("language", "zh");
+          const r = await realFetch(`${sttCh.base_url.replace(/\/+$/, "")}/audio/transcriptions`, {
+            method: "POST", headers: { Authorization: `Bearer ${sttCh.api_key.trim()}` }, body: fd,
+          });
+          if (r.ok) { const d = await r.json(); if (d.text) text = String(d.text).trim(); }
+        } catch {}
+      }
+      if (!text) text = `（语音文件已上传：${filename}；在模型中心配置硅基流动/OpenAI Key 或联动电脑可自动转写语音内容）`;
+    } else if (kind === "document") {
+      const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      const hasNull = decoded.slice(0, 512).includes("\u0000");
+      if (!hasNull) {
+        text = decoded.slice(0, 14000);
+      } else {
+        // Fallback: extract printable ASCII/UTF-8 runs for binary/PDF docs on standalone phone
+        const readable = decoded.replace(/[^\u4e00-\u9fff\x20-\x7e\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+        text = readable.length > 40
+          ? readable.slice(0, 8000)
+          : `（已上传二进制文档 ${filename}，${Math.round(bytes.length / 1024)} KB；联动电脑主机可完整解析 Word/Excel/PPT/PDF 全文）`;
+      }
+    }
+    return {
+      ok: true, id: uid("att"), filename, kind, size_bytes: bytes.length,
+      text, preview: (text || `${filename} (${(bytes.length / 1024).toFixed(1)} KB)`).slice(0, 220).replace(/\n/g, " "),
+      chars: text.length,
+    };
+  }
 
   // ── Direct On-Phone DeepSeek Official Account OAuth PKCE + Balance + Live Models ──
   function randB64Url(len = 32) {
@@ -1405,21 +1561,40 @@
     }
   }
 
-  async function runStandaloneChat(convId, userText, rawImages = []) {
+  async function runStandaloneChat(convId, userText, rawImages = [], rawAttachments = [], isCall = false) {
     const conv = conversations.find((c) => c.id === convId);
     if (!conv) return;
     const cleanImgs = (Array.isArray(rawImages) ? rawImages : [])
       .slice(0, 4)
       .map((s) => String(s || "").replace(/^data:image\/[^;]+;base64,/i, "").trim())
       .filter((s) => s.length >= 64);
-    const effectiveText = String(userText || "").trim() || (cleanImgs.length ? "请查看并分析我发送的图片内容。" : "");
+    const cleanAtts = (Array.isArray(rawAttachments) ? rawAttachments : [])
+      .slice(0, 6)
+      .filter((a) => a && typeof a === "object")
+      .map((a) => ({
+        id: String(a.id || ""),
+        filename: String(a.filename || "附件").slice(0, 120),
+        kind: String(a.kind || "document").slice(0, 24),
+        text: String(a.text || "").slice(0, 10000),
+        preview: String(a.preview || "").slice(0, 220),
+        chars: String(a.text || "").length,
+      }));
+    const effectiveText = String(userText || "").trim() || (
+      cleanAtts.length ? "请阅读并分析我上传的文件/音视频内容，提炼核心要点。" : (cleanImgs.length ? "请查看并分析我发送的图片/视频画面。" : "")
+    );
     if (conv.title === "新对话" && effectiveText) conv.title = effectiveText.slice(0, 26);
     conv.status = "running";
     conv.updated_at = nowIso();
     const list = await ensureConvMessages(convId);
+    const uMeta = {};
+    if (cleanImgs.length) uMeta.image_count = cleanImgs.length;
+    if (cleanAtts.length) {
+      uMeta.attachments = cleanAtts.map((a) => ({ id: a.id, filename: a.filename, kind: a.kind, preview: a.preview, chars: a.chars }));
+    }
+    if (isCall) uMeta.is_call = true;
     list.push({
       id: uid("m"), role: "user", content: effectiveText, steps: [],
-      meta: cleanImgs.length ? { image_count: cleanImgs.length } : {},
+      meta: uMeta,
       created_at: nowIso(),
     });
     save("convs", conversations); persistConvMessages(convId);
@@ -1431,22 +1606,28 @@
       : null) || activeChannel();
     const steps = [];
     const t0 = Date.now();
+    const activeAv = getActiveAvatarLocal();
     const lessonNote = lessons.length ? `\n历史避坑经验：\n${lessons.slice(0, 8).map((l) => `- ${l.lesson}`).join("\n")}` : "";
     const memNote = memoryText ? `\n用户长期记忆：\n${memoryText}` : "";
     const planNote = settings.plan_mode ? "\n当前为计划模式：先输出结构化分步方案再执行。" : "";
-    const cname = settings.companion_name || "艾拉拉";
+    const cname = activeAv?.name || settings.companion_name || "艾拉拉";
+    const avPersona = activeAv?.persona_prompt ? `\n[当前数字人人设 · ${activeAv.role || ""}]\n${activeAv.persona_prompt}` : "";
+    const callNote = isCall
+      ? "\n[实时语音/视频通话中] 请用自然口语化中文直接回复（2–4 句，生动简洁，不要输出长表格或大段代码；如果附带实时画面，请结合看到的细节自然互动）。"
+      : "";
     const ucall = settings.user_callname ? `，用户希望你称呼 TA 为「${settings.user_callname}」` : "";
     const activePl = plans.filter((p) => p.status !== "done").slice(0, 6).map((p) => `- ${p.title}`).join("\n");
     const planCtx = activePl ? `\n用户当前规划与待办：\n${activePl}` : "";
+    const attSuffix = cleanAtts.filter((a) => a.text).map((a) => `[上传附件：${a.filename} (${a.kind})]\n${a.text}`).join("\n\n");
     const historySlice = list.slice(-14).map((m, idx, arr) => ({
       role: m.role,
-      content: m.content,
+      content: (idx === arr.length - 1 && m.role === "user" && attSuffix) ? `${m.content}\n\n${attSuffix}` : m.content,
       images: (idx === arr.length - 1 && m.role === "user" && cleanImgs.length) ? cleanImgs : undefined,
     }));
     const wire = [
       {
         role: "system",
-        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 个人智能体（专属名字「${cname}」${ucall}，不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：识图分析(直接读取用户上传的照片/截图)、联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅温暖简洁作答。${planNote}${planCtx}${lessonNote}${memNote}`,
+        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 个人智能体（专属名字「${cname}」${ucall}，不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：多模态文档/图片/视频关键帧/语音理解、实时语音与视频通话、联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅温暖简洁作答。${avPersona}${callNote}${planNote}${planCtx}${lessonNote}${memNote}`,
       },
       ...historySlice,
     ];
@@ -1753,7 +1934,40 @@
         account: accountSnapshotObj(),
         dsh_bridge: { daemon_running: false, installed: false },
         schedules, tool_count: FULL_MOBILE_TOOLS.length, mcp_servers: [], pending_approvals: [],
+        avatars: listAvatarsLocal(),
+        active_avatar: getActiveAvatarLocal(),
       });
+    }
+    if (path === "/api/attachments/ingest" && method === "POST") {
+      try { return jsonResp(await ingestAttachmentLocal(body)); }
+      catch (e) { return jsonResp({ ok: false, error: e.message || String(e) }, 400); }
+    }
+    if (path === "/api/avatars" && method === "GET") {
+      return jsonResp({ avatars: listAvatarsLocal(), active_avatar: getActiveAvatarLocal() });
+    }
+    if (path === "/api/avatars" && method === "POST") {
+      try {
+        const av = createAvatarLocal(body);
+        return jsonResp({ ok: true, avatar: av, avatars: listAvatarsLocal(), active_avatar: getActiveAvatarLocal() });
+      } catch (e) {
+        return jsonResp({ ok: false, error: e.message || String(e) }, 400);
+      }
+    }
+    if (path === "/api/avatars/activate" && method === "POST") {
+      try {
+        const av = setActiveAvatarLocal(String(body.id || ""));
+        return jsonResp({ ok: true, active_avatar: av, avatars: listAvatarsLocal() });
+      } catch (e) {
+        return jsonResp({ ok: false, error: e.message || String(e) }, 404);
+      }
+    }
+    if (path.startsWith("/api/avatars/") && method === "DELETE") {
+      try {
+        deleteAvatarLocal(path.split("/")[3]);
+        return jsonResp({ ok: true, avatars: listAvatarsLocal(), active_avatar: getActiveAvatarLocal() });
+      } catch (e) {
+        return jsonResp({ ok: false, error: e.message || String(e) }, 400);
+      }
     }
     if (path === "/api/conversations" && method === "GET") {
       const q = (u.searchParams.get("q") || "").trim().toLowerCase();
@@ -1783,7 +1997,8 @@
     }
     if (path.startsWith("/api/conversations/") && (path.endsWith("/send") || path.endsWith("/messages")) && method === "POST") {
       const imgs = Array.isArray(body.images) ? body.images : [];
-      setTimeout(() => runStandaloneChat(path.split("/")[3], String(body.content || ""), imgs), 10);
+      const atts = Array.isArray(body.attachments) ? body.attachments : [];
+      setTimeout(() => runStandaloneChat(path.split("/")[3], String(body.content || ""), imgs, atts, Boolean(body.is_call)), 10);
       return jsonResp({ ok: true });
     }
     if (path.startsWith("/api/conversations/") && path.endsWith("/stop")) {
@@ -2211,6 +2426,11 @@
     cancelPlanReminders,
     ensureConvMessages,
     persistConvMessages,
-    getState: () => ({ conversations, messagesByConv, plans, memoryText, settings, evoXp }),
+    listAvatarsLocal,
+    createAvatarLocal,
+    setActiveAvatarLocal,
+    deleteAvatarLocal,
+    ingestAttachmentLocal,
+    getState: () => ({ conversations, messagesByConv, plans, memoryText, settings, evoXp, customAvatars, activeAvatarId }),
   };
 })();

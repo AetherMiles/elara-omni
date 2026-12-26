@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from elara_omni.acp_hub import AcpAgentHub
+from elara_omni.avatars import AvatarHub
 from elara_omni.capabilities import CapabilityLab, profile
 from elara_omni.config import ChannelStore, ModelChannel, SettingsStore
 from elara_omni.deepseek_account import DeepSeekAccountManager
@@ -70,6 +71,7 @@ class OmniEngine:
         self.settings = SettingsStore()
         self.store = OmniStore()
         self.account = DeepSeekAccountManager()
+        self.avatars = AvatarHub()
         self.evolution = EvolutionEngine()
         self.registry = build_omni_registry()
         self.mcp = McpManager()
@@ -363,7 +365,7 @@ class OmniEngine:
         self.bus.publish("__global__", {"type": "emergency_stop", "reason": reason})
 
     def _build_general_system_prompt(
-        self, workspace: str, ch: ModelChannel, *, user_goal: str = ""
+        self, workspace: str, ch: ModelChannel, *, user_goal: str = "", is_call: bool = False
     ) -> str:
         ws_note = ""
         if workspace:
@@ -399,7 +401,10 @@ class OmniEngine:
             "research": "\n[预设：深度调研] 优先联网核验一手来源，结构化对比并附明确结论。",
         }
         preset_note = preset_map.get(s.agent_preset, "")
-        cname = str(getattr(s, "companion_name", "") or "艾拉拉").strip()
+        active_av = self.avatars.get_active()
+        cname = str(active_av.get("name") or getattr(s, "companion_name", "") or "艾拉拉").strip()
+        av_role = str(active_av.get("role") or "").strip()
+        av_persona = str(active_av.get("persona_prompt") or "").strip()
         ucall = str(getattr(s, "user_callname", "") or "").strip()
         cstyle = str(getattr(s, "companion_style", "") or "dot_warm").strip()
         style_hint = {
@@ -407,8 +412,16 @@ class OmniEngine:
             "muse_coach": "风格像个人成长教练：善用目标拆解、温和复盘与每日收尾陪伴。",
             "crisp_pro": "风格干练高效：直接给结论、精准执行、零冗余废话。",
         }.get(cstyle, "")
-        who_line = f"你的专属名字是「{cname}」" + (
+        who_line = f"你的专属名字是「{cname}」" + (f"（身份：{av_role}）" if av_role else "") + (
             f"，用户希望你称呼 TA 为「{ucall}」" if ucall else ""
+        )
+        persona_note = f"\n[当前数字人人设]\n{av_persona}" if av_persona else ""
+        call_note = (
+            "\n[实时语音/视频通话中] 请像真人面对面通话一样用自然口语化中文直接回复"
+            "（每次 2–4 句、清晰生动，避免输出长 Markdown 表格或大段代码块；"
+            "如果附带实时摄像头画面，请结合画面细节自然互动）。"
+            if is_call
+            else ""
         )
         active_plans = [p for p in self.store.list_plans() if p.get("status") != "done"][:8]
         plan_ctx = ""
@@ -447,7 +460,7 @@ class OmniEngine:
             "7. 如果用户询问在哪设置执行步数/工具轮次上限，直接回答可在「设置 → AI → 最大执行步数」"
             "「顶栏模型胶囊弹窗 → 最大执行步数」或「右侧会话面板」随时调整（支持 8–200 步），"
             "不要调用工具去搜索源码。"
-            f"{plan_note}{preset_note}{plan_ctx}{lesson_note}{mem_note}{ws_note}"
+            f"{persona_note}{call_note}{plan_note}{preset_note}{plan_ctx}{lesson_note}{mem_note}{ws_note}"
         )
 
     def list_pending_approvals(self, conv_id: str = "") -> list[dict[str, Any]]:
@@ -514,6 +527,28 @@ class OmniEngine:
                 out.append(s)
         return out
 
+    @staticmethod
+    def _clean_attachments(raw_atts: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for item in (raw_atts or [])[:6]:
+            if not isinstance(item, dict):
+                continue
+            fname = str(item.get("filename") or "附件").strip()[:120]
+            kind = str(item.get("kind") or "document").strip()[:24]
+            text = str(item.get("text") or "").strip()[:10000]
+            preview = str(item.get("preview") or text[:180]).strip()[:220]
+            out.append(
+                {
+                    "id": str(item.get("id") or ""),
+                    "filename": fname,
+                    "kind": kind,
+                    "text": text,
+                    "preview": preview,
+                    "chars": len(text),
+                }
+            )
+        return out
+
     def send_message_async(
         self,
         conv_id: str,
@@ -523,13 +558,18 @@ class OmniEngine:
         channel_id: str | None = None,
         attach_screen: bool = False,
         images: list[str] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+        is_call: bool = False,
     ) -> dict[str, Any]:
         conv = self.store.get_conversation(conv_id)
         if not conv:
             raise ValueError(f"对话不存在：{conv_id}")
         clean_imgs = self._clean_images(images)
+        clean_atts = self._clean_attachments(attachments)
         final_user_text = user_text.strip() or (
-            "请查看并分析我发送的图片内容。" if clean_imgs else ""
+            "请阅读并分析我上传的文件/音视频内容，提炼核心要点。"
+            if clean_atts
+            else ("请查看并分析我发送的图片/视频画面。" if clean_imgs else "")
         )
         s = self.settings.get()
         with self._lock:
@@ -546,7 +586,22 @@ class OmniEngine:
             elif chosen_agent != conv.get("agent_id"):
                 self.store.update_conversation(conv_id, agent_id=chosen_agent)
 
-            u_meta = {"image_count": len(clean_imgs)} if clean_imgs else {}
+            u_meta: dict[str, Any] = {}
+            if clean_imgs:
+                u_meta["image_count"] = len(clean_imgs)
+            if clean_atts:
+                u_meta["attachments"] = [
+                    {
+                        "id": a["id"],
+                        "filename": a["filename"],
+                        "kind": a["kind"],
+                        "preview": a["preview"],
+                        "chars": a["chars"],
+                    }
+                    for a in clean_atts
+                ]
+            if is_call:
+                u_meta["is_call"] = True
             user_msg = self.store.add_message(conv_id, "user", final_user_text, meta=u_meta)
             self.store.update_conversation(conv_id, status="running", unread=0)
             self.bus.publish(
@@ -572,6 +627,8 @@ class OmniEngine:
                     abort_ev,
                     attach_screen,
                     clean_imgs,
+                    clean_atts,
+                    is_call,
                 ),
                 daemon=True,
             ).start()
@@ -592,6 +649,8 @@ class OmniEngine:
         abort_ev: threading.Event,
         attach_screen: bool = False,
         images: list[str] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+        is_call: bool = False,
     ) -> None:
         t_start = time.monotonic()
         run_id = f"run_{uuid.uuid4().hex[:8]}"
@@ -657,6 +716,8 @@ class OmniEngine:
                     user_goal=user_text,
                     attach_screen=attach_screen,
                     images=images,
+                    attachments=attachments,
+                    is_call=is_call,
                 )
 
             run_meta = self._telemetry.get(conv_id) or {}
@@ -795,6 +856,8 @@ class OmniEngine:
         user_goal: str = "",
         attach_screen: bool = False,
         images: list[str] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+        is_call: bool = False,
     ) -> tuple[str, list[dict[str, Any]]]:
         ch, extra_hdrs, eff_route = self.resolve_effective_channel(ch)
         if ch.kind != "ollama" and not ch.api_key.strip() and not extra_hdrs:
@@ -841,12 +904,28 @@ class OmniEngine:
                 )
                 if b64 and ch.supports_vision:
                     history[-1]["images"] = [b64]
+        if attachments and history and history[-1]["role"] == "user":
+            att_blocks: list[str] = []
+            budget = 14_000
+            for a in attachments[:6]:
+                body_t = str(a.get("text") or "").strip()
+                if not body_t:
+                    continue
+                chunk = body_t[: min(len(body_t), budget)]
+                budget = max(0, budget - len(chunk))
+                att_blocks.append(f"[上传附件：{a['filename']} ({a['kind']})]\n{chunk}")
+                if budget <= 0:
+                    break
+            if att_blocks:
+                history[-1]["content"] = f"{history[-1]['content']}\n\n" + "\n\n".join(att_blocks)
         if images and history and history[-1]["role"] == "user":
             existing_imgs = list(history[-1].get("images") or [])
             history[-1]["images"] = (existing_imgs + list(images))[:4]
             if not ch.supports_vision:
                 ch = dataclasses.replace(ch, supports_vision=True)
-        sys_prompt = self._build_general_system_prompt(workspace, ch, user_goal=user_goal)
+        sys_prompt = self._build_general_system_prompt(
+            workspace, ch, user_goal=user_goal, is_call=is_call
+        )
         schemas = self.registry.schemas()
         policy_key = profile(ch, eff_route)
         ctx = ToolContext(
