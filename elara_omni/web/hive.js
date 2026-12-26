@@ -2,7 +2,7 @@
 window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDialog, openConversation, manage, refresh, sendToDevHub, resolveDevhubUrl}) {
   const cr=window.createCommandRoom({$,state,esc,api,toast});
   const ready = () => (state.boot?.agents || []).filter(isHealthy);
-  let defaults={}, busy=[], handoffs=[], approvals=[];
+  let defaults={}, busy=[], handoffs=[], approvals=[], recommendations=[];
   const labels = {blocked:"受阻",busy:"忙碌",ready:"就绪", queued:"排队", running:"执行中", done:"完成", failed:"失败",
     stopped:"已停止", interrupted:"已中断", partial:"部分完成"};
   const colors = ["#5476dc","#e78350","#219b90","#9369ce","#d2648b","#3286b0"];
@@ -133,7 +133,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("hv-title").textContent=job?"子任务 · "+members.length:"成员 · "+members.length;
     $("hv-people").innerHTML=members.map((m,i)=>'<details class="'+(focus===i?"picked":"")+'" '+((reset?focus===i:opened[i]??i===0)?"open":"")+'>'+
       '<summary><b>'+String(i+1).padStart(2,"0")+'　'+esc(m.name)+'</b>'+status(m)+'</summary>'+
-      '<p>'+esc(m.role)+'</p>'+cr.info(m)+clock(m)+(m.output?'<pre tabindex="0">'+esc(m.output)+'</pre>':"")+
+      '<p>'+esc(m.role)+'</p>'+cr.info(m,i,job)+clock(m)+(m.output?'<pre tabindex="0">'+esc(m.output)+'</pre>':"")+
       (m.status==="running"||m.status==="queued"||m.status==="busy"?"":button("assign-"+i,job?"单独重新派活":"单独派活"))+'</details>').join("");
     list().forEach((d,i)=>{
       d.ontoggle=syncExpand;
@@ -165,6 +165,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
       if(token!==generation) return;
       if(!Array.isArray(data.recent)) throw Error();
       defaults=data.roles||{};
+      if(Array.isArray(data.recommendations)) recommendations=data.recommendations;
       const busyChanged=JSON.stringify(busy)!==JSON.stringify(data.active);
       busy=data.active||[];
       if(busyChanged && (lobby||!mission)) render();
@@ -287,6 +288,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     }
     else if(action==="again") sheet(mission);
     else if(action.startsWith("assign-")) sheet(lobby||!mission?null:mission,members[i]);
+    else if(action.startsWith("merge-") && mission) openMergeDialog(mission.id, i);
     else if(action==="stop" && confirm("停止本次协作？已发出的模型请求可能仍会计费。")){
       const id=mission.id;
       b.disabled=true;
@@ -297,6 +299,94 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
       }catch{b.disabled=false;toast("未能停止，请检查连接");}
     }
   });
+
+  let mergeState=null;
+  async function openMergeDialog(cid, idx){
+    const dlg=$("hv-merge-dialog");
+    if(!dlg) return;
+    $("hv-merge-meta").textContent="正在校验源项目基线并生成差异…";
+    $("hv-merge-tests").innerHTML="";
+    $("hv-merge-files").innerHTML="";
+    $("hv-merge-diff").textContent="";
+    $("hv-merge-warn").textContent="";
+    $("hv-merge-confirm").disabled=true;
+    mergeState=null;
+    dlg.showModal();
+    try{
+      const p=await api("/api/hive/merge-preview?"+new URLSearchParams({id:cid,member:String(idx)}));
+      if(p.error){$("hv-merge-warn").textContent=p.error;return;}
+      mergeState={id:cid,member:idx,preview:p};
+      $("hv-merge-meta").textContent="目标项目："+p.source+" · 成员："+(p.member?.name||"")+"（"+(p.member?.role||"")+"）";
+      const t=p.member?.tests;
+      if(t?.final){
+        $("hv-merge-tests").innerHTML='<div class="cr-tests '+(t.final.ok?"ok":"fail")+'"><b>自动化测试报告</b>：'+
+          (t.final.ok?"通过 ✓":"失败 ✕")+' · '+esc(t.final.summary||"")+'</div>';
+      }else{
+        $("hv-merge-tests").innerHTML='<div class="cr-tests">未运行自动化测试，请人工审阅下方差异后再确认合入。</div>';
+      }
+      const opLbl={added:"新增",modified:"修改",deleted:"删除"};
+      $("hv-merge-files").innerHTML=(p.items||[]).map(it=>{
+        const tag=it.conflict?'<span class="hv-tag-err">冲突：'+esc(it.conflict_reason)+'</span>':
+          it.already_synced?'<span class="hv-tag-ok">原项目已一致</span>':
+          '<span class="hv-tag-op">'+(opLbl[it.op]||it.op)+'</span>';
+        const chkDisabled=it.conflict||it.already_synced?"disabled":"";
+        const checked=!it.conflict&&!it.already_synced?"checked":"";
+        return '<label class="hv-merge-row"><input type="checkbox" data-merge-file="'+esc(it.path)+'" '+checked+' '+chkDisabled+'><code>'+esc(it.path)+'</code>'+tag+'</label>';
+      }).join("")||'<p class="hv-tip">未检测到可合入的文件变更。</p>';
+      $("hv-merge-diff").textContent=p.diff||"（无可展示文本差异，或原项目已与工位一致）";
+      if(p.conflicts?.length){
+        $("hv-merge-warn").textContent="检测到 "+p.conflicts.length+" 处原项目基线冲突，请先处理原项目改动后再合入。";
+      }
+      $("hv-merge-confirm").disabled=!p.ok||p.pending_count===0;
+    }catch{
+      $("hv-merge-warn").textContent="预览差异失败，请检查主机连接。";
+    }
+  }
+  if($("hv-merge-close")) $("hv-merge-close").onclick=()=>$("hv-merge-dialog")?.close();
+  if($("hv-merge-confirm")) $("hv-merge-confirm").onclick=async e=>{
+    if(!mergeState) return;
+    const btn=e.currentTarget;
+    const files=[...$("hv-merge-files").querySelectorAll("input[data-merge-file]:checked")].map(el=>el.dataset.mergeFile);
+    if(!files.length){$("hv-merge-warn").textContent="请至少勾选 1 个文件";return;}
+    btn.disabled=true;
+    $("hv-merge-warn").textContent="";
+    try{
+      const res=await api("/api/hive/merge",{method:"POST",body:JSON.stringify({id:mergeState.id,member:mergeState.member,files,confirmed:true})});
+      if(!res.ok){
+        $("hv-merge-warn").textContent=res.error||"合入失败";
+        btn.disabled=false;
+        return;
+      }
+      $("hv-merge-dialog").close();
+      toast("已安全合入 "+res.count+" 份文件到原项目","ok");
+      revision="";
+      poll(generation);
+    }catch{
+      $("hv-merge-warn").textContent="网络异常，请刷新确认原项目状态。";
+      btn.disabled=false;
+    }
+  };
+
+  function renderRecommendations(){
+    const box=$("hv-recommend");
+    if(!box) return;
+    const recReady=recommendations.filter(r=>r.recommended && ready().some(a=>a.id===r.agent_id));
+    if(!recReady.length){box.classList.add("hidden");box.innerHTML="";return;}
+    box.classList.remove("hidden");
+    box.innerHTML='<div class="hv-rec-head"><span><b>评分推荐人选</b>（可点右侧一键预选，最终由你确认）</span>'+
+      '<button type="button" class="act-pill soft" id="btn-hv-apply-rec" style="height:26px;font-size:12px;">采用推荐</button></div>'+
+      '<div class="hv-rec-list">'+recReady.map(r=>
+        '<span class="hv-rec-chip"><b>'+esc(r.name)+'</b> · '+r.rank_score+'分（'+esc(r.reason)+'）</span>'
+      ).join("")+'</div>';
+    $("btn-hv-apply-rec").onclick=()=>{
+      const recIds=new Set(recReady.map(r=>r.agent_id));
+      for(const btn of $("hive-checks").querySelectorAll("[data-hive-id]")){
+        btn.classList.toggle("active",recIds.has(btn.dataset.hiveId));
+      }
+      roleFields();
+      toast("已按能力评分预选推荐成员，请确认后开始协作","ok");
+    };
+  }
 
   const picked=()=>[...$("hive-checks").querySelectorAll(".active")].map(b=>b.dataset.hiveId);
   let drafts={};
@@ -334,14 +424,18 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("hv-roles").innerHTML="";
     drafts=Object.create(null);
     if(job) team.forEach((m,i)=>drafts[$("hv-dual").checked && i?"elara:2":m.agent_id]=m.role);
+    const recMap=Object.fromEntries(recommendations.map(r=>[r.agent_id,r]));
     for(const a of ready()){
+      const rec=recMap[a.id];
       const b=document.createElement("button");
       b.className="eng-pill"+((ids?ids.includes(a.id):a.builtin)?" active":"");
       b.dataset.hiveId=a.id;
-      b.textContent=a.name;
+      b.textContent=a.name+(rec?.bench_score!=null?" · "+Math.round(rec.bench_score)+"分":rec?.recommended?" · 推荐":"");
+      if(rec?.reason) b.title=rec.reason;
       b.onclick=()=>{b.classList.toggle("active");roleFields();};
       $("hive-checks").appendChild(b);
     }
+    renderRecommendations();
     roleFields();
     $("hive-sheet").classList.remove("hidden");
     $("hive-goal").focus();

@@ -235,7 +235,7 @@ class OmniStore:
                 agent(row["aid"])["hive"][row["state"]] = row["n"]
             for r in c.execute("SELECT * FROM agent_trials ORDER BY rowid DESC"):
                 trials = agent(r["agent_id"])["trials"]
-                if len(trials) < 10:
+                if len(trials) < 24:
                     trials.append({**json.loads(r["report"]), "date": r["created_at"]})
         return result
 
@@ -391,6 +391,45 @@ class OmniStore:
                     },
                 )
             mission["devhub_handoffs"] = existing[:8]
+            c.execute(
+                "UPDATE hive_runs SET snapshot=?, revision=revision+1 WHERE conv_id=?",
+                (json.dumps(mission, ensure_ascii=False), conv_id),
+            )
+            return mission
+
+    def get_hive_mission(self, conv_id: str) -> dict[str, Any] | None:
+        if not conv_id:
+            return None
+        with self._lock, self._conn() as c:
+            row = c.execute(
+                "SELECT snapshot FROM hive_runs WHERE conv_id=?", (conv_id,)
+            ).fetchone()
+            return json.loads(row["snapshot"]) if row else None
+
+    def record_hive_merge(
+        self, conv_id: str, member_idx: int, applied: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        """Persist confirmed workroom-to-source merge receipt on a Hive member snapshot."""
+        if not conv_id:
+            return None
+        with self._lock, self._conn() as c:
+            row = c.execute(
+                "SELECT snapshot FROM hive_runs WHERE conv_id=?", (conv_id,)
+            ).fetchone()
+            if not row:
+                return None
+            mission = json.loads(row["snapshot"])
+            members = mission.get("members") or []
+            if not 0 <= member_idx < len(members):
+                return None
+            members[member_idx]["merged"] = {
+                "at": _now(),
+                "count": sum(1 for a in applied if not a.get("skipped")),
+                "files": [
+                    {"path": str(a.get("path") or ""), "op": str(a.get("op") or "")}
+                    for a in applied[:100]
+                ],
+            }
             c.execute(
                 "UPDATE hive_runs SET snapshot=?, revision=revision+1 WHERE conv_id=?",
                 (json.dumps(mission, ensure_ascii=False), conv_id),

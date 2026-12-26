@@ -278,6 +278,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 data["roles"] = ROLES
                 data["active"] = [a["agent_id"] for a in engine.hub.active_runs_snapshot()]
+                data["recommendations"] = engine.lab.recommendations(
+                    mode=(qs.get("mode") or ["divide"])[0],
+                    has_code_workspace=(qs.get("has_source") or ["0"])[0] in ("1", "true"),
+                )
                 h_ids = [
                     str(h.get("handoff_id") or "")
                     for h in (data.get("devhub_handoffs") or [])
@@ -290,6 +294,46 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 except Exception:  # noqa: BLE001
                     data["devhub_approvals"] = []
                 self._send_json(data)
+                return
+
+            if path == "/api/hive/merge-preview":
+                from elara_omni import workrooms
+
+                cid = (qs.get("id") or [""])[0].strip()
+                raw_idx = (qs.get("member") or [""])[0].strip()
+                try:
+                    idx = int(raw_idx)
+                    mission = engine.store.get_hive_mission(cid)
+                    if not mission:
+                        raise ValueError("协作记录不存在")
+                    members = mission.get("members") or []
+                    if not 0 <= idx < len(members):
+                        raise ValueError("子任务编号无效")
+                    member = members[idx]
+                    source_raw = str(mission.get("source") or "").strip()
+                    room_raw = str(member.get("room") or "").strip()
+                    if not source_raw:
+                        raise ValueError("本次协作未导入项目目录，不支持直接合入")
+                    if not room_raw:
+                        raise ValueError("该子任务没有独立工位目录")
+                    root = workrooms.DATA_DIR / "workrooms" / cid
+                    before = workrooms.load_baseline(root)
+                    if before is None:
+                        raise ValueError("该历史协作未记录基线清单，无法安全校验合入")
+                    preview = workrooms.preview_merge(Path(room_raw), Path(source_raw), before)
+                    preview["mission_id"] = cid
+                    preview["member_index"] = idx
+                    preview["member"] = {
+                        "name": member.get("name", ""),
+                        "role": member.get("role", ""),
+                        "status": member.get("status", ""),
+                        "tests": (member.get("runtime") or {}).get("tests"),
+                        "merged": member.get("merged"),
+                        "inherited": member.get("inherited") or [],
+                    }
+                    self._send_json(preview)
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
                 return
 
             if path == "/api/devhub/approvals":
@@ -933,7 +977,59 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     else:
                         if body.get("confirmed") is not True:
                             raise ValueError("请确认运行合成任务，可能消耗模型额度")
-                        self._send_json({"id": engine.lab.start(body.get("agent_ids", []))})
+                        suite = str(body.get("suite") or "files-v1").strip() or "files-v1"
+                        compare_policies = body.get("compare_policies") is True
+                        self._send_json(
+                            {
+                                "id": engine.lab.start(
+                                    body.get("agent_ids", []),
+                                    suite=suite,
+                                    compare_policies=compare_policies,
+                                )
+                            }
+                        )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
+            if path == "/api/hive/merge":
+                from elara_omni import workrooms
+
+                cid = str(body.get("id") or "").strip()
+                raw_member = body.get("member")
+                files = body.get("files")
+                try:
+                    if body.get("confirmed") is not True:
+                        raise ValueError("合入原项目前需要显式确认差异（confirmed=true）")
+                    if type(raw_member) is not int:
+                        raise ValueError("子任务编号必须为整数")
+                    mission = engine.store.get_hive_mission(cid)
+                    if not mission:
+                        raise ValueError("协作记录不存在")
+                    members = mission.get("members") or []
+                    if not 0 <= raw_member < len(members):
+                        raise ValueError("子任务编号无效")
+                    member = members[raw_member]
+                    source_raw = str(mission.get("source") or "").strip()
+                    room_raw = str(member.get("room") or "").strip()
+                    if not source_raw or not room_raw:
+                        raise ValueError("该子任务未关联源项目目录或工位")
+                    root = workrooms.DATA_DIR / "workrooms" / cid
+                    before = workrooms.load_baseline(root)
+                    if before is None:
+                        raise ValueError("缺少任务基线清单，禁止无基线合入")
+                    res = workrooms.apply_merge(
+                        Path(room_raw),
+                        Path(source_raw),
+                        before,
+                        files=files if isinstance(files, list) else None,
+                    )
+                    engine.store.record_hive_merge(cid, raw_member, res["applied"])
+                    self._send_json(res)
+                except workrooms.MergeConflictError as exc:
+                    self._send_json(
+                        {"error": str(exc), "conflicts": exc.conflicts}, status=409
+                    )
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=400)
                 return

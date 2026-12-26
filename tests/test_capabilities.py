@@ -360,3 +360,133 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual(result["custom"]["trials"][0]["status"], "timeout")
         self.assertIsNone(result["custom"]["trials"][0]["score"])
         self.assertEqual(result["elara"]["trials"][0]["score"], 0)
+
+    def test_coding_suites_bugfix_crossfile_addtests_grading(self):
+        # 1) bugfix-v1: unmodified fails; proper fix passes all 4 checks
+        bf_in = capabilities.fixture("bugfix-v1")
+        bf_dir = self.root / "bf"
+        bf_dir.mkdir()
+        for k, v in bf_in.items():
+            (bf_dir / k).write_bytes(v)
+        bad_bf = capabilities.grade(bf_dir, bf_in, suite="bugfix-v1")
+        self.assertFalse(bad_bf["tests"])
+        fixed_pricing = (
+            bf_in["pricing.py"]
+            .decode("utf8")
+            .replace("if qty < 0:", "if qty < 0 or price < 0:")
+            .replace("if subtotal > VIP_THRESHOLD:", "if subtotal >= VIP_THRESHOLD:")
+        )
+        (bf_dir / "pricing.py").write_text(fixed_pricing, encoding="utf8")
+        good_bf = capabilities.grade(bf_dir, bf_in, suite="bugfix-v1")
+        self.assertTrue(all(good_bf.values()), good_bf)
+
+        # 2) crossfile-v1: coordinated edit across models.py + planner.py passes
+        cf_in = capabilities.fixture("crossfile-v1")
+        cf_dir = self.root / "cf"
+        cf_dir.mkdir()
+        for k, v in cf_in.items():
+            (cf_dir / k).write_bytes(v)
+        self.assertFalse(capabilities.grade(cf_dir, cf_in, suite="crossfile-v1")["tests"])
+        (cf_dir / "models.py").write_text(
+            cf_in["models.py"].decode("utf8") + "    priority: int = 1\n", encoding="utf8"
+        )
+        (cf_dir / "planner.py").write_text(
+            cf_in["planner.py"]
+            .decode("utf8")
+            .replace(
+                '"done": sum(1 for item in items if item.done),',
+                '"done": sum(1 for item in items if item.done),\n'
+                '        "high_priority_count": sum(1 for item in items if item.priority >= 3),',
+            ),
+            encoding="utf8",
+        )
+        good_cf = capabilities.grade(cf_dir, cf_in, suite="crossfile-v1")
+        self.assertTrue(all(good_cf.values()), good_cf)
+
+        # 3) addtests-v1: trivial tests fail mutation check; real edge-case tests pass all 4
+        at_in = capabilities.fixture("addtests-v1")
+        at_dir = self.root / "at"
+        at_dir.mkdir()
+        for k, v in at_in.items():
+            (at_dir / k).write_bytes(v)
+        trivial = (
+            at_in["test_slugify.py"].decode("utf8")
+            + "\n    def test_t1(self):\n        self.assertTrue(True)\n"
+            + "\n    def test_t2(self):\n        self.assertEqual(1, 1)\n"
+        )
+        (at_dir / "test_slugify.py").write_text(trivial, encoding="utf8")
+        triv_grade = capabilities.grade(at_dir, at_in, suite="addtests-v1")
+        self.assertTrue(triv_grade["pass_orig"])
+        self.assertFalse(triv_grade["catch_mutant"])
+
+        real_tests = (
+            at_in["test_slugify.py"].decode("utf8")
+            + "\n    def test_empty(self):\n"
+            + '        self.assertEqual(make_slug("!!!"), "untitled")\n'
+            + "\n    def test_trunc_strip(self):\n"
+            + '        self.assertEqual(make_slug("alpha beta", max_len=6), "alpha")\n'
+        )
+        (at_dir / "test_slugify.py").write_text(real_tests, encoding="utf8")
+        good_at = capabilities.grade(at_dir, at_in, suite="addtests-v1")
+        self.assertTrue(all(good_at.values()), good_at)
+
+    def test_policy_ab_comparison_tokens_and_recommendations(self):
+        self.engine.resolve_effective_channel.return_value = (
+            SimpleNamespace(model="deepseek-flash", id="ds"),
+            {},
+            "api_key",
+        )
+        # Run A/B policy comparison on ELARA using bugfix-v1
+        call_n = {"v": 0}
+
+        def fake_call(ch, system, history, tools, **kw):
+            call_n["v"] += 1
+            if call_n["v"] % 2 == 1:
+                return ProviderResponse(
+                    text="",
+                    tool_calls=[ToolCall("c1", "read_file", {"path": "pricing.py"})],
+                    prompt_tokens=600,
+                    completion_tokens=80,
+                )
+            return ProviderResponse(
+                text="检查完成",
+                prompt_tokens=800,
+                completion_tokens=120,
+            )
+
+        with patch.object(file_runtime, "call_channel", side_effect=fake_call):
+            self.lab.start(["elara"], suite="bugfix-v1", compare_policies=True)
+            hist = self.wait()
+
+        elara_trials = hist["elara"]["trials"]
+        self.assertEqual(len(elara_trials), 2)
+        strategies = {t["strategy"] for t in elara_trials}
+        self.assertEqual(strategies, {"standard", "assisted"})
+        self.assertEqual(elara_trials[0]["batch"], elara_trials[1]["batch"])
+        self.assertGreater(elara_trials[0]["tokens"]["total"], 0)
+        self.assertGreater(elara_trials[0]["cost_cny"], 0)
+        # Paired A/B runs do not pollute live auto-controller samples
+        self.assertEqual(self.lab.policy()["recent"], [])
+
+        snap = self.lab.snapshot()
+        self.assertEqual(snap["policy_comparison"]["pairs"], 1)
+        self.assertIn("bugfix-v1", snap["suites"])
+
+        # Add high coding score for "custom" and verify recommendation prefers custom
+        self.store.record_trial(
+            dict(
+                suite="bugfix-v1",
+                batch="b1",
+                agent_id="custom",
+                version="1.0",
+                model="CLI",
+                status="completed",
+                score=100,
+                checks={"tests": True},
+                ms=2500,
+            )
+        )
+        recs = self.lab.recommendations(mode="single", has_code_workspace=True)
+        self.assertEqual(recs[0]["agent_id"], "custom")
+        self.assertTrue(recs[0]["recommended"])
+        self.assertFalse(recs[1]["recommended"])

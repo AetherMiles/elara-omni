@@ -313,3 +313,105 @@ class HiveTests(unittest.TestCase):
         self.assertEqual(m["status"], "done")
         self.assertEqual(m["members"][0]["runtime"]["verified"], 1)
         self.assertEqual(m["members"][0]["changes"], ["新增 answer.txt"])
+
+    def test_downstream_inherits_upstream_files_and_confirmed_merge(self):
+        from elara_omni import workrooms
+
+        src = Path(self.engine.settings.get().default_workspace) / "relay_proj"
+        src.mkdir()
+        (src / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf8")
+        (src / "test_calc.py").write_text(
+            "import unittest\nfrom calc import add\n\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(add(2, 3), 5)\n",
+            encoding="utf8",
+        )
+        prompts_seen: list[str] = []
+
+        def chair_reply(ch, prompt, messages, *args, **kwargs):
+            if prompt == control.PLAN:
+                return ProviderResponse(
+                    text=json.dumps(
+                        {
+                            "tasks": [
+                                dict(agent="cli", role="修复代码", task="修复 calc.py", after=[]),
+                                dict(
+                                    agent="bad",
+                                    role="补充文档与核查",
+                                    task="基于修复结果写 changelog.md",
+                                    after=[1],
+                                ),
+                            ]
+                        }
+                    )
+                )
+            if prompt == control.REVIEW:
+                return ProviderResponse(
+                    text=json.dumps(
+                        dict(
+                            coverage=95,
+                            evidence=90,
+                            usability=95,
+                            summary="接力修复并补全文档",
+                            feedback="无",
+                        )
+                    )
+                )
+            return ProviderResponse(text="ok")
+
+        def external(aid, prompt, path, *args, **kwargs):
+            prompts_seen.append(prompt)
+            if aid == "cli":
+                (path / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf8")
+                return True, "已将 calc.py 中的减号改为加号"
+            # Downstream member ("bad") MUST already see cli's modified calc.py in its own room!
+            self.assertIn("return a + b", (path / "calc.py").read_text(encoding="utf8"))
+            (path / "changelog.md").write_text("# Fixed add()\n", encoding="utf8")
+            return True, "已核查上游修改并补充 changelog.md"
+
+        self.call.side_effect = chair_reply
+        self.engine.hub.run_external_agent.side_effect = external
+
+        cid = self.engine.run_hive_async(
+            "修复 calc.py 并补写 changelog.md", ["cli", "bad"], mode="command", source=str(src)
+        )["id"]
+        m = self.finish(cid)
+        self.assertEqual(m["status"], "done")
+        # Original source directory is untouched before explicit user merge!
+        self.assertIn("return a - b", (src / "calc.py").read_text(encoding="utf8"))
+        self.assertFalse((src / "changelog.md").exists())
+        # Downstream member received inherited files + structured upstream diff packet
+        downstream = m["members"][1]
+        self.assertEqual(
+            downstream["inherited"], [{"path": "calc.py", "op": "modified", "from_task": 1}]
+        )
+        self.assertIn("上游文件变更", prompts_seen[1])
+        self.assertIn("+    return a + b", prompts_seen[1])
+        self.assertIn("新增 changelog.md", downstream["changes"])
+        self.assertIn("修改 calc.py", downstream["changes"])
+
+        # Preview & confirmed merge back to src
+        root = workrooms.DATA_DIR / "workrooms" / cid
+        before = workrooms.load_baseline(root)
+        self.assertIsNotNone(before)
+        assert before is not None
+        room2 = Path(downstream["room"])
+        prev = workrooms.preview_merge(room2, src, before)
+        self.assertTrue(prev["ok"])
+        self.assertEqual(prev["pending_count"], 2)
+        self.assertIn("+    return a + b", prev["diff"])
+
+        # Simulate external conflict in src -> merge MUST abort without modifying any file
+        (src / "calc.py").write_text("def add(a, b):\n    return a * b\n", encoding="utf8")
+        with self.assertRaises(workrooms.MergeConflictError):
+            workrooms.apply_merge(room2, src, before)
+        self.assertFalse((src / "changelog.md").exists())
+
+        # Restore baseline in src -> confirmed merge succeeds atomically
+        (src / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf8")
+        applied = workrooms.apply_merge(room2, src, before)
+        self.assertTrue(applied["ok"])
+        self.assertEqual(applied["count"], 2)
+        self.assertIn("return a + b", (src / "calc.py").read_text(encoding="utf8"))
+        self.assertEqual((src / "changelog.md").read_text(encoding="utf8"), "# Fixed add()\n")

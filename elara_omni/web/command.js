@@ -76,7 +76,7 @@ window.createCommandRoom = function({$,esc,api,toast,state}){
       Object.entries({coverage:"覆盖 40%",evidence:"证据 40%",usability:"可用性 20%"}).map(([k,v])=>'<div>'+v+'<meter min="0" max="100" value="'+a.scores[k]+'"></meter>'+a.scores[k]+'</div>').join("")+'<p>'+esc(a.feedback)+'</p>':"";
     $("cr-method").textContent=job.recipe?"本轮使用 · "+job.recipe.name+" v"+job.recipe.version:"";
   }
-  function info(m){
+  function info(m, idx=-1, job=null){
     const stats=m.runtime;
     const result=stats?'<p>工具 '+stats.steps.length+' 次 · 回读 '+stats.verified+' 份 · '+(stats.strategy==="assisted"?"辅助复读":"标准执行")+'</p><p>'+stats.steps.map(s=>esc(s.tool)+(s.ok?" ✓":" ×")).join("　")+'</p>':"";
     const t=stats?.tests;
@@ -89,10 +89,20 @@ window.createCommandRoom = function({$,esc,api,toast,state}){
       testBox='<div class="cr-tests '+cls+'"><b>实测验证</b>：'+base+' → '+fin+'（共跑 '+(t.runs||0)+' 次'+retry+'）'+
         (t.final?.summary?'<br>'+esc(t.final.summary):"")+'</div>';
     }
-    const diffBox=stats?.diff?'<details class="cr-diff"><summary>查看代码差异 (Diff)</summary><pre>'+esc(stats.diff)+'</pre></details>':"";
-    return result+testBox+diffBox+(m.task?'<p>'+esc(m.task)+'</p>':"")+(m.after?.length?'<p>接收任务 '+m.after.join("、")+' 的交付</p>':"")+
+    const inh=Array.isArray(m.inherited)?m.inherited:[];
+    const inhConf=Array.isArray(m.inherited_conflicts)?m.inherited_conflicts:[];
+    const opName=op=>({added:"新增",modified:"修改",deleted:"删除"}[op]||op);
+    const inhBox=(inh.length||inhConf.length)?'<div class="cr-inherited"><b>上游文件交接</b>：已继承 '+inh.length+' 份改动文件'+
+      (inh.length?'<br>'+inh.slice(0,12).map(x=>'任务 '+x.from_task+' '+opName(x.op)+' '+esc(x.path)).join("<br>"):"")+
+      (inhConf.length?'<div class="cr-inh-warn">⚠ 上游并行冲突 '+inhConf.length+' 处（已保留靠前任务版本）：'+inhConf.map(c=>esc(c.path)).join("、")+'</div>':"")+'</div>':"";
+    const diffTxt=m.diff_preview||stats?.diff||"";
+    const diffBox=diffTxt?'<details class="cr-diff"><summary>查看代码差异 (Diff)</summary><pre>'+esc(diffTxt)+'</pre></details>':"";
+    const mergedBadge=m.merged?'<div class="cr-merged">✓ 已合入原项目 · '+m.merged.count+' 份（'+esc((m.merged.at||"").replace("T"," "))+'）</div>':"";
+    const canMerge=!!(job?.source && m.room && idx>=0 && m.change_count>0 && m.status!=="running" && m.status!=="queued");
+    const mergeBtn=canMerge?'<button class="hv-merge-btn" data-hv="merge-'+idx+'">预览差异并合入原项目</button>':"";
+    return result+testBox+inhBox+diffBox+mergedBadge+(m.task?'<p>'+esc(m.task)+'</p>':"")+(m.after?.length?'<p>接收任务 '+m.after.join("、")+' 的交付</p>':"")+
       (m.room?'<div class="cr-folder">独立目录<code>'+esc(m.room)+'</code>'+
-        (m.changes?.length?"文件变更 · "+(m.change_count??"待核实")+"<br>"+m.changes.map(esc).join("<br>"):"未检测到可列出的源文件变更")+'</div>':"");
+        (m.changes?.length?"文件变更 · "+(m.change_count??"待核实")+"<br>"+m.changes.map(esc).join("<br>"):"未检测到可列出的源文件变更")+mergeBtn+'</div>':"");
   }
   $("cr-save").onclick=()=>{
     if(!current) return;

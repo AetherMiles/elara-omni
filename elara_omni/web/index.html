@@ -9,9 +9,9 @@
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
   <link rel="stylesheet" href="/styles.css?v=0.9.0" />
-  <link rel="stylesheet" href="/hive.css?v=10" />
+  <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
-  <link rel="stylesheet" href="/lab.css?v=11" />
+  <link rel="stylesheet" href="/lab.css?v=12" />
 </head>
 <body data-theme="mist_blue">
   <div class="app-shell">
@@ -452,11 +452,22 @@
 
             <section id="agent-lab">
               <h2>能力评估</h2><p id="lab-meta">正在读取本机记录…</p>
-              <p>展开成员查看记录。完成次数只统计正常结束与失败的执行，取最近 300 项后台任务和 100 组蜂巢。结果质量单独实测。</p>
+              <p>展开成员查看记录。完成次数只统计正常结束与失败的执行，取最近 300 项后台任务和 100 组蜂巢。结果质量按固定题集实测，并用于蜂巢派活推荐（仍由你确认人选）。</p>
+              <div class="lab-controls">
+                <select id="lab-suite" class="clean-select" aria-label="选择测评题集">
+                  <option value="files-v1">合成文件 · 定位与改写</option>
+                  <option value="bugfix-v1">Bug 修复 · 单测验收</option>
+                  <option value="crossfile-v1">跨文件修改 · 多模块协同</option>
+                  <option value="addtests-v1">测试补齐 · 变异检验</option>
+                </select>
+                <label class="lab-compare-opt"><input type="checkbox" id="lab-compare"> 同题对照标准 vs 辅助策略（ELARA）</label>
+              </div>
+              <p id="lab-suite-desc"></p>
               <div class="lab-actions"><button disabled id="lab-all">全选空闲</button><button disabled id="lab-run">选择后实测</button><button id="lab-stop" hidden>停止测评</button></div>
               <p id="lab-note" role="status"></p>
               <div id="lab-rows"></div>
-              <p>文件实测满分 100，定位、计算、定点修改和无关内容保留各占 25 分。请优先比较同一批次，单项成绩不能代表综合能力。每位成员最多展示 10 条近况。</p>
+              <div id="lab-ab"></div>
+              <p>每套题集满分 100（4 项核心指标各占 25 分），记录通过率、耗时与估算费用。请优先比较同批次与同题集，单项成绩不代表全部能力。</p>
               <details class="lab-info"><summary>ELARA · 运行策略 <span id="lab-profile"></span></summary>
                 <div id="lab-runtime"></div>
               </details>
@@ -1034,6 +1045,18 @@
     <button id="cr-close" class="act-pill neutral">取消</button>
     <button id="cr-confirm" class="act-pill primary">确认保存</button>
   </dialog>
+  <dialog id="hv-merge-dialog" class="hv-merge-dialog">
+    <h2>预览差异并合入原项目</h2>
+    <p id="hv-merge-meta" class="hv-tip"></p>
+    <div id="hv-merge-tests"></div>
+    <div id="hv-merge-files" class="hv-merge-files"></div>
+    <pre id="hv-merge-diff" class="hv-merge-diff"></pre>
+    <p id="hv-merge-warn" role="alert"></p>
+    <div class="hv-merge-actions">
+      <button id="hv-merge-close" class="act-pill neutral">取消</button>
+      <button id="hv-merge-confirm" class="act-pill primary">确认合入原项目</button>
+    </div>
+  </dialog>
   <div id="hive-sheet" class="sheet-backdrop hidden">
     <div class="sheet-panel">
       <div class="sheet-handle"></div>
@@ -1072,6 +1095,7 @@
       </div>
 
       <div class="section-eyebrow" style="padding-top:4px;">候选成员 · 只授权勾选的工具</div>
+      <div id="hv-recommend" class="hv-recommend hidden"></div>
       <div id="hive-checks" class="h-scroll-row" style="margin-bottom:12px;"></div>
 
       <label id="hv-dual-wrap" hidden><input id="hv-dual" type="checkbox"> ELARA 分饰两个角色，分别调用模型</label>
@@ -1140,9 +1164,9 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
-  <script src="/command.js?v=11"></script>
-  <script src="/hive.js?v=11"></script>
-  <script src="/lab.js?v=11"></script>
-  <script src="/app.js?v=11"></script>
+  <script src="/command.js?v=12"></script>
+  <script src="/hive.js?v=12"></script>
+  <script src="/lab.js?v=12"></script>
+  <script src="/app.js?v=12"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ import json
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
@@ -169,11 +170,28 @@ class OmniCoreTests(unittest.TestCase):
                     board = json.loads(r.read().decode("utf-8"))
                     self.assertIn("recent", board)
                     self.assertIn("divide", board["roles"])
+                    self.assertIn("recommendations", board)
+                if p == "/api/agents/capabilities":
+                    cap = json.loads(r.read().decode("utf-8"))
+                    self.assertIn("suites", cap)
+                    self.assertIn("bugfix-v1", cap["suites"])
+                    self.assertIn("policy_comparison", cap)
+                    self.assertIn("recommendations", cap)
                 if p == "/api/health":
                     obj = json.loads(r.read().decode("utf-8"))
                     self.assertEqual(obj["version"], VERSION)
                     self.assertIn("commit", obj)
                     self.assertIn("started_at", obj)
+            # /api/hive/merge must require explicit confirmed=true
+            req_unconfirmed = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/hive/merge",
+                data=json.dumps({"id": "c_none", "member": 0}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_err:
+                urllib.request.urlopen(req_unconfirmed, timeout=5)
+            self.assertEqual(ctx_err.exception.code, 400)
             dsh = json.loads(
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/dsh/status", timeout=5).read()
             )

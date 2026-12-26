@@ -152,6 +152,10 @@ class RoomTools:
         self.test_runs: list[dict[str, Any]] = []
         self.test_retries = 0
         self.needs_retest = False
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.cache_hit_tokens = 0
+        self.model_calls = 0
 
     @property
     def has_tests(self) -> bool:
@@ -453,6 +457,13 @@ class RoomTools:
             "verified": len(self.written),
             "steps": list(self.log),
             "unresolved": sorted(self.unresolved),
+            "tokens": {
+                "prompt": self.prompt_tokens,
+                "completion": self.completion_tokens,
+                "cache_hit": self.cache_hit_tokens,
+                "total": self.prompt_tokens + self.completion_tokens,
+                "calls": self.model_calls,
+            },
         }
         diff_txt = self.unified_diff()
         if diff_txt:
@@ -519,6 +530,10 @@ def run(
         if stop.is_set():
             return False, "已停止", tools.report()
         response = call_channel(ch, system, history, TOOLS, extra_headers=headers)
+        tools.model_calls += 1
+        tools.prompt_tokens += int(getattr(response, "prompt_tokens", 0) or 0)
+        tools.completion_tokens += int(getattr(response, "completion_tokens", 0) or 0)
+        tools.cache_hit_tokens += int(getattr(response, "cache_hit_tokens", 0) or 0)
         if stop.is_set():
             return False, "已停止", tools.report()
         if response.error:
