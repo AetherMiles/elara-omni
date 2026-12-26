@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.15.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.15.1" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
   <link rel="stylesheet" href="/lab.css?v=12" />
@@ -126,13 +126,25 @@
         </div>
       </header>
 
+      <!-- PC Localhost 1-Tap Mobile Pairing Approval Banner -->
+      <div id="pair-approve-banner" class="pair-approve-banner hidden">
+        <div class="row-body">
+          <div id="pair-ap-title" class="row-title">📱 手机请求连接本机</div>
+          <div id="pair-ap-sub" class="row-sub">点击允许后手机将自动免输码登录</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <button id="btn-pair-deny" class="act-pill neutral" style="height:30px;font-size:12.5px;">拒绝</button>
+          <button id="btn-pair-allow" class="act-pill primary" style="height:30px;font-size:12.5px;">✓ 一键允许</button>
+        </div>
+      </div>
+
       <!-- ══ VIEW 0: HOME WORKBENCH (Visible on frame 1 — zero blank flash!) ══ -->
       <section id="view-home" class="view-pane">
         <div class="scroll-view"><div class="page-wrap">
           <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
           <div class="st-sky">
             <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
-            <small>ELARA　/　OMNI　 ·　 0.11</small>
+            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.15.1</small>
             <h2>今天想和团队做什么？</h2>
             <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
             <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
@@ -949,7 +961,12 @@
                 <img id="pair-qr-img" class="qr-img" alt="配对二维码" />
                 <div style="flex:1;min-width:180px;">
                   <div class="row-title" style="margin-bottom:4px;">同局域网秒连本机</div>
-                  <div class="row-sub" style="margin-bottom:8px;">用手机浏览器或 ELARA Omni App 扫码即可直连。</div>
+                  <div class="row-sub" style="margin-bottom:8px;">支持 <b>扫码</b>、<b>手机点「一键请求放行」</b>，或直接输下方 <b>6 位数字短码</b>（免输长 Token）。</div>
+                  <div class="pin-banner">
+                    <span class="row-sub" style="margin:0;">6 位数字短码</span>
+                    <b id="pair-pin-code" class="pin-digits">------</b>
+                    <button id="btn-rotate-pin" class="act-pill neutral" style="height:26px;font-size:12px;">换一个</button>
+                  </div>
                   <div id="pair-url-code" style="font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--ink-faint);word-break:break-all;margin-bottom:10px;"></div>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button id="btn-copy-pair" class="act-pill primary">复制直连链接</button>
@@ -1034,7 +1051,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.15.0</div>
+                  <div id="about-ver" class="row-sub">v0.15.1</div>
                 </div>
               </div>
             </div>
@@ -1126,7 +1143,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.15.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.15.1</div>
           </div>
         </div>
       </div>
@@ -1454,14 +1471,26 @@
     </div>
   </div>
 
-  <!-- ── Pairing Token Modal ── -->
+  <!-- ── Zero-Friction Pairing Modal (1-Tap PC Approve + 6-Digit PIN + QR Scan) ── -->
   <div id="auth-modal" class="sheet-backdrop hidden">
-    <div class="sheet-panel">
+    <div class="sheet-panel" style="max-width:430px;">
       <div class="sheet-handle"></div>
-      <div class="sheet-title">连接主机配对码</div>
-      <p class="row-sub" style="margin:0 0 12px;">手机端访问电脑主机需验证配对码（在电脑「设置 → 手机扫码直连」查看）。</p>
-      <input id="auth-token-input" class="clean-input" placeholder="输入主机配对码 Token" style="margin-bottom:12px;" />
-      <button id="btn-auth-submit" class="act-pill primary" style="width:100%;height:42px;">验证并连接</button>
+      <div class="sheet-title">快速连接电脑主机</div>
+      <p class="row-sub" style="margin:0 0 12px;">不用背长串 Token！点下方按钮在电脑上点一次「允许」，或输入电脑「设置」里的 6 位数字短码即可永久登录。</p>
+
+      <button id="btn-auth-req-pc" class="act-pill primary" style="width:100%;height:44px;font-size:14.5px;margin-bottom:8px;">✨ 一键向电脑请求放行（免输码）</button>
+      <div id="auth-req-status" class="row-sub hidden" style="text-align:center;color:var(--accent);font-weight:600;margin-bottom:10px;"></div>
+
+      <div style="display:flex;gap:8px;align-items:center;margin:8px 0 10px;">
+        <input id="auth-token-input" class="clean-input pin-input" inputmode="numeric" autocomplete="one-time-code" placeholder="输入 6 位数字短码（如 482916）" />
+        <button id="btn-auth-submit" class="act-pill soft" style="height:42px;white-space:nowrap;">验证</button>
+      </div>
+      <div id="auth-err-msg" class="row-sub hidden" style="color:var(--danger);margin-bottom:8px;"></div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <button id="btn-auth-scan-qr" class="act-pill neutral" style="height:36px;">📷 扫电脑二维码</button>
+        <button id="btn-auth-go-standalone" class="act-pill neutral hidden" style="height:36px;">📱 先用手机独立版</button>
+      </div>
     </div>
   </div>
 
@@ -1469,13 +1498,13 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=18"></script>
+  <script src="/mobile_local_backend.js?v=19"></script>
   <script src="/command.js?v=14"></script>
   <script src="/hive.js?v=14"></script>
   <script src="/lab.js?v=14"></script>
-  <script src="/skydive.js?v=18"></script>
-  <script src="/features.js?v=18"></script>
-  <script src="/evolve.js?v=18"></script>
-  <script src="/app.js?v=18"></script>
+  <script src="/skydive.js?v=19"></script>
+  <script src="/features.js?v=19"></script>
+  <script src="/evolve.js?v=19"></script>
+  <script src="/app.js?v=19"></script>
 </body>
 </html>

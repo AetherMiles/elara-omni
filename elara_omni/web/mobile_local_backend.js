@@ -10,7 +10,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.15.0";
+  const APP_VER = "0.15.1";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const RISK_WORDS = ["支付密码", "确认付款", "立即支付", "转账确认", "银行卡密码", "恢复出厂", "格式化手机", "确认卸载"];
   const realFetch = window.fetch.bind(window);

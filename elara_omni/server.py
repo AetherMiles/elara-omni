@@ -102,6 +102,128 @@ def get_devhub_handoff(handoff_id: str) -> dict[str, Any] | None:
         return {k: v for k, v in item.items() if k != "created_ts"}
 
 
+_PAIR_LOCK = threading.Lock()
+_PAIR_PIN_CODE: str = ""
+_PAIR_PIN_EXPIRES: float = 0.0
+_PAIR_REQUESTS: dict[str, dict[str, Any]] = {}
+_PAIR_FAILS: dict[str, list[float]] = {}
+_PAIR_PIN_TTL_S = 600.0
+_PAIR_REQ_TTL_S = 120.0
+
+
+def get_short_pin(*, rotate: bool = False) -> tuple[str, int]:
+    """Return a rotating 6-digit numeric pairing PIN and remaining seconds."""
+    global _PAIR_PIN_CODE, _PAIR_PIN_EXPIRES
+    now = time.time()
+    with _PAIR_LOCK:
+        if rotate or not _PAIR_PIN_CODE or now >= _PAIR_PIN_EXPIRES:
+            _PAIR_PIN_CODE = f"{secrets.randbelow(1_000_000):06d}"
+            _PAIR_PIN_EXPIRES = now + _PAIR_PIN_TTL_S
+        return _PAIR_PIN_CODE, max(1, int(_PAIR_PIN_EXPIRES - now))
+
+
+def exchange_pairing_code(
+    raw_code: str, full_token: str, client_ip: str
+) -> tuple[int, dict[str, Any]]:
+    """Exchange either the 6-digit rotating PIN or full pairing token with rate limiting."""
+    now = time.time()
+    code = "".join(ch for ch in raw_code.strip() if ch not in (" ", "-"))
+    if not code:
+        return 400, {"ok": False, "error": "请输入 6 位数字配对码"}
+    with _PAIR_LOCK:
+        fails = [t for t in _PAIR_FAILS.get(client_ip, []) if now - t < 60.0]
+        _PAIR_FAILS[client_ip] = fails
+        if len(fails) >= 5:
+            return 429, {"ok": False, "error": "输错次数过多，请 60 秒后重试或点上方一键请求放行"}
+    pin, _ = get_short_pin()
+    matched = secrets.compare_digest(code, pin) or (
+        bool(full_token) and secrets.compare_digest(raw_code.strip(), full_token)
+    )
+    if matched:
+        with _PAIR_LOCK:
+            _PAIR_FAILS.pop(client_ip, None)
+        return 200, {"ok": True, "token": full_token}
+    with _PAIR_LOCK:
+        _PAIR_FAILS.setdefault(client_ip, []).append(now)
+    return 401, {"ok": False, "error": "配对码不正确或已过期，请核对电脑端 6 位数字码"}
+
+
+def create_pair_request(client_ip: str, device: str) -> dict[str, Any]:
+    """Create a short-lived LAN pairing request awaiting 1-click approval on PC."""
+    now = time.time()
+    rid = secrets.token_hex(12)
+    label = (device or "手机端").strip()[:48]
+    with _PAIR_LOCK:
+        for k in [k for k, v in _PAIR_REQUESTS.items() if now > float(v["expires_at"])]:
+            _PAIR_REQUESTS.pop(k, None)
+        if len(_PAIR_REQUESTS) >= 12:
+            oldest = min(_PAIR_REQUESTS, key=lambda k: float(_PAIR_REQUESTS[k]["created_at"]))
+            _PAIR_REQUESTS.pop(oldest, None)
+        _PAIR_REQUESTS[rid] = {
+            "rid": rid,
+            "client_ip": client_ip,
+            "device": label,
+            "status": "pending",
+            "token": "",
+            "created_at": now,
+            "expires_at": now + _PAIR_REQ_TTL_S,
+        }
+    return {"ok": True, "rid": rid, "expires_in": int(_PAIR_REQ_TTL_S)}
+
+
+def poll_pair_request(rid: str) -> dict[str, Any]:
+    """Poll status of a pairing request; redeems token at most once upon PC approval."""
+    now = time.time()
+    with _PAIR_LOCK:
+        item = _PAIR_REQUESTS.get(rid)
+        if not item or now > float(item["expires_at"]):
+            _PAIR_REQUESTS.pop(rid, None)
+            return {"status": "expired"}
+        st = str(item["status"])
+        if st == "approved":
+            tok = str(item["token"])
+            _PAIR_REQUESTS.pop(rid, None)
+            return {"status": "approved", "token": tok}
+        if st == "denied":
+            _PAIR_REQUESTS.pop(rid, None)
+            return {"status": "denied"}
+        return {"status": "pending"}
+
+
+def list_pending_pair_requests() -> list[dict[str, Any]]:
+    now = time.time()
+    with _PAIR_LOCK:
+        out: list[dict[str, Any]] = []
+        for k in list(_PAIR_REQUESTS):
+            v = _PAIR_REQUESTS[k]
+            if now > float(v["expires_at"]):
+                _PAIR_REQUESTS.pop(k, None)
+                continue
+            if v["status"] == "pending":
+                out.append(
+                    {
+                        "rid": v["rid"],
+                        "client_ip": v["client_ip"],
+                        "device": v["device"],
+                        "expires_in": max(1, int(float(v["expires_at"]) - now)),
+                    }
+                )
+        return out
+
+
+def decide_pair_request(rid: str, decision: str, full_token: str) -> bool:
+    with _PAIR_LOCK:
+        item = _PAIR_REQUESTS.get(rid)
+        if not item or item["status"] != "pending":
+            return False
+        if decision == "approve":
+            item["status"] = "approved"
+            item["token"] = full_token
+        else:
+            item["status"] = "denied"
+        return True
+
+
 def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]:
     class OmniHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -289,6 +411,11 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
+            if path == "/api/pair/poll":
+                rid = (qs.get("rid") or [""])[0].strip()
+                self._send_json(poll_pair_request(rid))
+                return
+
             if path == "/api/health":
                 binfo = get_build_info()
                 self._send_json(
@@ -459,6 +586,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 except Exception:  # noqa: BLE001
                     devhub_snap = {"available": False}
                 binfo = get_build_info()
+                pin_code, pin_ttl = get_short_pin()
                 self._send_json(
                     {
                         "version": VERSION,
@@ -472,6 +600,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                             "lan_url": f"http://{lan}:{port}",
                             "pair_url": pair_url,
                             "pairing_token": s.pairing_token,
+                            "short_pin": pin_code,
+                            "short_pin_ttl": pin_ttl,
+                            "is_localhost": str(self.client_address[0] or "")
+                            in ("127.0.0.1", "::1"),
                             "platform": sys.platform,
                             "shell_name": (
                                 "PowerShell" if sys.platform == "win32" else "Bash / Shell"
@@ -615,6 +747,19 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "queue_running": running,
                         "queue_pending": pending,
                         "devhub_url": engine.settings.get().devhub_url,
+                    }
+                )
+                return
+
+            if path == "/api/pair/pending":
+                pin_code, pin_ttl = get_short_pin(
+                    rotate=(qs.get("rotate") or ["0"])[0] in ("1", "true")
+                )
+                self._send_json(
+                    {
+                        "requests": list_pending_pair_requests(),
+                        "short_pin": pin_code,
+                        "short_pin_ttl": pin_ttl,
                     }
                 )
                 return
@@ -775,10 +920,36 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
         def do_POST(self) -> None:  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+
+            # Unauthenticated LAN pairing helpers (strictly rate-limited or require PC click).
+            if path == "/api/pair/exchange-pin":
+                body_p = self._read_json()
+                raw_c = str(body_p.get("code") or "")
+                cip = str(self.client_address[0] or "")
+                st_c, out_c = exchange_pairing_code(
+                    raw_c, engine.settings.get().pairing_token, cip
+                )
+                self._send_json(out_c, status=st_c)
+                return
+
+            if path == "/api/pair/request":
+                body_r = self._read_json()
+                cip = str(self.client_address[0] or "")
+                dev = str(body_r.get("device") or "手机设备")
+                self._send_json(create_pair_request(cip, dev))
+                return
+
             if not self._check_auth(parsed):
                 self._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
                 return
             body = self._read_json()
+
+            if path == "/api/pair/decide":
+                rid = str(body.get("rid") or "").strip()
+                dec = str(body.get("decision") or "deny").strip()
+                ok_d = decide_pair_request(rid, dec, engine.settings.get().pairing_token)
+                self._send_json({"ok": ok_d, "requests": list_pending_pair_requests()})
+                return
 
             if path == "/api/pet/chat":
                 # Unified bridge for 3D Desktop Pet ELARA -> shared ELARA Omni brain & history!

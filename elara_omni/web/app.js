@@ -598,6 +598,7 @@
     syncDevhubLinks();
     const evo = state.boot.evolution;
     const verTag = buildVersionTag(state.boot);
+    if ($("st-ver-eyebrow")) $("st-ver-eyebrow").textContent = `ELARA　/　OMNI　·　${state.boot.version || ""}`;
     $("evo-badge").textContent = `Lv.${evo.level} ${evo.rank} · ${evo.xp} XP`;
     const hostTitleEl = document.querySelector("#btn-nav-host .host-title");
     if (hostTitleEl && window.__ELARA_STANDALONE__) {
@@ -606,6 +607,14 @@
     $("host-sub").innerHTML = `<span class="live-dot"></span><span class="host-sub-txt">${window.__ELARA_STANDALONE__ ? "点此联动电脑 · " : "运行中 · "}${esc(verTag)}</span>`;
     $("host-sub").title = `运行中 · ${verTag}`;
     $("insp-ver-val").textContent = `ELARA ${verTag}`;
+    if (state.boot.host?.short_pin && $("pair-pin-code")) {
+      const p = String(state.boot.host.short_pin);
+      $("pair-pin-code").textContent = p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
+    }
+    if (state.boot.host?.is_localhost && !state._pairPollStarted) {
+      state._pairPollStarted = true;
+      startLocalPairApprovalPoller();
+    }
     if (window.ElaraSystemBars && !state._otaCheckedOnce) {
       state._otaCheckedOnce = true;
       setTimeout(() => checkAndPromptOta({ silent: true }), 1800);
@@ -1504,6 +1513,10 @@
       if ($("apk-qr-img")) $("apk-qr-img").src = `/api/apk-qr.svg${tok}`;
     }
     $("pair-url-code").textContent = state.boot.host.pair_url;
+    if (state.boot.host.short_pin && $("pair-pin-code")) {
+      const p = String(state.boot.host.short_pin);
+      $("pair-pin-code").textContent = p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
+    }
     refreshApkRelayCard().catch(() => {});
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
@@ -2387,12 +2400,148 @@
       toast("请长按输入框粘贴配对链接");
     }
   });
-  $("btn-auth-submit").onclick = async () => {
-    state.token = $("auth-token-input").value.trim();
-    localStorage.setItem("elara_token", state.token);
+  let activePairRid = "";
+  let pairPollTimer = null;
+
+  function renderPairApprovalBanner(reqs) {
+    const banner = $("pair-approve-banner");
+    if (!banner) return;
+    const req = (reqs || [])[0];
+    if (!req) { banner.classList.add("hidden"); return; }
+    banner.classList.remove("hidden");
+    banner.dataset.rid = req.rid;
+    if ($("pair-ap-title")) $("pair-ap-title").textContent = `📱 ${req.device || "手机端"} (${req.client_ip}) 请求连接本机`;
+    if ($("pair-ap-sub")) $("pair-ap-sub").textContent = `点击「一键允许」后手机自动免输码登录（剩余 ${req.expires_in}s）`;
+  }
+
+  function startLocalPairApprovalPoller() {
+    const tick = async () => {
+      try {
+        const d = await api("/api/pair/pending");
+        if (d.short_pin && $("pair-pin-code")) {
+          const p = String(d.short_pin);
+          $("pair-pin-code").textContent = p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
+        }
+        renderPairApprovalBanner(d.requests || []);
+      } catch {}
+    };
+    tick();
+    setInterval(tick, 3200);
+  }
+
+  $("btn-pair-allow")?.addEventListener("click", async () => {
+    const rid = $("pair-approve-banner")?.dataset.rid || "";
+    if (!rid) return;
+    const r = await api("/api/pair/decide", { method: "POST", body: JSON.stringify({ rid, decision: "approve" }) });
+    renderPairApprovalBanner(r.requests || []);
+    toast("已放行手机连接，手机端正在自动登录", "ok");
+  });
+  $("btn-pair-deny")?.addEventListener("click", async () => {
+    const rid = $("pair-approve-banner")?.dataset.rid || "";
+    if (!rid) return;
+    const r = await api("/api/pair/decide", { method: "POST", body: JSON.stringify({ rid, decision: "deny" }) });
+    renderPairApprovalBanner(r.requests || []);
+    toast("已拒绝该配对请求");
+  });
+  $("btn-rotate-pin")?.addEventListener("click", async () => {
+    const d = await api("/api/pair/pending?rotate=1");
+    if (d.short_pin && $("pair-pin-code")) {
+      const p = String(d.short_pin);
+      $("pair-pin-code").textContent = p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
+      toast("已刷新 6 位数字短码", "ok");
+    }
+  });
+
+  async function finishPairedToken(tok) {
+    if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
+    state.token = tok;
+    localStorage.setItem("elara_token", tok);
     $("auth-modal").classList.add("hidden");
+    $("auth-err-msg")?.classList.add("hidden");
+    $("auth-req-status")?.classList.add("hidden");
     await bootstrap();
-  };
+    toast("验证成功，已记住本机配对状态", "ok");
+  }
+
+  async function submitShortPinOrToken() {
+    const raw = $("auth-token-input").value.trim();
+    const errEl = $("auth-err-msg");
+    if (!raw) {
+      if (errEl) { errEl.textContent = "请输入电脑上的 6 位数字短码"; errEl.classList.remove("hidden"); }
+      return;
+    }
+    try {
+      const res = await fetch("/api/pair/exchange-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: raw }),
+      });
+      const d = await res.json();
+      if (res.ok && d.ok && d.token) {
+        await finishPairedToken(d.token);
+        return;
+      }
+      if (errEl) { errEl.textContent = d.error || "配对码不正确，请重试"; errEl.classList.remove("hidden"); }
+    } catch {
+      if (errEl) { errEl.textContent = "网络异常，无法连接主机"; errEl.classList.remove("hidden"); }
+    }
+  }
+
+  $("btn-auth-submit").onclick = submitShortPinOrToken;
+  $("auth-token-input").addEventListener("input", () => {
+    const clean = $("auth-token-input").value.replace(/[\s-]/g, "");
+    if (/^\d{6}$/.test(clean)) submitShortPinOrToken();
+  });
+  $("auth-token-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitShortPinOrToken(); }
+  });
+
+  $("btn-auth-req-pc")?.addEventListener("click", async () => {
+    const stEl = $("auth-req-status");
+    const errEl = $("auth-err-msg");
+    errEl?.classList.add("hidden");
+    if (stEl) { stEl.classList.remove("hidden"); stEl.textContent = "正在向电脑发送一键放行请求…"; }
+    try {
+      const dev = /android/i.test(navigator.userAgent) ? "Android 手机" : (/iphone|ipad/i.test(navigator.userAgent) ? "iPhone" : "手机浏览器");
+      const r = await fetch("/api/pair/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device: dev }),
+      });
+      const d = await r.json();
+      if (!d.ok || !d.rid) throw new Error("发送失败");
+      activePairRid = d.rid;
+      if (stEl) stEl.textContent = "✓ 请求已发送到电脑屏幕！请在电脑上点击「✓ 一键允许」…";
+      if (pairPollTimer) clearInterval(pairPollTimer);
+      pairPollTimer = setInterval(async () => {
+        try {
+          const pr = await fetch(`/api/pair/poll?rid=${encodeURIComponent(activePairRid)}`, { cache: "no-store" });
+          const pd = await pr.json();
+          if (pd.status === "approved" && pd.token) {
+            await finishPairedToken(pd.token);
+          } else if (pd.status === "denied") {
+            clearInterval(pairPollTimer); pairPollTimer = null;
+            if (stEl) stEl.textContent = "电脑端拒绝了本次连接请求，可重试或改输 6 位数字码。";
+          } else if (pd.status === "expired") {
+            clearInterval(pairPollTimer); pairPollTimer = null;
+            if (stEl) stEl.textContent = "配对请求已过期，请重新点击发送。";
+          }
+        } catch {}
+      }, 1100);
+    } catch {
+      if (stEl) stEl.textContent = "发送请求失败，请检查与电脑在同一 Wi-Fi。";
+    }
+  });
+
+  $("btn-auth-scan-qr")?.addEventListener("click", () => {
+    $("auth-modal").classList.add("hidden");
+    openHostLinkSheet();
+    setTimeout(launchHostQrCamera, 120);
+  });
+  if (window.ElaraSystemBars?.openLauncher) {
+    $("btn-auth-go-standalone")?.classList.remove("hidden");
+    $("btn-auth-go-standalone")?.addEventListener("click", () => window.ElaraSystemBars.openLauncher());
+  }
 
   // Bidirectional Finger-Tracking Spring Swipe Drawers (DSH-Go Mobile Parity!)
   const swipe = {

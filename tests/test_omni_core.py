@@ -578,7 +578,7 @@ class OmniCoreTests(unittest.TestCase):
             (fake_web / "mobile_local_backend.js").write_text("// standalone", encoding="utf-8")
             mob = root_fake / "mobile_app"
             mob.mkdir(parents=True, exist_ok=True)
-            (mob / "package.json").write_text('{"version":"0.15.0"}', encoding="utf-8")
+            (mob / "package.json").write_text('{"version":"0.15.1"}', encoding="utf-8")
             jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
             jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
             jsqr_fake.write_text("window.jsQR=function(){};", encoding="utf-8")
@@ -606,8 +606,8 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue((mob / "www" / "jsQR.js").is_file())
             self.assertTrue((mob / "www" / "mobile_local_backend.js").is_file())
             self.assertIn("full-ui", (mob / "www" / "index.html").read_text(encoding="utf-8"))
-            self.assertIn("versionCode 15000", gradle.read_text(encoding="utf-8"))
-            self.assertIn('versionName "0.15.0"', gradle.read_text(encoding="utf-8"))
+            self.assertIn("versionCode 15001", gradle.read_text(encoding="utf-8"))
+            self.assertIn('versionName "0.15.1"', gradle.read_text(encoding="utf-8"))
             m_out = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.CAMERA", m_out)
             self.assertIn("android.permission.RECORD_AUDIO", m_out)
@@ -751,6 +751,48 @@ class OmniCoreTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             apply_host_update(confirmed=False)
+
+    def test_short_pin_exchange_rate_limit_and_one_tap_pair_approval(self) -> None:
+        from elara_omni.server import (
+            create_pair_request,
+            decide_pair_request,
+            exchange_pairing_code,
+            get_short_pin,
+            list_pending_pair_requests,
+            poll_pair_request,
+        )
+
+        full_tok = "tok_full_secret_abc123"
+        pin, ttl = get_short_pin(rotate=True)
+        self.assertEqual(len(pin), 6)
+        self.assertTrue(pin.isdigit())
+        self.assertGreater(ttl, 0)
+
+        # Wrong PIN increments rate limit and blocks at 5 failures
+        ip = "192.168.99.201"
+        for _ in range(5):
+            st, _ = exchange_pairing_code("000000" if pin != "000000" else "111111", full_tok, ip)
+            self.assertEqual(st, 401)
+        st_rl, out_rl = exchange_pairing_code(pin, full_tok, ip)
+        self.assertEqual(st_rl, 429)
+        self.assertFalse(out_rl["ok"])
+
+        # Valid 6-digit PIN with space formatting succeeds on fresh IP
+        ip2 = "192.168.99.202"
+        st_ok, out_ok = exchange_pairing_code(f"{pin[:3]} {pin[3:]}", full_tok, ip2)
+        self.assertEqual(st_ok, 200)
+        self.assertEqual(out_ok["token"], full_tok)
+
+        # 1-tap PC approval flow: request -> pending -> approve -> redeem ONCE -> expired on replay
+        req = create_pair_request(ip2, "Android 手机")
+        rid = req["rid"]
+        self.assertEqual(poll_pair_request(rid)["status"], "pending")
+        self.assertTrue(any(p["rid"] == rid for p in list_pending_pair_requests()))
+        self.assertTrue(decide_pair_request(rid, "approve", full_tok))
+        redeemed = poll_pair_request(rid)
+        self.assertEqual(redeemed["status"], "approved")
+        self.assertEqual(redeemed["token"], full_tok)
+        self.assertEqual(poll_pair_request(rid)["status"], "expired")
 
 
 if __name__ == "__main__":

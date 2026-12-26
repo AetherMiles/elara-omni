@@ -1,4 +1,4 @@
-# ELARA Omni (v0.15.0)
+# ELARA Omni (v0.15.1)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
@@ -9,7 +9,7 @@
 - **手机独立版 = 100% 完整工作台（不再阉割，`mobile_local_backend.js` + `patch_android.py`）**：Android APK 直接打包整套 `elara_omni/web/` 完整前端与内置虚拟引擎，离线/5G 不连电脑照样拥有一模一样的 **工作台、对话（流式 Markdown + 手机无障碍自控工具循环）、蜂巢多角色协作、Skydive 手机操控、API 与模型、自主进化、全部功能、设置、双向跟手侧滑与双主题**；随时点左下角卡片或「电脑联动」一键扫码/自动发现接入电脑工作台。
 - **原生应用内进度条下载并调起系统安装 APK（彻底解决点更新没反应）**：`MainActivity.java` 注册 `WebView.setDownloadListener`、多跳转 `HttpURLConnection` 下载器、`FileProvider` 与 `REQUEST_INSTALL_PACKAGES`，点击「立即更新」或下载页按钮实时展示下载进度并在完成后自动弹出 Android 系统安装器。
 - **全机型可用语音系统（解决国产 ROM 语音完全用不了）**：新增原生 Android `ElaraVoice`（系统语音识别 Intent + 原生 16kHz WAV 录音 + 离线中文 `TextToSpeech` 播报）与电脑主机离线 `faster-whisper` 端点 `POST /api/stt`，支持手机 App 与桌面浏览器零 Google 依赖精准中文语音识别与播报。
-- **彻底修复扫码相机灰底大播放图标**：开启 `setMediaPlaybackRequiresUserGesture(false)`、透明 `<video>` poster、确定性相机权限回调 `onRequestPermissionsResult` 与离线 `jsQR` 双引擎。
+- **极简免输长 Token 配对（`v0.15.1`）**：彻底告别手输 32 位长 Token！手机端验证弹窗新增 **「✨ 一键向电脑请求放行」**（电脑端弹出放行条点击「允许」后手机 0.5 秒自动登录）与 **6 位数字轮换短码**（防爆破限流、输满 6 位自动提交），并保留扫码直连。
 
 ## v0.14.0 独立手机端 AI App 双模运行 + 浏览器扫码局域网高速下包与主机一键更新
 

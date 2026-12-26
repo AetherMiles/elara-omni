@@ -1,6 +1,10 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.15.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.15.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.15.1](https://github.com/AetherMiles/elara-omni/releases/tag/v0.15.1)
+
+## v0.15.1 极简免输长 Token 配对（一键请求放行 + 6 位数字短码） · 2026-12-26
+
+- **一键向电脑请求放行 + 6 位轮换数字短码**（`server.py`、`index.html`、`app.js`、`styles.css`）：新增 `POST /api/pair/request` + `GET /api/pair/poll`（一次性核销）+ 电脑端 `GET /api/pair/pending` & `POST /api/pair/decide` 顶部放行条，以及 `POST /api/pair/exchange-pin`（6 位数字短码每 10 分钟轮换、单 IP 60s 内最多 5 次输错限流 `429`、`secrets.compare_digest` 恒定时间比对）；同步将首页标头版本号改为动态读取当前运行版本。
 
 ## v0.15.0 手机完整全功能不阉割版 + 原生应用内 APK 安装 + 全通语音 + 零图标扫码 · 2026-12-26
 
@@ -85,5 +89,5 @@ python -m unittest discover -s tests -v
 node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
 ```
 
-- Android APK 随 `v0.15.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 15000`，内含 100% 完整工作台前端、原生应用内 APK 下载安装、原生语音与离线 Whisper、修复扫码相机、`ELARA-Omni-v0.15.0.apk`、`latest.json` 与 `SHA256SUMS`）。
+- Android APK 随 `v0.15.1` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 15001`，含 100% 完整工作台前端、一键请求放行/6 位短码配对、原生应用内 APK 下载安装、原生语音与离线 Whisper、修复扫码相机）。
 - 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。
