@@ -220,11 +220,60 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
     };
   }
 
-  // ── Sync Today/Tonight Tasks to Native Android Home-Screen Desktop Widget! ──
+  // ── Sync Today/Tonight Tasks to Native Android Home-Screen Desktop Widget & Lock-Screen Reminders! ──
+  function syncPlanReminderNative(it) {
+    if (!window.ElaraReminder?.scheduleReminderJson || !it?.id) return;
+    if (it.status === "done" || it.kind !== "task" || !it.due_date || !it.due_time) {
+      try {
+        window.ElaraReminder.cancelReminder(`${it.id}_pre`);
+        window.ElaraReminder.cancelReminder(`${it.id}_due`);
+      } catch {}
+      return;
+    }
+    const [y, mo, d] = String(it.due_date).split("-").map(Number);
+    const [hh, mm] = String(it.due_time).split(":").map(Number);
+    if (!y || !mo || !d || Number.isNaN(hh) || Number.isNaN(mm)) return;
+    const dueMs = new Date(y, mo - 1, d, hh, mm, 0, 0).getTime();
+    const now = Date.now();
+    try {
+      if (dueMs - 600000 > now + 15000) {
+        window.ElaraReminder.scheduleReminderJson(`${it.id}_pre`, dueMs - 600000, `⏰ 10分钟后 (${it.due_time})`, it.title);
+      }
+      if (dueMs > now + 15000) {
+        window.ElaraReminder.scheduleReminderJson(`${it.id}_due`, dueMs, `✦ 规划提醒 (${it.due_time})`, it.title);
+      }
+    } catch {}
+  }
+
+  async function consumeWidgetToggles() {
+    if (!window.ElaraWidget?.consumeToggledIdsJson) return false;
+    let ids = [];
+    try { ids = JSON.parse(window.ElaraWidget.consumeToggledIdsJson() || "[]"); } catch {}
+    if (!Array.isArray(ids) || !ids.length) return false;
+    let changed = false;
+    for (const id of ids) {
+      if (!id) continue;
+      try {
+        const r = await api("/api/plans/status", {
+          method: "POST",
+          body: JSON.stringify({ id: String(id), status: "done" }),
+        });
+        if (r && Array.isArray(r.plans)) { state.boot.plans = r.plans; changed = true; }
+      } catch {}
+    }
+    if (changed) {
+      renderAll();
+      syncToAndroidWidget();
+      toast(`已同步在桌面小组件完成的 ${ids.length} 项待办`, "ok");
+    }
+    return changed;
+  }
+
   function syncToAndroidWidget() {
-    if (!window.ElaraWidget?.syncTasksJson) return;
     const todayStr = fmtYmd(new Date());
     const all = (state.boot?.plans || []).map(decodePlan);
+    for (const it of all) syncPlanReminderNative(it);
+    if (!window.ElaraWidget?.syncTasksJson && !window.ElaraWidget?.syncTasksThemedJson) return;
     const activeTasks = all.filter((x) => x.kind === "task" && x.status !== "done");
     const prioritized = [
       ...activeTasks.filter((x) => x.bucket === "evening" || x.due_date === todayStr),
@@ -237,6 +286,7 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
       if (seen.has(it.id)) continue;
       seen.add(it.id);
       payload.push({
+        id: it.id,
         time: it.due_time || (it.bucket === "evening" ? "今晚" : (it.bucket === "today" ? "今天" : "")),
         title: it.title,
         bucket: it.bucket,
@@ -246,7 +296,39 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
     const cname = state.boot?.settings?.companion_name || "艾拉拉";
     const tonightCount = activeTasks.filter((x) => x.bucket === "evening").length;
     const head = tonightCount > 0 ? `✦ ${cname} · 今晚 ${tonightCount} 项` : `✦ ${cname} · 今日规划`;
-    try { window.ElaraWidget.syncTasksJson(JSON.stringify(payload), head); } catch {}
+    const isDark = (state.boot?.settings?.theme || "mist_blue") === "midnight";
+    try {
+      if (window.ElaraWidget.syncTasksThemedJson) {
+        window.ElaraWidget.syncTasksThemedJson(JSON.stringify(payload), head, isDark);
+      } else {
+        window.ElaraWidget.syncTasksJson(JSON.stringify(payload), head);
+      }
+    } catch {}
+  }
+
+  async function quickAddFromText(rawText) {
+    const clean = String(rawText || "").replace(/[#*`>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
+    if (!clean) return null;
+    const p = parseNaturalTask(clean);
+    const meta = {
+      kind: "task",
+      bucket: p?.bucket || "today",
+      due_date: p?.dueDate || fmtYmd(new Date()),
+      due_time: p?.dueTime || "",
+      date_label: p?.dateChip || "",
+      priority: p?.priority || "normal",
+      tags: p?.tags || [],
+    };
+    const r = await api("/api/plans", {
+      method: "POST",
+      body: JSON.stringify({ title: p?.cleanTitle || clean, notes: JSON.stringify(meta) }),
+    });
+    if (r && Array.isArray(r.plans)) state.boot.plans = r.plans;
+    window.__elaraPlaySound?.("check");
+    renderAll();
+    syncToAndroidWidget();
+    toast(meta.due_time ? `已导入规划（${meta.due_time}）并开启提醒` : "已导入今日规划", "ok");
+    return p;
   }
 
   function renderPreviewChips() {
@@ -668,8 +750,10 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
   });
 
   return {
-    show() { renderAll(); syncToAndroidWidget(); },
+    show() { consumeWidgetToggles(); renderAll(); syncToAndroidWidget(); },
     syncWidget: syncToAndroidWidget,
+    consumeWidgetToggles,
+    quickAddFromText,
     parseNaturalTask,
   };
 };

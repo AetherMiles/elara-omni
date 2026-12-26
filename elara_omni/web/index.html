@@ -11,7 +11,9 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.16.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.20.0" />
+  <link rel="stylesheet" href="/voice.css?v=24" />
+  <link rel="stylesheet" href="/planner.css?v=24" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
   <link rel="stylesheet" href="/lab.css?v=12" />
@@ -147,7 +149,7 @@
           <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
           <div class="st-sky">
             <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
-            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.16.0</small>
+            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.20.0</small>
             <h2>今天想和团队做什么？</h2>
             <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
             <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
@@ -212,9 +214,15 @@
 
         <div class="composer-dock">
           <div class="composer-card">
+            <div id="composer-attachments" class="composer-attachments hidden"></div>
+            <input id="chat-img-file" type="file" accept="image/*" multiple class="hidden" />
             <textarea id="composer-input" rows="1" placeholder="问我任何问题，或直接下达电脑操控 / 编程任务…"></textarea>
             <div class="composer-foot">
               <div class="composer-left-pills">
+                <button id="btn-chat-attach" type="button" class="foot-pill" title="拍照或上传图片识图">
+                  <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                  发图
+                </button>
                 <button id="btn-pick-engine" class="foot-pill">
                   <span id="chip-engine-lbl">ELARA Omni</span>
                 </button>
@@ -1657,6 +1665,7 @@
       <div id="voice-eq" class="voice-eq" aria-hidden="true"></div>
       <div id="voice-actions" class="voice-actions">
         <button type="button" id="btn-voice-cancel" class="voice-act-btn">取消</button>
+        <button type="button" id="btn-voice-handsfree" class="voice-act-btn" title="连续语音对话：播报完毕自动继续听你说话">🎙 连续对话</button>
         <button type="button" id="btn-voice-send" class="voice-act-btn primary">说完发送</button>
       </div>
     </div>
@@ -1666,14 +1675,14 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=23"></script>
+  <script src="/mobile_local_backend.js?v=24"></script>
   <script src="/command.js?v=17"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=23"></script>
-  <script src="/skydive.js?v=23"></script>
-  <script src="/features.js?v=23"></script>
-  <script src="/evolve.js?v=23"></script>
-  <script src="/app.js?v=23"></script>
+  <script src="/planner.js?v=24"></script>
+  <script src="/skydive.js?v=24"></script>
+  <script src="/features.js?v=24"></script>
+  <script src="/evolve.js?v=24"></script>
+  <script src="/app.js?v=24"></script>
 </body>
 </html>

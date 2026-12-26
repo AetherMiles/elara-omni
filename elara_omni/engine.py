@@ -481,6 +481,19 @@ class OmniEngine:
             self.account.sync_to_dsh_credentials(api_keys=channel.shared_env_vars())
         return extra_a
 
+    @staticmethod
+    def _clean_images(raw_images: list[str] | None) -> list[str]:
+        out: list[str] = []
+        for item in (raw_images or [])[:4]:
+            s = str(item or "").strip()
+            if not s:
+                continue
+            if s.startswith("data:image/") and "," in s:
+                s = s.split(",", 1)[1].strip()
+            if 64 <= len(s) <= 4_500_000:
+                out.append(s)
+        return out
+
     def send_message_async(
         self,
         conv_id: str,
@@ -489,10 +502,15 @@ class OmniEngine:
         agent_id: str | None = None,
         channel_id: str | None = None,
         attach_screen: bool = False,
+        images: list[str] | None = None,
     ) -> dict[str, Any]:
         conv = self.store.get_conversation(conv_id)
         if not conv:
             raise ValueError(f"对话不存在：{conv_id}")
+        clean_imgs = self._clean_images(images)
+        final_user_text = user_text.strip() or (
+            "请查看并分析我发送的图片内容。" if clean_imgs else ""
+        )
         s = self.settings.get()
         with self._lock:
             if conv_id in self._aborts:
@@ -501,14 +519,15 @@ class OmniEngine:
             self._aborts[conv_id] = abort_ev
         try:
             chosen_agent = agent_id or conv.get("agent_id") or s.default_agent or "elara"
-            if conv.get("title") in ("新对话", "") and user_text.strip():
+            if conv.get("title") in ("新对话", "") and final_user_text:
                 self.store.update_conversation(
-                    conv_id, title=user_text.strip()[:32], agent_id=chosen_agent
+                    conv_id, title=final_user_text[:32], agent_id=chosen_agent
                 )
             elif chosen_agent != conv.get("agent_id"):
                 self.store.update_conversation(conv_id, agent_id=chosen_agent)
 
-            user_msg = self.store.add_message(conv_id, "user", user_text.strip())
+            u_meta = {"image_count": len(clean_imgs)} if clean_imgs else {}
+            user_msg = self.store.add_message(conv_id, "user", final_user_text, meta=u_meta)
             self.store.update_conversation(conv_id, status="running", unread=0)
             self.bus.publish(
                 conv_id, {"type": "user_message", "conv_id": conv_id, "message": user_msg}
@@ -526,12 +545,13 @@ class OmniEngine:
                 target=self._run_conversation_worker,
                 args=(
                     conv_id,
-                    user_text.strip(),
+                    final_user_text,
                     chosen_agent,
                     ch,
                     workspace,
                     abort_ev,
                     attach_screen,
+                    clean_imgs,
                 ),
                 daemon=True,
             ).start()
@@ -551,6 +571,7 @@ class OmniEngine:
         workspace: str,
         abort_ev: threading.Event,
         attach_screen: bool = False,
+        images: list[str] | None = None,
     ) -> None:
         t_start = time.monotonic()
         run_id = f"run_{uuid.uuid4().hex[:8]}"
@@ -615,9 +636,15 @@ class OmniEngine:
                     task_id,
                     user_goal=user_text,
                     attach_screen=attach_screen,
+                    images=images,
                 )
 
             run_meta = self._telemetry.get(conv_id) or {}
+            mem_cands = (
+                self.evolution.extract_memory_candidates(user_text, final_text)
+                if not abort_ev.is_set() and not final_text.startswith("❌")
+                else []
+            )
             asst_msg = self.store.add_message(
                 conv_id,
                 "assistant",
@@ -632,6 +659,7 @@ class OmniEngine:
                     "prompt_tokens": int(run_meta.get("prompt_tokens") or 0),
                     "completion_tokens": int(run_meta.get("completion_tokens") or 0),
                     "cache_hit_tokens": int(run_meta.get("cache_hit_tokens") or 0),
+                    "memory_candidates": mem_cands,
                 },
             )
             if conv_id in self._telemetry:
@@ -735,6 +763,7 @@ class OmniEngine:
         *,
         user_goal: str = "",
         attach_screen: bool = False,
+        images: list[str] | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
         ch, extra_hdrs, eff_route = self.resolve_effective_channel(ch)
         if ch.kind != "ollama" and not ch.api_key.strip() and not extra_hdrs:
@@ -780,6 +809,11 @@ class OmniEngine:
                 )
                 if b64 and ch.supports_vision:
                     history[-1]["images"] = [b64]
+        if images and history and history[-1]["role"] == "user":
+            existing_imgs = list(history[-1].get("images") or [])
+            history[-1]["images"] = (existing_imgs + list(images))[:4]
+            if not ch.supports_vision:
+                ch = dataclasses.replace(ch, supports_vision=True)
         sys_prompt = self._build_general_system_prompt(workspace, ch, user_goal=user_goal)
         schemas = self.registry.schemas()
         policy_key = profile(ch, eff_route)

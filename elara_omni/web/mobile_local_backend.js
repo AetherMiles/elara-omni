@@ -4,14 +4,15 @@
 // while also supporting optional QR/LAN linkage for bidirectional file transfer & brain sync!
 (function () {
   const IS_STANDALONE =
-    (location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
-    !location.port &&
-    Boolean(window.ElaraSystemBars);
+    Boolean(globalThis.__ELARA_FORCE_STANDALONE__) ||
+    ((location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
+      !location.port &&
+      Boolean(window.ElaraSystemBars));
 
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.19.0";
+  const APP_VER = "0.20.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const DS_PLATFORM = "https://platform.deepseek.com";
@@ -30,12 +31,115 @@
     try { return JSON.parse(localStorage.getItem(`elara_sa_${k}`) || "null") ?? def; }
     catch { return def; }
   };
-  const save = (k, v) => localStorage.setItem(`elara_sa_${k}`, JSON.stringify(v));
+  const save = (k, v) => {
+    try { localStorage.setItem(`elara_sa_${k}`, JSON.stringify(v)); }
+    catch {}
+  };
   const nowIso = () => new Date().toISOString().slice(0, 19);
   const uid = (p) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
 
-  // ── 100% Non-Blocking CORS-Free Native HTTP Helpers (ZERO UI-thread freeze!) ──
+  // ── Sharded Off-localStorage Async Storage (Native ElaraStorage -> IndexedDB -> RAM) ──
+  const pendingStore = new Map();
+  window.__elaraStorageCb = (reqId, ok, data) => {
+    const entry = pendingStore.get(reqId);
+    if (!entry) return;
+    pendingStore.delete(reqId);
+    clearTimeout(entry.timer);
+    entry.resolve({ ok: Boolean(ok), data: String(data || "") });
+  };
+
+  let idbPromise = null;
+  function openIdb() {
+    if (idbPromise) return idbPromise;
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    idbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open("elara_omni_shards_v1", 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+    return idbPromise;
+  }
+
+  async function shardReadJson(key, fallback = null) {
+    if (window.ElaraStorage?.readJsonAsync) {
+      const res = await new Promise((resolve) => {
+        const reqId = uid("sr");
+        const timer = setTimeout(() => { pendingStore.delete(reqId); resolve({ ok: false, data: "" }); }, 6000);
+        pendingStore.set(reqId, { resolve, timer });
+        try { window.ElaraStorage.readJsonAsync(reqId, key); }
+        catch { clearTimeout(timer); pendingStore.delete(reqId); resolve({ ok: false, data: "" }); }
+      });
+      if (res.ok && res.data) {
+        try { return JSON.parse(res.data); } catch {}
+      }
+      return fallback;
+    }
+    const db = await openIdb();
+    if (!db) return fallback;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readonly");
+        const r = tx.objectStore("kv").get(key);
+        r.onsuccess = () => resolve(r.result ?? fallback);
+        r.onerror = () => resolve(fallback);
+      } catch { resolve(fallback); }
+    });
+  }
+
+  async function shardWriteJson(key, value) {
+    const serialized = JSON.stringify(value);
+    if (window.ElaraStorage?.writeJsonAsync) {
+      return new Promise((resolve) => {
+        const reqId = uid("sw");
+        const timer = setTimeout(() => { pendingStore.delete(reqId); resolve(false); }, 6000);
+        pendingStore.set(reqId, { resolve: (r) => resolve(Boolean(r.ok)), timer });
+        try { window.ElaraStorage.writeJsonAsync(reqId, key, serialized); }
+        catch { clearTimeout(timer); pendingStore.delete(reqId); resolve(false); }
+      });
+    }
+    const db = await openIdb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(value, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch { resolve(false); }
+    });
+  }
+
+  async function shardDelete(key) {
+    if (window.ElaraStorage?.deleteFileAsync) {
+      return new Promise((resolve) => {
+        const reqId = uid("sd");
+        const timer = setTimeout(() => { pendingStore.delete(reqId); resolve(false); }, 5000);
+        pendingStore.set(reqId, { resolve: (r) => resolve(Boolean(r.ok)), timer });
+        try { window.ElaraStorage.deleteFileAsync(reqId, key); }
+        catch { clearTimeout(timer); pendingStore.delete(reqId); resolve(false); }
+      });
+    }
+    const db = await openIdb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch { resolve(false); }
+    });
+  }
+
+  // ── 100% Non-Blocking CORS-Free Native HTTP & Line-by-Line SSE Stream Helpers ──
   const pendingNet = new Map();
+  const activeNativeStreams = new Map();
   window.__elaraNetCb = (reqId, rawJson) => {
     const entry = pendingNet.get(reqId);
     if (!entry) return;
@@ -44,6 +148,82 @@
     try { entry.resolve(JSON.parse(rawJson || "{}")); }
     catch { entry.resolve({ ok: false, status: 0, error: "JSON parse failed" }); }
   };
+  window.__elaraNetChunk = (reqId, line) => {
+    const st = activeNativeStreams.get(reqId);
+    if (!st) return;
+    try { st.onLine?.(String(line || "")); } catch {}
+  };
+  window.__elaraNetStreamEnd = (reqId, ok, status, errMsg) => {
+    const st = activeNativeStreams.get(reqId);
+    if (!st) return;
+    activeNativeStreams.delete(reqId);
+    clearTimeout(st.timer);
+    st.resolve({ ok: Boolean(ok), status: Number(status || 0), error: String(errMsg || "") });
+  };
+
+  function nativePostStreamAsync(url, headers = {}, bodyText = "", { signal, onLine } = {}) {
+    if (!window.ElaraNet?.httpPostStreamAsync) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const reqId = uid("ns");
+      const timer = setTimeout(() => {
+        activeNativeStreams.delete(reqId);
+        try { window.ElaraNet.cancelStream?.(reqId); } catch {}
+        resolve({ ok: false, status: 0, error: "stream timeout" });
+      }, 90000);
+      const onAbort = () => {
+        if (!activeNativeStreams.has(reqId)) return;
+        activeNativeStreams.delete(reqId);
+        clearTimeout(timer);
+        try { window.ElaraNet.cancelStream?.(reqId); } catch {}
+        resolve({ ok: false, status: 0, error: "aborted", aborted: true });
+      };
+      if (signal) {
+        if (signal.aborted) { clearTimeout(timer); resolve({ ok: false, status: 0, error: "aborted", aborted: true }); return; }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      activeNativeStreams.set(reqId, {
+        onLine,
+        timer,
+        resolve: (res) => {
+          signal?.removeEventListener?.("abort", onAbort);
+          resolve(res);
+        },
+      });
+      try { window.ElaraNet.httpPostStreamAsync(reqId, url, JSON.stringify(headers), bodyText); }
+      catch (e) {
+        activeNativeStreams.delete(reqId);
+        clearTimeout(timer);
+        signal?.removeEventListener?.("abort", onAbort);
+        resolve({ ok: false, status: 0, error: String(e) });
+      }
+    });
+  }
+
+  function parseSseDeltaLine(line, tcMap, { onText, onReason } = {}) {
+    const s = String(line || "").trim();
+    if (!s.startsWith("data:")) return "";
+    const payload = s.slice(5).trim();
+    if (!payload || payload === "[DONE]") return "";
+    try {
+      const chunk = JSON.parse(payload);
+      const delta = chunk.choices?.[0]?.delta || {};
+      if (delta.reasoning_content && onReason) onReason(delta.reasoning_content);
+      let added = "";
+      if (delta.content) {
+        added = delta.content;
+        if (onText) onText(delta.content);
+      }
+      for (const tc of (delta.tool_calls || [])) {
+        const idx = tc.index ?? 0;
+        if (!tcMap.has(idx)) tcMap.set(idx, { id: tc.id || uid("tc"), type: "function", function: { name: "", arguments: "" } });
+        const cur = tcMap.get(idx);
+        if (tc.id) cur.id = tc.id;
+        if (tc.function?.name) cur.function.name += tc.function.name;
+        if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+      }
+      return added;
+    } catch { return ""; }
+  }
 
   function nativeGetAsync(url, headers = {}) {
     if (window.ElaraNet?.httpGetAsync) {
@@ -359,6 +539,153 @@
 
   let conversations = load("convs", []);
   let messagesByConv = load("msgs", {});
+  const hydratedConvs = new Set(Object.keys(messagesByConv));
+
+  // Auto-migrate bloated legacy localStorage msgs into per-conversation off-localStorage shards!
+  (async function migrateShards() {
+    if (!window.ElaraStorage && typeof indexedDB === "undefined") return;
+    const legacy = localStorage.getItem("elara_sa_msgs");
+    if (legacy) {
+      try {
+        const parsed = JSON.parse(legacy);
+        if (parsed && typeof parsed === "object") {
+          let allOk = true;
+          for (const [cid, arr] of Object.entries(parsed)) {
+            if (Array.isArray(arr)) {
+              const ok = await shardWriteJson(`chat_${cid}`, arr);
+              if (!ok) allOk = false;
+            }
+          }
+          if (allOk) localStorage.removeItem("elara_sa_msgs");
+        }
+      } catch {}
+    }
+  })();
+
+  async function ensureConvMessages(cid) {
+    if (hydratedConvs.has(cid)) return messagesByConv[cid] || [];
+    hydratedConvs.add(cid);
+    const loaded = await shardReadJson(`chat_${cid}`, null);
+    if (Array.isArray(loaded)) messagesByConv[cid] = loaded;
+    else if (!messagesByConv[cid]) messagesByConv[cid] = [];
+    return messagesByConv[cid];
+  }
+
+  function persistConvMessages(cid) {
+    const arr = messagesByConv[cid] || [];
+    hydratedConvs.add(cid);
+    if (window.ElaraStorage || typeof indexedDB !== "undefined") {
+      shardWriteJson(`chat_${cid}`, arr).catch(() => {});
+    } else {
+      save("msgs", messagesByConv);
+    }
+  }
+
+  // ── Lock-Screen System Schedule Reminders via Native ElaraReminder ──
+  function schedulePlanReminders(plan) {
+    if (!window.ElaraReminder?.scheduleReminderJson || !plan?.id) return;
+    if (plan.status === "done") { cancelPlanReminders(plan.id); return; }
+    let meta = {};
+    try { if (String(plan.notes || "").startsWith("{")) meta = JSON.parse(plan.notes); } catch {}
+    if ((meta.kind || "task") !== "task" || !meta.due_date || !meta.due_time) return;
+    const [y, mo, d] = String(meta.due_date).split("-").map(Number);
+    const [hh, mm] = String(meta.due_time).split(":").map(Number);
+    if (!y || !mo || !d || Number.isNaN(hh) || Number.isNaN(mm)) return;
+    const dueMs = new Date(y, mo - 1, d, hh, mm, 0, 0).getTime();
+    const now = Date.now();
+    const preMs = dueMs - 10 * 60000;
+    try {
+      if (preMs > now + 15000) {
+        window.ElaraReminder.scheduleReminderJson(`${plan.id}_pre`, preMs, `⏰ 10分钟后 (${meta.due_time})`, plan.title || "即将开始");
+      }
+      if (dueMs > now + 15000) {
+        window.ElaraReminder.scheduleReminderJson(`${plan.id}_due`, dueMs, `✦ 规划提醒 (${meta.due_time})`, plan.title || "时间到了");
+      }
+    } catch {}
+  }
+
+  function cancelPlanReminders(planId) {
+    if (!window.ElaraReminder?.cancelReminder || !planId) return;
+    try {
+      window.ElaraReminder.cancelReminder(`${planId}_pre`);
+      window.ElaraReminder.cancelReminder(`${planId}_due`);
+    } catch {}
+  }
+
+  // ── Mem0-Style Automatic Memory Candidate Extractor + Conflict Detection ──
+  function extractMemKeywords(txt) {
+    const m = String(txt || "").match(/[A-Za-z0-9_.-]{2,}|[\u4e00-\u9fff]{2,4}/g) || [];
+    const seen = [];
+    for (const t of m) {
+      const low = t.toLowerCase();
+      if (!seen.includes(low)) seen.push(low);
+      if (seen.length >= 8) break;
+    }
+    return seen;
+  }
+
+  function extractMemoryCandidates(userText, existingMem) {
+    const raw = String(userText || "").trim();
+    if (raw.length < 6 || raw.length > 500) return [];
+    const low = raw.toLowerCase();
+    if (["sk-", "password", "密码", "token", "密钥", "验证码", "银行卡"].some((w) => low.includes(w))) return [];
+    const pats = [
+      /(?:请记住|记住一下|记住|帮我记住)[：:，,\s]*(.{4,90})/g,
+      /(?:以后|今后|下次)[^\n。！？]{0,12}(?:请|帮我|都|默认|优先)(.{4,80})/g,
+      /我(?:平时|一般|比较|通常)?(?:习惯|喜欢|偏好|常用|更喜欢|希望你叫我|叫)(.{3,70})/g,
+      /(?:别再|不要再|不要给我)(.{4,70})/g,
+    ];
+    const facts = [];
+    for (const pat of pats) {
+      let m;
+      while ((m = pat.exec(raw)) !== null) {
+        const clause = m[0].replace(/^[：:，,\s]+|[ 。，,;；!！?？]+$/g, "").split(/[。！？\n]/)[0].trim();
+        if (clause.length >= 6 && clause.length <= 96 && !facts.some((prev) => clause.includes(prev) || prev.includes(clause))) {
+          facts.push(clause);
+        }
+        if (facts.length >= 2) break;
+      }
+      if (facts.length >= 2) break;
+    }
+    if (!facts.length) return [];
+    const exLines = String(existingMem || "").split(/\r?\n/).map((l) => l.replace(/^[-•*\s]+/, "").trim()).filter((l) => l && !l.startsWith("#"));
+    const out = [];
+    for (const fact of facts) {
+      const fl = fact.toLowerCase();
+      if (exLines.some((ex) => fl.includes(ex.toLowerCase()) || ex.toLowerCase().includes(fl))) continue;
+      const fkws = new Set(extractMemKeywords(fact));
+      let conflict = "";
+      let bestOv = 0;
+      for (const ex of exLines) {
+        const ov = extractMemKeywords(ex).filter((k) => fkws.has(k)).length;
+        if (ov >= 2 && ov > bestOv) { bestOv = ov; conflict = ex; }
+      }
+      out.push({ fact, mode: conflict ? "replace" : "add", replaces: conflict });
+    }
+    return out;
+  }
+
+  function applyMemoryCandidateLocal(fact, mode = "add", replaces = "") {
+    const clean = String(fact || "").trim().replace(/^[-•*\s]+/, "");
+    if (!clean) return memoryText;
+    const lines = memoryText ? memoryText.split(/\r?\n/) : ["# ELARA 长期记忆（可随时编辑，所有会话自动共享）"];
+    let replaced = false;
+    if (mode === "replace" && replaces) {
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].replace(/^[-•*\s]+/, "").trim() === replaces.trim()) {
+          lines[i] = `- ${clean}`;
+          replaced = true;
+          break;
+        }
+      }
+    }
+    if (!replaced && !lines.some((l) => l.replace(/^[-•*\s]+/, "").trim() === clean)) {
+      lines.push(`- ${clean}`);
+    }
+    memoryText = lines.join("\n").slice(-8000);
+    save("memory", memoryText);
+    return memoryText;
+  }
   let plans = load("plans", []);
   let schedules = load("schedules", []);
   let skills = load("skills", [
@@ -829,6 +1156,30 @@
     return `未知工具：${name}`;
   }
 
+  function buildWireWithImages(msgs, isAnthropic = false) {
+    return msgs.map((m) => {
+      const imgs = Array.isArray(m.images) ? m.images.filter(Boolean).slice(0, 4) : [];
+      if (m.role !== "user" || !imgs.length) return m;
+      const txt = String(m.content || "");
+      if (isAnthropic) {
+        return {
+          role: "user",
+          content: [
+            { type: "text", text: txt },
+            ...imgs.map((b64) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b64 } })),
+          ],
+        };
+      }
+      return {
+        role: "user",
+        content: [
+          { type: "text", text: txt },
+          ...imgs.map((b64) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}`, detail: "high" } })),
+        ],
+      };
+    });
+  }
+
   async function callLlmOnce(ch, msgs, { tools, signal, onText, onReason } = {}) {
     const route = settings.billing_route || "deepseek_account";
     const accTok = String(dsAccount.token || "").trim();
@@ -843,10 +1194,33 @@
     }
     if (useOauth) {
       const url = `${DS_API}/v1/chat/completions`;
-      const modelId = /deepseek/i.test(ch.model || "") ? ch.model : "deepseek-flash";
-      const body = { model: modelId, messages: msgs, temperature: 0.45, stream: false };
-      if (tools && tools.length) body.tools = tools;
+      const hasImgs = msgs.some((m) => Array.isArray(m.images) && m.images.length);
+      const modelId = hasImgs ? "deepseek-flash" : (/deepseek/i.test(ch.model || "") ? ch.model : "deepseek-flash");
+      const wireMsgs = buildWireWithImages(msgs, false);
       const hdrs = Object.assign({ "x-dsh-auth-token": accTok }, DS_CLIENT_HDRS);
+      if (onText && window.ElaraNet?.httpPostStreamAsync) {
+        const body = { model: modelId, messages: wireMsgs, temperature: 0.45, stream: true };
+        if (tools && tools.length) body.tools = tools;
+        let fullText = "";
+        const tcMap = new Map();
+        const sr = await nativePostStreamAsync(url, hdrs, JSON.stringify(body), {
+          signal,
+          onLine: (ln) => { fullText += parseSseDeltaLine(ln, tcMap, { onText, onReason }); },
+        });
+        if (sr?.aborted) throw new Error("aborted");
+        if (sr && sr.ok) return { content: fullText, tool_calls: Array.from(tcMap.values()) };
+        if (sr?.status === 401) {
+          dsAccount.token = ""; save("ds_account", dsAccount);
+          throw new Error("DeepSeek 账号登录已过期，请在设置中重新一键登录。");
+        }
+        if (sr && !sr.ok && sr.status >= 400) {
+          let em = sr.error || `HTTP ${sr.status}`;
+          try { const d = JSON.parse(sr.error || "{}"); em = d.error?.message || em; } catch {}
+          throw new Error(em);
+        }
+      }
+      const body = { model: modelId, messages: wireMsgs, temperature: 0.45, stream: false };
+      if (tools && tools.length) body.tools = tools;
       const nr = await nativePostAsync(url, hdrs, JSON.stringify(body));
       if (!nr) throw new Error("原生网络桥不可用，请更新至最新 Android APK");
       let d = {};
@@ -866,7 +1240,10 @@
     if (ch.kind === "anthropic") {
       const url = `${(ch.base_url || "https://api.anthropic.com").replace(/\/+$/, "")}/v1/messages`;
       const sys = msgs.find((m) => m.role === "system")?.content || "";
-      const rest = msgs.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") }));
+      const rest = buildWireWithImages(msgs.filter((m) => m.role !== "system"), true).map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: Array.isArray(m.content) ? m.content : String(m.content || ""),
+      }));
       const hdrs = { "x-api-key": key, "anthropic-version": "2023-06-01" };
       const bodyStr = JSON.stringify({ model: ch.model || "claude-sonnet-4-20250514", max_tokens: 2048, system: sys, messages: rest });
       let d;
@@ -884,7 +1261,8 @@
       return { content: txt, tool_calls: [] };
     }
     const url = `${(ch.base_url || "https://api.deepseek.com/v1").replace(/\/+$/, "")}/chat/completions`;
-    const body = { model: ch.model || "deepseek-chat", messages: msgs, temperature: 0.45, stream: Boolean(onText) };
+    const wireMsgs = buildWireWithImages(msgs, false);
+    const body = { model: ch.model || "deepseek-chat", messages: wireMsgs, temperature: 0.45, stream: Boolean(onText) };
     if (tools && tools.length) body.tools = tools;
     try {
       const resp = await realFetch(url, {
@@ -914,31 +1292,22 @@
         buf += dec.decode(value, { stream: true });
         const lines = buf.split("\n");
         buf = lines.pop() || "";
-        for (const ln of lines) {
-          const s = ln.trim();
-          if (!s.startsWith("data:")) continue;
-          const payload = s.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const chunk = JSON.parse(payload);
-            const delta = chunk.choices?.[0]?.delta || {};
-            if (delta.reasoning_content && onReason) onReason(delta.reasoning_content);
-            if (delta.content) { fullText += delta.content; onText(delta.content); }
-            for (const tc of (delta.tool_calls || [])) {
-              const idx = tc.index ?? 0;
-              if (!tcMap.has(idx)) tcMap.set(idx, { id: tc.id || uid("tc"), type: "function", function: { name: "", arguments: "" } });
-              const cur = tcMap.get(idx);
-              if (tc.id) cur.id = tc.id;
-              if (tc.function?.name) cur.function.name += tc.function.name;
-              if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
-            }
-          } catch {}
-        }
+        for (const ln of lines) fullText += parseSseDeltaLine(ln, tcMap, { onText, onReason });
       }
       return { content: fullText, tool_calls: Array.from(tcMap.values()) };
     } catch (fetchErr) {
-      // Automatic non-blocking CORS-free fallback via Android native ElaraNet!
+      // Automatic non-blocking CORS-free STREAMING fallback via Android native ElaraNet!
       if (signal?.aborted) throw fetchErr;
+      if (onText && window.ElaraNet?.httpPostStreamAsync) {
+        let fullText = "";
+        const tcMap = new Map();
+        const sr = await nativePostStreamAsync(url, { Authorization: `Bearer ${key}` }, JSON.stringify(body), {
+          signal,
+          onLine: (ln) => { fullText += parseSseDeltaLine(ln, tcMap, { onText, onReason }); },
+        });
+        if (sr?.aborted) throw fetchErr;
+        if (sr && sr.ok) return { content: fullText, tool_calls: Array.from(tcMap.values()) };
+      }
       body.stream = false;
       const nr = await nativePostAsync(url, { Authorization: `Bearer ${key}` }, JSON.stringify(body));
       if (!nr) throw fetchErr;
@@ -951,15 +1320,24 @@
     }
   }
 
-  async function runStandaloneChat(convId, userText) {
+  async function runStandaloneChat(convId, userText, rawImages = []) {
     const conv = conversations.find((c) => c.id === convId);
     if (!conv) return;
-    if (conv.title === "新对话" && userText) conv.title = userText.slice(0, 26);
+    const cleanImgs = (Array.isArray(rawImages) ? rawImages : [])
+      .slice(0, 4)
+      .map((s) => String(s || "").replace(/^data:image\/[^;]+;base64,/i, "").trim())
+      .filter((s) => s.length >= 64);
+    const effectiveText = String(userText || "").trim() || (cleanImgs.length ? "请查看并分析我发送的图片内容。" : "");
+    if (conv.title === "新对话" && effectiveText) conv.title = effectiveText.slice(0, 26);
     conv.status = "running";
     conv.updated_at = nowIso();
-    const list = messagesByConv[convId] || (messagesByConv[convId] = []);
-    list.push({ id: uid("m"), role: "user", content: userText, steps: [], created_at: nowIso() });
-    save("convs", conversations); save("msgs", messagesByConv);
+    const list = await ensureConvMessages(convId);
+    list.push({
+      id: uid("m"), role: "user", content: effectiveText, steps: [],
+      meta: cleanImgs.length ? { image_count: cleanImgs.length } : {},
+      created_at: nowIso(),
+    });
+    save("convs", conversations); persistConvMessages(convId);
 
     const ctrl = new AbortController();
     runningAborts.set(convId, ctrl);
@@ -975,12 +1353,17 @@
     const ucall = settings.user_callname ? `，用户希望你称呼 TA 为「${settings.user_callname}」` : "";
     const activePl = plans.filter((p) => p.status !== "done").slice(0, 6).map((p) => `- ${p.title}`).join("\n");
     const planCtx = activePl ? `\n用户当前规划与待办：\n${activePl}` : "";
+    const historySlice = list.slice(-14).map((m, idx, arr) => ({
+      role: m.role,
+      content: m.content,
+      images: (idx === arr.length - 1 && m.role === "user" && cleanImgs.length) ? cleanImgs : undefined,
+    }));
     const wire = [
       {
         role: "system",
-        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 个人智能体（专属名字「${cname}」${ucall}，不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅温暖简洁作答。${planNote}${planCtx}${lessonNote}${memNote}`,
+        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 个人智能体（专属名字「${cname}」${ucall}，不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：识图分析(直接读取用户上传的照片/截图)、联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅温暖简洁作答。${planNote}${planCtx}${lessonNote}${memNote}`,
       },
-      ...list.slice(-14).map((m) => ({ role: m.role, content: m.content })),
+      ...historySlice,
     ];
 
     const maxTurns = Math.max(4, Math.min(200, Number(settings.max_tool_steps || 24)));
@@ -1028,20 +1411,21 @@
         finalContent = `❌ 已达当前执行步数上限（${maxTurns} 步），请核对已完成步骤；可在「设置 → 最大执行步数」或点击下方「⚡ 调高步数并继续」。`;
       }
       evoXp += 10; save("xp", evoXp);
+      const memCands = !finalContent.startsWith("❌") ? extractMemoryCandidates(effectiveText, memoryText) : [];
       const msg = {
         id: uid("m"), role: "assistant", content: finalContent, steps,
-        meta: { elapsed_ms: Date.now() - t0, goal: userText.slice(0, 200) }, created_at: nowIso(),
+        meta: { elapsed_ms: Date.now() - t0, goal: effectiveText.slice(0, 200), memory_candidates: memCands }, created_at: nowIso(),
       };
       list.push(msg);
       conv.status = "idle"; conv.updated_at = nowIso();
-      save("convs", conversations); save("msgs", messagesByConv);
+      save("convs", conversations); persistConvMessages(convId);
       emitSse(convId, { type: "done", conv_id: convId, message: msg });
     } catch (err) {
       const errTxt = ctrl.signal.aborted ? "已中止本次对话。" : `❌ ${err.message || err}`;
-      const msg = { id: uid("m"), role: "assistant", content: errTxt, steps, meta: { goal: userText.slice(0, 200) }, created_at: nowIso() };
+      const msg = { id: uid("m"), role: "assistant", content: errTxt, steps, meta: { goal: effectiveText.slice(0, 200) }, created_at: nowIso() };
       list.push(msg);
       conv.status = "idle"; conv.updated_at = nowIso();
-      save("convs", conversations); save("msgs", messagesByConv);
+      save("convs", conversations); persistConvMessages(convId);
       emitSse(convId, { type: "error", conv_id: convId, message: msg });
     } finally {
       runningAborts.delete(convId);
@@ -1102,27 +1486,29 @@
     sc.run_count = (sc.run_count || 0) + 1;
     sc.last_run_at = nowIso();
     sc._last_ts = Date.now();
-    save("convs", conversations); save("msgs", messagesByConv); save("schedules", schedules);
+    save("convs", conversations); persistConvMessages(conv.id); save("schedules", schedules);
     try { window.ElaraDevice?.sendNotificationJson?.(`⏰ ${sc.name || "定时任务已触发"}`, String(sc.prompt || "").slice(0, 80)); } catch {}
     runStandaloneChat(conv.id, sc.prompt);
   }
-  setInterval(() => {
-    const now = new Date();
-    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const today = now.toISOString().slice(0, 10);
-    for (const sc of schedules) {
-      if (!sc.enabled || !sc.prompt) continue;
-      if (sc.kind === "daily") {
-        if (sc.time_hhmm === hhmm && sc._last_day !== today) {
-          sc._last_day = today;
-          triggerSchedule(sc);
+  if (!globalThis.__ELARA_FORCE_STANDALONE__) {
+    setInterval(() => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const today = now.toISOString().slice(0, 10);
+      for (const sc of schedules) {
+        if (!sc.enabled || !sc.prompt) continue;
+        if (sc.kind === "daily") {
+          if (sc.time_hhmm === hhmm && sc._last_day !== today) {
+            sc._last_day = today;
+            triggerSchedule(sc);
+          }
+        } else {
+          const iv = Math.max(1, Number(sc.interval_minutes || 60)) * 60000;
+          if (Date.now() - Number(sc._last_ts || 0) >= iv) triggerSchedule(sc);
         }
-      } else {
-        const iv = Math.max(1, Number(sc.interval_minutes || 60)) * 60000;
-        if (Date.now() - Number(sc._last_ts || 0) >= iv) triggerSchedule(sc);
       }
-    }
-  }, 45000);
+    }, 45000);
+  }
 
   function jsonResp(obj, status = 200) {
     return new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
@@ -1291,27 +1677,28 @@
     if (path === "/api/conversations" && method === "POST") {
       const conv = { id: uid("c"), title: body.title || "新对话", agent_id: body.agent_id || "elara", status: "idle", unread: 0, workspace: "Android 沙箱", created_at: nowIso(), updated_at: nowIso() };
       conversations.unshift(conv); messagesByConv[conv.id] = [];
-      save("convs", conversations); save("msgs", messagesByConv);
+      save("convs", conversations); persistConvMessages(conv.id);
       return jsonResp({ conversation: conv });
     }
     if (path.startsWith("/api/conversations/") && method === "DELETE") {
       const cid = path.split("/")[3];
       conversations = conversations.filter((c) => c.id !== cid);
-      delete messagesByConv[cid];
-      save("convs", conversations); save("msgs", messagesByConv);
+      delete messagesByConv[cid]; hydratedConvs.delete(cid);
+      save("convs", conversations); shardDelete(`chat_${cid}`).catch(() => {});
       return jsonResp({ ok: true });
     }
     if (path.startsWith("/api/conversations/") && path.endsWith("/messages") && method === "GET") {
       const cid = path.split("/")[3];
       const conv = conversations.find((c) => c.id === cid) || null;
-      const msgs = messagesByConv[cid] || [];
+      const msgs = await ensureConvMessages(cid);
       return jsonResp({
         conversation: conv, messages: msgs, artifacts: [], pending_approvals: [],
         telemetry: { rounds: Math.floor(msgs.length / 2), elapsed_s: 0, steps: 0, modified_files: 0, tokens_per_sec: 0, context_used: 0, context_max: 128000, context_pct: 1, total_tokens: 0, cache_hit_pct: 0 },
       });
     }
     if (path.startsWith("/api/conversations/") && (path.endsWith("/send") || path.endsWith("/messages")) && method === "POST") {
-      setTimeout(() => runStandaloneChat(path.split("/")[3], String(body.content || "")), 10);
+      const imgs = Array.isArray(body.images) ? body.images : [];
+      setTimeout(() => runStandaloneChat(path.split("/")[3], String(body.content || ""), imgs), 10);
       return jsonResp({ ok: true });
     }
     if (path.startsWith("/api/conversations/") && path.endsWith("/stop")) {
@@ -1486,6 +1873,11 @@
       skills.unshift(sk); evoXp += 45; save("skills", skills); save("xp", evoXp);
       return jsonResp({ ok: true, skill: sk, skills, evolution: evoStats() });
     }
+    if (path === "/api/evolution/memory-apply" && method === "POST") {
+      const saved = applyMemoryCandidateLocal(String(body.fact || ""), String(body.mode || "add"), String(body.replaces || ""));
+      evoXp += 15; save("xp", evoXp);
+      return jsonResp({ ok: true, memory: saved, evolution: evoStats() });
+    }
     if (path === "/api/evolution/reflect" && method === "POST") {
       const ls = { id: uid("ls"), lesson: String(body.feedback || body.lesson || "").trim(), goal: String(body.goal || "对话纠偏"), created_at: nowIso() };
       if (ls.lesson) { lessons.unshift(ls); evoXp += 15; save("lessons", lessons); save("xp", evoXp); }
@@ -1511,13 +1903,21 @@
       return jsonResp({ lessons, evolution: evoStats() });
     }
     if (path === "/api/plans" && method === "POST") {
-      plans.unshift({ id: uid("p"), title: body.title || "", status: "todo", notes: String(body.notes || ""), created_at: nowIso(), updated_at: nowIso() });
+      const np = { id: uid("p"), title: body.title || "", status: "todo", notes: String(body.notes || ""), created_at: nowIso(), updated_at: nowIso() };
+      plans.unshift(np);
       save("plans", plans);
+      schedulePlanReminders(np);
+      silentAutoSyncToPc();
       return jsonResp({ plans });
     }
     if (path === "/api/plans/status" && method === "POST") {
-      const p = plans.find((x) => x.id === body.id); if (p) { p.status = body.status || "done"; p.updated_at = nowIso(); }
+      const p = plans.find((x) => x.id === body.id);
+      if (p) {
+        p.status = body.status || "done"; p.updated_at = nowIso();
+        if (p.status === "done") cancelPlanReminders(p.id); else schedulePlanReminders(p);
+      }
       save("plans", plans);
+      silentAutoSyncToPc();
       return jsonResp({ plans });
     }
     if (path === "/api/plans/update" && method === "POST") {
@@ -1528,6 +1928,8 @@
         if ("notes" in body) p.notes = String(body.notes);
         p.updated_at = nowIso();
         save("plans", plans);
+        schedulePlanReminders(p);
+        silentAutoSyncToPc();
       }
       return jsonResp({ ok: true, plans });
     }
@@ -1556,7 +1958,10 @@
       return jsonResp({ ok: true, rolled, plans });
     }
     if (path.startsWith("/api/plans/") && method === "DELETE") {
-      plans = plans.filter((x) => x.id !== path.split("/")[3]); save("plans", plans);
+      const pid = path.split("/")[3];
+      cancelPlanReminders(pid);
+      plans = plans.filter((x) => x.id !== pid); save("plans", plans);
+      silentAutoSyncToPc();
       return jsonResp({ plans });
     }
     if (path === "/api/dsh/status") return jsonResp({ dsh_bridge: { daemon_running: false, installed: false }, schedules });
@@ -1692,5 +2097,35 @@
       return new Response(null, { status: 204 });
     }
     return jsonResp({ ok: false, error: "当前为手机独立模式，如需使用本机 Windows 专属能力请点左下角「手机独立版」扫码联动电脑。" }, 200);
+  };
+
+  // ── Silent Background Cross-Device Auto-Sync (Phone <-> Paired PC Brain & Plans) ──
+  let lastAutoSyncAt = 0;
+  function silentAutoSyncToPc() {
+    if (globalThis.__ELARA_FORCE_STANDALONE__) return;
+    const pc = savedPcHost();
+    if (!pc?.origin) return;
+    if (Date.now() - lastAutoSyncAt < 12000) return;
+    lastAutoSyncAt = Date.now();
+    proxyToPairedPc("/api/transfer/sync-brain", "POST", { memory: memoryText, skills, lessons, plans })
+      .then(() => { try { window.__elaraPlansSynced?.(plans); } catch {} })
+      .catch(() => {});
+  }
+  if (!globalThis.__ELARA_FORCE_STANDALONE__) {
+    setTimeout(silentAutoSyncToPc, 6500);
+    setInterval(silentAutoSyncToPc, 300000);
+  }
+
+  // Expose pure test helpers for automated Node unit testing (`tests/test_frontend_logic.mjs`)
+  globalThis.__ELARA_SA_TEST__ = {
+    parseSseDeltaLine,
+    extractMemoryCandidates,
+    applyMemoryCandidateLocal,
+    buildWireWithImages,
+    schedulePlanReminders,
+    cancelPlanReminders,
+    ensureConvMessages,
+    persistConvMessages,
+    getState: () => ({ conversations, messagesByConv, plans, memoryText, settings, evoXp }),
   };
 })();

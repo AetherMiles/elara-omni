@@ -9,6 +9,9 @@
     selectedAgentId: "elara",
     selectedChannelId: "",
     attachScreen: false,
+    pendingImages: [],
+    voiceHandsFree: false,
+    _voiceAwaitingSpeakEnd: false,
     hiveMode: "divide",
     messages: [],
     artifacts: [],
@@ -549,6 +552,7 @@
     try {
       window.ElaraSystemBars?.setDarkTheme?.(isDark);
     } catch {}
+    try { companionPlanner?.syncWidget?.(); } catch {}
   }
 
   async function applyFullscreenMode(enabled, { silent = false } = {}) {
@@ -663,6 +667,7 @@
       }
     }
     setView(state.view);
+    companionPlanner?.consumeWidgetToggles?.();
     companionPlanner?.syncWidget?.();
     if (state.view === "chat" && !state.activeConvId && state.boot.conversations.length) {
       await selectConversation(state.boot.conversations[0].id);
@@ -899,7 +904,8 @@
       }
       let bubble = "";
       if (m.role === "user") {
-        bubble = `<div class="msg-bubble">${esc(m.content)}</div>`;
+        const imgTag = m.meta?.image_count ? `<div class="msg-img-tag">🖼 已附 ${Number(m.meta.image_count)} 张图片识图</div>` : "";
+        bubble = `<div class="msg-bubble">${imgTag}${esc(m.content)}</div>`;
       } else if (isErrorContent(m.content)) {
         const isStepLimit = m.content.includes("轮次上限") || m.content.includes("步数上限");
         const isAuthErr = (
@@ -927,16 +933,33 @@
       } else {
         bubble = `<div class="msg-bubble">${renderMdCached(m)}</div>`;
       }
+      const hasScheduleHint = m.role === "assistant" && /(今天|明天|今晚|明晚|后天|周[一二三四五六日天]|\d{1,2}\s*[:：]\s*\d{2}|\d{1,2}\s*点)/.test(String(m.content || ""));
+      const memCands = (m.role === "assistant" && Array.isArray(m.meta?.memory_candidates))
+        ? m.meta.memory_candidates.filter((c) => c && c.fact && !c._dismissed)
+        : [];
+      const memHtml = memCands.length
+        ? `<div class="mem-cand-stack">${memCands.map((c, ci) => `
+            <div class="mem-cand-pill ${c._saved ? "saved" : ""}">
+              <span class="mem-cand-txt">✨ ${c.mode === "replace" ? "更新记忆" : "发现新记忆"}：<b>${esc(c.fact)}</b>${c.replaces ? ` <small>（替换：${esc(c.replaces.slice(0, 28))}）</small>` : ""}</span>
+              ${c._saved
+                ? '<span class="mem-cand-done">✓ 已记住</span>'
+                : `<div class="mem-cand-btns">
+                     <button type="button" class="mem-cand-btn primary" data-mem-save="${idx}:${ci}">${c.mode === "replace" ? "✓ 替换" : "✓ 记住"}</button>
+                     <button type="button" class="mem-cand-btn" data-mem-skip="${idx}:${ci}">忽略</button>
+                   </div>`}
+            </div>`).join("")}</div>`
+        : "";
       const tools = m.role === "assistant"
         ? `<div class="msg-tools">
             <button class="msg-tool-btn" data-copy-msg="${idx}"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>复制</button>
             <button class="msg-tool-btn" data-retry-msg="${idx}"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>重试</button>
             <button class="msg-tool-btn" data-speak-msg="${idx}"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>朗读</button>
+            ${hasScheduleHint ? `<button class="msg-tool-btn" data-to-plan="${idx}"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>存为规划</button>` : ""}
             <button class="msg-tool-btn" data-evo-skill="${idx}"><svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>进化技能</button>
             <button class="msg-tool-btn" data-evo-reflect="${idx}"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>纠偏</button>
           </div>`
         : "";
-      html += `<div class="msg ${m.role}">${reasonHtml}${proc}${bubble}${tools}</div>`;
+      html += `<div class="msg ${m.role}">${reasonHtml}${proc}${bubble}${memHtml}${tools}</div>`;
     }
     list.innerHTML = html;
     enhanceCodeBlocks(list);
@@ -985,6 +1008,44 @@
     });
     list.querySelectorAll("[data-speak-msg]").forEach((b) => {
       b.onclick = () => speakText(state.messages[Number(b.dataset.speakMsg)]?.content || "");
+    });
+    list.querySelectorAll("[data-to-plan]").forEach((b) => {
+      b.onclick = () => {
+        const m = state.messages[Number(b.dataset.toPlan)];
+        const snippet = String(m?.content || "").split(/\r?\n/).find((ln) => /(今天|明天|今晚|明晚|\d{1,2}[:：]\d{2})/.test(ln)) || String(m?.content || "");
+        companionPlanner?.quickAddFromText?.(snippet);
+      };
+    });
+    list.querySelectorAll("[data-mem-save]").forEach((b) => {
+      b.onclick = async () => {
+        const [mi, ci] = String(b.dataset.memSave || "").split(":").map(Number);
+        const cand = state.messages[mi]?.meta?.memory_candidates?.[ci];
+        if (!cand) return;
+        const r = await api("/api/evolution/memory-apply", {
+          method: "POST",
+          body: JSON.stringify({ fact: cand.fact, mode: cand.mode, replaces: cand.replaces || "" }),
+        });
+        if (r?.ok) {
+          cand._saved = true;
+          if (state.boot) {
+            state.boot.memory = r.memory;
+            if (r.evolution) {
+              state.boot.evolution = r.evolution;
+              $("evo-badge").textContent = `Lv.${r.evolution.level} ${r.evolution.rank} · ${r.evolution.xp} XP`;
+            }
+          }
+          window.__elaraPlaySound?.("check");
+          renderCommittedMessages();
+          toast(cand.mode === "replace" ? "已更新长期记忆（+15 XP）" : "已存入长期记忆（+15 XP）", "ok");
+        }
+      };
+    });
+    list.querySelectorAll("[data-mem-skip]").forEach((b) => {
+      b.onclick = () => {
+        const [mi, ci] = String(b.dataset.memSkip || "").split(":").map(Number);
+        const cand = state.messages[mi]?.meta?.memory_candidates?.[ci];
+        if (cand) { cand._dismissed = true; renderCommittedMessages(); }
+      };
     });
     list.querySelectorAll("[data-evo-skill]").forEach((b) => {
       b.onclick = async () => {
@@ -1082,6 +1143,9 @@
           const rb = $("sky-reply-box");
           rb.classList.remove("hidden"); rb.innerHTML = renderMd(doneMsg.content);
         }
+        if (doneMsg && doneMsg.content && state.voiceHandsFree) {
+          skydive?.onAssistantReplyForVoice?.(doneMsg.content);
+        }
         selectConversation(state.activeConvId, false);
         refreshConversations();
       }
@@ -1143,11 +1207,87 @@
     state.pendingApprovals = []; renderApprovals();
   }
 
+  function renderPendingImages() {
+    const box = $("composer-attachments");
+    if (!box) return;
+    if (!state.pendingImages.length) {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+    box.classList.remove("hidden");
+    box.innerHTML = state.pendingImages.map((img, i) => `
+      <div class="att-chip">
+        <img src="${img.previewUrl}" alt="图片" />
+        <button type="button" class="att-rm" data-rm-img="${i}" title="移除">×</button>
+      </div>`).join("");
+    box.querySelectorAll("[data-rm-img]").forEach((b) => {
+      b.onclick = () => {
+        state.pendingImages.splice(Number(b.dataset.rmImg), 1);
+        renderPendingImages();
+      };
+    });
+  }
+
+  function compressImageFile(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onerror = () => resolve(null);
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve(null);
+        img.onload = () => {
+          const maxDim = 1280;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const sc = maxDim / Math.max(w, h);
+            w = Math.max(1, Math.round(w * sc));
+            h = Math.max(1, Math.round(h * sc));
+          }
+          const cv = document.createElement("canvas");
+          cv.width = w; cv.height = h;
+          const ctx = cv.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = cv.toDataURL("image/jpeg", 0.82);
+          const b64 = dataUrl.split(",")[1] || "";
+          resolve(b64 ? { b64, previewUrl: dataUrl } : null);
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addImageFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && /^image\//i.test(f.type || ""));
+    for (const f of files) {
+      if (state.pendingImages.length >= 4) { toast("单次最多上传 4 张图片", "info"); break; }
+      const item = await compressImageFile(f);
+      if (item) state.pendingImages.push(item);
+    }
+    renderPendingImages();
+  }
+
+  $("btn-chat-attach")?.addEventListener("click", () => $("chat-img-file")?.click());
+  $("chat-img-file")?.addEventListener("change", async (e) => {
+    await addImageFiles(e.target.files);
+    e.target.value = "";
+  });
+  $("composer-input")?.addEventListener("paste", (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgs = items.filter((it) => it.kind === "file" && /^image\//i.test(it.type)).map((it) => it.getAsFile()).filter(Boolean);
+    if (imgs.length) addImageFiles(imgs);
+  });
+
   async function sendPrompt(text, opts = {}) {
     const inp = $("composer-input");
-    const content = (text || inp.value).trim();
-    if (!content) return;
+    const rawImages = state.pendingImages.map((x) => x.b64);
+    const content = (text || inp.value).trim() || (rawImages.length ? "请查看并分析我发送的图片内容。" : "");
+    if (!content && !rawImages.length) return;
     inp.value = ""; inp.style.height = "auto";
+    state.pendingImages = [];
+    renderPendingImages();
     if (!state.activeConvId) {
       const created = await api("/api/conversations", {
         method: "POST", body: JSON.stringify({ title: content.slice(0, 28), agent_id: state.selectedAgentId }),
@@ -1157,7 +1297,10 @@
     state.pinnedToBottom = true;
     state.streamText = ""; state.streamReasoning = ""; state.streamSteps = [];
     state.ttsSpokenCursor = 0;
-    state.messages.push({ role: "user", content, steps: [] });
+    state.messages.push({
+      role: "user", content, steps: [],
+      meta: rawImages.length ? { image_count: rawImages.length } : {},
+    });
     renderCommittedMessages();
     paintStreamSlot();
     setRunningUI(true);
@@ -1170,6 +1313,7 @@
       body: JSON.stringify({
         content, agent_id: state.selectedAgentId, channel_id: state.selectedChannelId,
         attach_screen: Boolean(opts.attachScreen || state.attachScreen),
+        images: rawImages,
       }),
     });
     if (sent.error) {
@@ -2828,6 +2972,19 @@
     swipe.active = false;
     swipe.locked = "";
   }, { passive: true });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      companionPlanner?.consumeWidgetToggles?.();
+    }
+  });
+  window.__elaraPlansSynced = (nextPlans) => {
+    if (state.boot && Array.isArray(nextPlans)) {
+      state.boot.plans = nextPlans;
+      companionPlanner?.syncWidget?.();
+      if (state.view === "companion") companionPlanner?.show?.();
+    }
+  };
 
   if (isWide()) $("btn-inspector-toggle").classList.add("active");
   bootstrap().catch(() => {});

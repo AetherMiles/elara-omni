@@ -71,7 +71,7 @@ def _openai_messages(
             txt = str(msg.get("content") or "")
             if imgs:
                 parts: list[dict[str, Any]] = [{"type": "text", "text": txt}]
-                for b64 in imgs[:2]:
+                for b64 in imgs[:4]:
                     parts.append(
                         {
                             "type": "image_url",
@@ -130,7 +130,7 @@ def _ollama_messages(
         if role == "user":
             e: dict[str, Any] = {"role": "user", "content": str(msg.get("content") or "")}
             if imgs:
-                e["images"] = imgs[:2]
+                e["images"] = imgs[:4]
             out.append(e)
         elif role == "assistant":
             ae: dict[str, Any] = {"role": "assistant", "content": str(msg.get("content") or "")}
@@ -159,7 +159,7 @@ def _anthropic_messages(
             txt = str(msg.get("content") or "")
             if imgs:
                 u_blocks: list[dict[str, Any]] = [{"type": "text", "text": txt}]
-                for b64 in imgs[:2]:
+                for b64 in imgs[:4]:
                     u_blocks.append(
                         {
                             "type": "image",

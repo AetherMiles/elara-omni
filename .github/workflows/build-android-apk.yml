@@ -59,7 +59,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持直接覆盖升级）：类 ChatGPT 语音按键声效反馈与动态云球 + Dot/Muse 个人伴侣与中文自然语言智能日程（实时识别「今晚18:40」/每日收尾/目标/点子）+ 原生手机桌面今日规划小组件 + Mem0/Letta/Super Productivity 开源精华融入'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持直接覆盖升级）：原生逐字 SSE 流式输出（DeepSeek 官方账号也流式出字）+ 对话分片异步存储（突破 5MB 上限不卡顿）+ 锁屏日程精准提醒 + 对话发图识图 + Mem0 自动记忆提取与冲突替换 + 免提连续语音对话 + 桌面小组件直接打勾完成与深色适配'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

@@ -180,6 +180,97 @@ class EvolutionEngine:
         MEMORY_FILE.write_text(text.strip() + "\n", encoding="utf-8")
         return self.get_memory()
 
+    def extract_memory_candidates(
+        self, user_text: str, assistant_text: str = ""
+    ) -> list[dict[str, Any]]:
+        """Mem0-style lightweight preference/fact extraction with conflict detection."""
+        _ = assistant_text
+        raw = (user_text or "").strip()
+        if len(raw) < 6 or len(raw) > 500:
+            return []
+        secret_words = ("sk-", "password", "密码", "token", "密钥", "验证码", "银行卡")
+        low = raw.lower()
+        if any(sw in low for sw in secret_words):
+            return []
+
+        patterns = (
+            r"(?:请记住|记住一下|记住|帮我记住)[：:，,\s]*(.{4,90})",
+            r"(?:以后|今后|下次)[^\n。！？]{0,12}(?:请|帮我|都|默认|优先)(.{4,80})",
+            r"我(?:平时|一般|比较|通常)?(?:习惯|喜欢|偏好|常用|更喜欢|希望你叫我|叫)(.{3,70})",
+            r"(?:别再|不要再|不要给我)(.{4,70})",
+        )
+        raw_facts: list[str] = []
+        for pat in patterns:
+            for m in re.finditer(pat, raw):
+                full = m.group(0).strip(" 。，,;；!！?？")
+                if len(full) < 6:
+                    continue
+                first_clause = re.split(r"[。！？\n]", full)[0].strip()
+                if (
+                    6 <= len(first_clause) <= 96
+                    and not any(
+                        first_clause in prev or prev in first_clause for prev in raw_facts
+                    )
+                ):
+                    raw_facts.append(first_clause)
+                if len(raw_facts) >= 2:
+                    break
+            if len(raw_facts) >= 2:
+                break
+        if not raw_facts:
+            return []
+
+        existing_lines = [
+            ln.lstrip("-•* ").strip()
+            for ln in self.get_memory().splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        out: list[dict[str, Any]] = []
+        for fact in raw_facts:
+            fl = fact.lower()
+            if any(fl in ex.lower() or ex.lower() in fl for ex in existing_lines):
+                continue
+            fkws = set(_extract_keywords(fact))
+            conflict_line = ""
+            if fkws:
+                best_overlap = 0
+                for ex in existing_lines:
+                    ekws = set(_extract_keywords(ex))
+                    ov = len(fkws & ekws)
+                    if ov >= 2 and ov > best_overlap:
+                        best_overlap = ov
+                        conflict_line = ex
+            out.append(
+                {
+                    "fact": fact,
+                    "mode": "replace" if conflict_line else "add",
+                    "replaces": conflict_line,
+                }
+            )
+        return out
+
+    def apply_memory_candidate(
+        self, fact: str, *, mode: str = "add", replaces: str = ""
+    ) -> str:
+        clean = fact.strip().lstrip("-•* ").strip()
+        if not clean:
+            raise ValueError("记忆内容不能为空。")
+        lines = self.get_memory().splitlines()
+        if not lines:
+            lines = ["# ELARA 长期记忆（可随时编辑，所有会话自动共享）"]
+        replaced = False
+        if mode == "replace" and replaces.strip():
+            target = replaces.strip()
+            for i, ln in enumerate(lines):
+                if ln.lstrip("-•* ").strip() == target:
+                    lines[i] = f"- {clean}"
+                    replaced = True
+                    break
+        if not replaced:
+            if not any(ln.lstrip("-•* ").strip() == clean for ln in lines):
+                lines.append(f"- {clean}")
+        return self.save_memory("\n".join(lines))
+
     def stats(self) -> dict[str, Any]:
         try:
             skills = json.loads(SKILLS_FILE.read_text(encoding="utf-8"))

@@ -311,6 +311,8 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/",
                 "/index.html",
                 "/styles.css",
+                "/voice.css",
+                "/planner.css",
                 "/app.js",
                 "/hive.js",
                 "/command.js",
@@ -1179,8 +1181,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if path.startswith("/api/conversations/") and path.endswith("/send"):
                 cid = path.split("/")[3]
                 txt = str(body.get("content") or "").strip()
-                if not txt:
-                    self._send_json({"error": "消息不能为空"}, status=400)
+                raw_imgs = body.get("images")
+                img_list = raw_imgs if isinstance(raw_imgs, list) else []
+                if not txt and not img_list:
+                    self._send_json({"error": "消息或图片不能同时为空"}, status=400)
                     return
                 try:
                     msg = engine.send_message_async(
@@ -1189,6 +1193,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         agent_id=str(body.get("agent_id") or "") or None,
                         channel_id=str(body.get("channel_id") or "") or None,
                         attach_screen=bool(body.get("attach_screen", False)),
+                        images=[str(x) for x in img_list[:4]],
                     )
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=409)
@@ -1273,6 +1278,24 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "evolution": engine.evolution.stats(),
                     }
                 )
+                return
+
+            if path == "/api/evolution/memory-apply":
+                try:
+                    saved = engine.evolution.apply_memory_candidate(
+                        str(body.get("fact") or ""),
+                        mode=str(body.get("mode") or "add"),
+                        replaces=str(body.get("replaces") or ""),
+                    )
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "memory": saved,
+                            "evolution": engine.evolution.stats(),
+                        }
+                    )
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
 
             if path == "/api/evolution/crystallize":

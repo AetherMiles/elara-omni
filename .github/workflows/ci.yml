@@ -36,10 +36,25 @@ jobs:
 
       - name: Check every web JS file syntax
         run: |
-          python -c "import pathlib, subprocess, sys; files = sorted(pathlib.Path('elara_omni/web').glob('*.js')); assert files, 'no js files'; [print('node --check', p) or subprocess.run(['node', '--check', str(p)], check=True) for p in files]"
+          python -c "import pathlib, subprocess; files = sorted(pathlib.Path('elara_omni/web').glob('*.js')) + sorted(pathlib.Path('scripts').glob('*.cjs')) + sorted(pathlib.Path('tests').glob('*.mjs')); assert files, 'no js files'; [print('node --check', p) or subprocess.run(['node', '--check', str(p)], check=True) for p in files]"
+
+      - name: Run frontend logic unit tests (node --test)
+        run: node --test tests/test_frontend_logic.mjs
 
       - name: Lint Python
-        run: ruff check elara_omni plugins tests
+        run: ruff check elara_omni plugins tests mobile_app/scripts/patch_android.py
 
-      - name: Run unit tests
+      - name: Run Python unit tests
         run: python -m unittest discover -s tests -v
+
+      - name: Run headless Chromium E2E browser smoke (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python -m elara_omni.server --host 127.0.0.1 --port 18765 &
+          SRV_PID=$!
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:18765/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          node scripts/browser_smoke.cjs --url http://127.0.0.1:18765
+          kill $SRV_PID || true

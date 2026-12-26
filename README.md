@@ -1,8 +1,25 @@
-# ELARA Omni (v0.19.0)
+# ELARA Omni (v0.20.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.20.0 稳定流畅与自主进化三大升级包（原生逐字流式 + 异步分片存储 + 锁屏提醒 + 发图识图 + Mem0 自动记忆 + 免提语音通话 + 交互式桌面小组件）
+
+- **包 1 · 稳定、极速与多模态日常体验**：
+  - **手机原生逐字 SSE 流式输出（`MainActivity.java` `httpPostStreamAsync` / `mobile_local_backend.js`）**：DeepSeek 官方账号（`x-dsh-auth-token`）与无 CORS 自定义中转通道全面支持原生逐行 SSE 流式打字与中途取消，首字延迟显著降低；
+  - **异步分片存储告别 5MB 上限与掉帧（`ElaraStorage` + IndexedDB 自动迁移）**：对话消息按会话独立分片原子写入 `filesDir/elara_db/chat_<cid>.json`，自动将历史 `localStorage` 数据无感迁出；
+  - **锁屏系统日程提醒（`ElaraReminderReceiver.java` / `ElaraReminder`）**：自然语言规划中带时间的待办自动设置提前 10 分钟与准点两档 `AlarmManager.setAndAllowWhileIdle` 锁屏提醒，完成或删除自动取消；
+  - **对话发图识图 + 一键转规划（`index.html` / `app.js` / `engine.py` / `providers.py` / `mobile_local_backend.js`）**：聊天框新增 **「＋ 发图」**（支持拍照/相册/剪贴板粘贴，前端自动压缩至 ≤ 1280px JPEG，双端透传视觉模型），含时间日期的回复底部一键 **「📅 存为规划」**。
+- **包 2 · 工程解耦、自动化前端单测与 CI 质量门禁**：
+  - 将原 2,902 行 `patch_android.py` 中的全部 Java/XML 拆分为 `mobile_app/native_templates/` 真实源码文件（`patch_android.py` 瘦身至 ~215 行）；
+  - 从 `styles.css` 拆分独立 `voice.css` 与 `planner.css`（并同步注册到 `server.py` 静态白名单）；
+  - 新增 `tests/test_frontend_logic.mjs`（`node --test` 覆盖 20+ 中文 NLP 边界、SSE 拼包、Mem0 冲突检测、分片存储与提醒调度），并纳入 `.github/workflows/ci.yml` 与 Linux 无头浏览器 E2E 门禁。
+- **包 3 · Mem0 自动记忆、免提连续语音通话、可打勾桌面小组件与无感跨端同步**：
+  - **Mem0 自动记忆候选与冲突替换（`evolution.py` / `server.py` / `mobile_local_backend.js` / `app.js`）**：每轮对话自动抽取非涉密偏好与习惯，自动识别与旧 `memory.md` 条目的冲突，在回复下方弹出轻量 **「✨ 发现新记忆 · ✓ 记住 / ✓ 替换 / 忽略」**（人工点选后写入 +15 XP）；
+  - **免提连续语音对话（`skydive.js` / `voice.css` / `MainActivity.java`）**：语音浮层新增 **「🎙 连续对话」** 开关，播完回复自动重新聆听，轻点天空云球可随时打断插话；
+  - **交互式桌面规划小组件 + 深色主题适配（`ElaraPlanWidgetProvider.java`）**：手机桌面小组件每条待办左侧可直接点 `○` 原地打勾完成并回传同步到 App，自动匹配浅色/暗黑极夜主题；
+  - **手机 ↔ 电脑无感静默大脑同步**：已配对主机在线时后台静默同步记忆、技能、避坑与规划，离线零报错零打扰。
 
 ## v0.19.0 类 ChatGPT 语音声效与动态云球 + Dot/Muse 个人伴侣与中文自然语言智能规划 + 手机桌面今日规划小组件 + 热门开源精华融入
 

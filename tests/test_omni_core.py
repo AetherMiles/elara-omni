@@ -912,6 +912,78 @@ class OmniCoreTests(unittest.TestCase):
             ss.update({"companion_name": "小慕", "user_callname": "Zoe"})
             self.assertEqual(ss.get().companion_name, "小慕")
 
+    def test_mem0_memory_candidates_and_conflict_replacement(self) -> None:
+        from elara_omni.evolution import EvolutionEngine
+
+        eng = EvolutionEngine()
+        orig_mem = eng.get_memory()
+        try:
+            eng.save_memory(
+                "# ELARA 长期记忆\n- 以后安装软件优先使用 winget 安装到 D:\\software"
+            )
+            c_add = eng.extract_memory_candidates("记住我平时喜欢在晚上高效写代码")
+            self.assertEqual(len(c_add), 1)
+            self.assertEqual(c_add[0]["mode"], "add")
+
+            c_rep = eng.extract_memory_candidates("以后安装软件默认使用 scoop 安装到 D:\\software")
+            self.assertEqual(len(c_rep), 1)
+            self.assertEqual(c_rep[0]["mode"], "replace")
+            self.assertIn("winget", c_rep[0]["replaces"])
+
+            c_sec = eng.extract_memory_candidates("请记住我的 API 密钥 sk-1234567890 和密码")
+            self.assertEqual(c_sec, [])
+
+            updated = eng.apply_memory_candidate(
+                c_rep[0]["fact"], mode="replace", replaces=c_rep[0]["replaces"]
+            )
+            self.assertIn("scoop", updated)
+            self.assertNotIn("winget", updated)
+        finally:
+            eng.save_memory(orig_mem)
+
+    def test_vision_image_sanitization_and_native_template_bridges(self) -> None:
+        import importlib.util
+
+        from elara_omni.providers import _anthropic_messages, _openai_messages
+
+        raw_b64 = "B" * 128
+        cleaned = OmniEngine._clean_images(
+            [f"data:image/jpeg;base64,{raw_b64}", "tiny", raw_b64]
+        )
+        self.assertEqual(cleaned, [raw_b64, raw_b64])
+        oai = _openai_messages(
+            "sys", [{"role": "user", "content": "看图", "images": cleaned}], allow_vision=True
+        )
+        self.assertEqual(len(oai[1]["content"]), 3)
+        self.assertEqual(oai[1]["content"][1]["type"], "image_url")
+        anth = _anthropic_messages(
+            [{"role": "user", "content": "看图", "images": cleaned}], allow_vision=True
+        )
+        self.assertEqual(len(anth[0]["content"]), 3)
+        self.assertEqual(anth[0]["content"][1]["type"], "image")
+
+        spec = importlib.util.spec_from_file_location(
+            "patch_android_v20",
+            Path(__file__).resolve().parent.parent / "mobile_app" / "scripts" / "patch_android.py",
+        )
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for name, src in (
+            ("MainActivity", mod.MAIN_ACTIVITY_JAVA),
+            ("ElaraAccessibilityService", mod.ACCESSIBILITY_SERVICE_JAVA),
+            ("ElaraPlanWidgetProvider", mod.PLAN_WIDGET_PROVIDER_JAVA),
+            ("ElaraReminderReceiver", mod.REMINDER_RECEIVER_JAVA),
+        ):
+            self.assertTrue(len(src) > 200, f"{name} template missing")
+            self.assertNotIn("\r\n", src, f"{name} should use clean LF")
+            self.assertEqual(src.count("{"), src.count("}"), f"{name} unbalanced braces")
+        self.assertIn("httpPostStreamAsync", mod.MAIN_ACTIVITY_JAVA)
+        self.assertIn("ElaraStorage", mod.MAIN_ACTIVITY_JAVA)
+        self.assertIn("ElaraReminder", mod.MAIN_ACTIVITY_JAVA)
+        self.assertIn("ACTION_TOGGLE_TASK", mod.PLAN_WIDGET_PROVIDER_JAVA)
+        self.assertIn("setAndAllowWhileIdle", mod.REMINDER_RECEIVER_JAVA)
+
 
 if __name__ == "__main__":
     unittest.main()

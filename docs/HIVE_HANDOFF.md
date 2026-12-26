@@ -1,6 +1,12 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.19.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.19.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.20.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.20.0)
+
+## v0.20.0 稳定流畅、多模态识图、Mem0 自动记忆与工程解耦三大升级包 · 2026-12-26
+
+- **原生逐字 SSE 流式 + 异步分片存储 + 锁屏精准提醒（`mobile_app/native_templates/` / `mobile_local_backend.js`）**：`MainActivity.java` 新增 `ElaraNet.httpPostStreamAsync` / `cancelStream`、`ElaraStorage`（原子分片 JSON 存储，突破 `localStorage` 5MB 限制）与 `ElaraReminder` + `ElaraReminderReceiver.java`（提前 10 分钟 + 准点两档 Doze 友好锁屏通知）；原 2,902 行 `patch_android.py` 解耦为 ~215 行模板装配器。
+- **双端对话发图识图 + Mem0 自动记忆候选与冲突替换（`engine.py` / `providers.py` / `evolution.py` / `server.py` / `app.js`）**：聊天框新增「＋ 发图」（前端 Canvas 压缩 ≤1280px JPEG，支持拍照/相册/粘贴，双端支持 OpenAI/DeepSeek Flash/Anthropic/Ollama 视觉输入）；回复内置「📅 存为规划」与 Mem0 轻量记忆候选胶囊（自动识别新偏好或替换旧记忆，阻断密钥/密码泄露）。
+- **免提连续语音通话 + 可打勾深色桌面小组件 + 静默跨端同步 + 前端单测 CI 门禁**：语音云球新增「🎙 连续对话」与点球打断，`ElaraPlanWidgetProvider.java` 支持桌面直接点 `○` 勾选完成与暗黑极夜主题同步，拆出 `voice.css` / `planner.css`，新增 `tests/test_frontend_logic.mjs`（`node --test`）并纳入 CI 与 Linux 无头浏览器烟雾门禁。
 
 ## v0.19.0 类 ChatGPT 语音声效与动态云球 + Dot/Muse 伴侣与自然语言智能规划 + 手机桌面规划小组件 · 2026-12-26
 

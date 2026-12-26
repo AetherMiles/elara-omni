@@ -61,9 +61,23 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     pill.className = `tag-pill ${mode === "listening" ? "ok" : mode === "speaking" ? "active" : ""}`;
   }
 
+  let ttsDoneResolver = null;
+  window.__elaraTtsDone = () => {
+    if (ttsDoneResolver) {
+      const fn = ttsDoneResolver;
+      ttsDoneResolver = null;
+      fn();
+    }
+  };
+
   function stopTtsAudio() {
     state.ttsQueue = [];
     state.ttsBusy = false;
+    if (ttsDoneResolver) {
+      const fn = ttsDoneResolver;
+      ttsDoneResolver = null;
+      fn();
+    }
     if (state.ttsAudio) {
       try { state.ttsAudio.pause(); state.ttsAudio.currentTime = 0; } catch {}
       state.ttsAudio = null;
@@ -98,9 +112,13 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     while (state.ttsQueue.length) {
       const seg = state.ttsQueue.shift();
       setSkyOrbState("speaking", "播报中");
+      if (state.voiceHandsFree && $("voice-pill-lbl")) $("voice-pill-lbl").textContent = "回复播报中…（点球体可随时打断）";
       if (window.__ELARA_STANDALONE__ && window.ElaraVoice?.speak) {
-        try { window.ElaraVoice.speak(seg); } catch {}
-        await new Promise((r) => setTimeout(r, Math.min(4500, Math.max(900, seg.length * 165))));
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => { ttsDoneResolver = null; resolve(); }, Math.min(9000, Math.max(1500, seg.length * 240)));
+          ttsDoneResolver = () => { clearTimeout(timer); resolve(); };
+          try { window.ElaraVoice.speak(seg); } catch { clearTimeout(timer); ttsDoneResolver = null; resolve(); }
+        });
         continue;
       }
       const headers = { "Content-Type": "application/json" };
@@ -112,7 +130,13 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
           body: JSON.stringify({ text: seg, voice: $("sky-voice-sel")?.value || "xiaoyi" }),
         });
         if (!res.ok || res.status === 204) {
-          if (window.ElaraVoice?.speak) window.ElaraVoice.speak(seg);
+          if (window.ElaraVoice?.speak) {
+            await new Promise((resolve) => {
+              const timer = setTimeout(() => { ttsDoneResolver = null; resolve(); }, Math.min(9000, Math.max(1500, seg.length * 240)));
+              ttsDoneResolver = () => { clearTimeout(timer); resolve(); };
+              try { window.ElaraVoice.speak(seg); } catch { clearTimeout(timer); ttsDoneResolver = null; resolve(); }
+            });
+          }
           continue;
         }
         const url = URL.createObjectURL(await res.blob());
@@ -131,6 +155,14 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     }
     state.ttsBusy = false;
     setSkyOrbState(state.skyListening ? "listening" : "idle", state.skyListening ? "聆听中" : "待命");
+    if (state.voiceHandsFree && !state.skyListening && state._voiceAwaitingSpeakEnd) {
+      state._voiceAwaitingSpeakEnd = false;
+      setTimeout(() => {
+        if (state.voiceHandsFree && !state.skyListening) {
+          startVoiceListen({ forSkydive: pendingVoiceForSkydive, holdMode: false });
+        }
+      }, 360);
+    }
   }
 
   async function speakText(text) {
@@ -384,8 +416,55 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     setVoiceBusyUI(false, pendingVoiceForSkydive);
   }
 
-  $("btn-voice-cancel")?.addEventListener("click", () => finishOrCancelVoice(true));
+  function syncHandsFreeBtn() {
+    const b = $("btn-voice-handsfree");
+    if (!b) return;
+    b.classList.toggle("active", Boolean(state.voiceHandsFree));
+    b.textContent = state.voiceHandsFree ? "🎙 连续通话中" : "🎙 连续对话";
+  }
+
+  $("btn-voice-cancel")?.addEventListener("click", () => {
+    state.voiceHandsFree = false;
+    state._voiceAwaitingSpeakEnd = false;
+    syncHandsFreeBtn();
+    stopTtsAudio();
+    finishOrCancelVoice(true);
+  });
   $("btn-voice-send")?.addEventListener("click", () => finishOrCancelVoice(false));
+  $("btn-voice-handsfree")?.addEventListener("click", () => {
+    state.voiceHandsFree = !state.voiceHandsFree;
+    syncHandsFreeBtn();
+    playVoiceSound("check");
+    toast(state.voiceHandsFree ? "已开启免提连续对话：回复播完将自动继续听你说话" : "已关闭连续对话模式", "ok");
+  });
+  $("voice-sky-orb")?.addEventListener("click", () => {
+    if (state.ttsBusy) {
+      stopTtsAudio();
+      state._voiceAwaitingSpeakEnd = false;
+      startVoiceListen({ forSkydive: pendingVoiceForSkydive, holdMode: false });
+    }
+  });
+
+  function onAssistantReplyForVoice(replyText) {
+    if (!state.voiceHandsFree) return;
+    const clean = String(replyText || "").replace(/```[\s\S]*?```/g, "代码已输出。").replace(/[#*`_>]/g, "").trim();
+    if (!clean) return;
+    const ov = $("voice-overlay");
+    if (ov) {
+      ov.classList.remove("hidden", "canceling");
+      if ($("voice-pill-lbl")) $("voice-pill-lbl").textContent = "回复播报中…（点球体打断）";
+      if ($("voice-live-card")) {
+        $("voice-live-card").textContent = clean.slice(0, 140) + (clean.length > 140 ? "…" : "");
+        $("voice-live-card").classList.remove("placeholder");
+      }
+      if ($("voice-hint")) $("voice-hint").textContent = "连续语音模式：播报结束自动重新开始聆听";
+      $("voice-actions")?.classList.remove("hidden");
+    }
+    state._voiceAwaitingSpeakEnd = true;
+    const chunks = clean.slice(0, 420).split(/(?<=[。！？!?])/).map((s) => s.trim()).filter((s) => s.length >= 2);
+    stopTtsAudio();
+    for (const seg of (chunks.length ? chunks : [clean.slice(0, 200)])) enqueueTts(seg);
+  }
 
   async function startVoiceListen({ forSkydive = false, holdMode = false } = {}) {
     stopTtsAudio();
@@ -804,5 +883,6 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     syncPhoneStatus,
     renderPhoneStatus,
     setSkyTargetMode,
+    onAssistantReplyForVoice,
   };
 };
