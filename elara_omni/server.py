@@ -1669,9 +1669,57 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if path == "/api/plans/status":
                 engine.store.update_plan(
-                    str(body.get("id") or ""), str(body.get("status") or "done")
+                    str(body.get("id") or ""),
+                    str(body.get("status") or "done"),
                 )
                 self._send_json({"plans": engine.store.list_plans()})
+                return
+
+            if path == "/api/plans/update":
+                engine.store.update_plan(
+                    str(body.get("id") or ""),
+                    status=str(body["status"]) if "status" in body else None,
+                    title=str(body["title"]) if "title" in body else None,
+                    notes=str(body["notes"]) if "notes" in body else None,
+                )
+                self._send_json({"ok": True, "plans": engine.store.list_plans()})
+                return
+
+            if path == "/api/plans/shutdown":
+                reflection = str(body.get("reflection") or "").strip()
+                if reflection:
+                    cur_mem = engine.evolution.get_memory()
+                    stamp = time.strftime("%Y-%m-%d")
+                    engine.evolution.save_memory(
+                        f"{cur_mem.rstrip()}\n- [{stamp} 每日收尾] {reflection}"
+                    )
+                rolled = 0
+                if body.get("roll_unfinished"):
+                    tom = time.strftime("%Y-%m-%d", time.localtime(time.time() + 86400))
+                    for pl in engine.store.list_plans():
+                        if pl.get("status") == "done":
+                            continue
+                        raw_n = str(pl.get("notes") or "")
+                        if not raw_n.startswith("{"):
+                            continue
+                        try:
+                            meta = json.loads(raw_n)
+                        except ValueError:
+                            continue
+                        if meta.get("kind", "task") == "task" and meta.get("bucket") in (
+                            "today",
+                            "evening",
+                        ):
+                            meta["bucket"] = "upcoming"
+                            meta["due_date"] = tom
+                            meta["date_label"] = "明天"
+                            engine.store.update_plan(
+                                str(pl["id"]), notes=json.dumps(meta, ensure_ascii=False)
+                            )
+                            rolled += 1
+                self._send_json(
+                    {"ok": True, "rolled": rolled, "plans": engine.store.list_plans()}
+                )
                 return
 
             if path == "/api/skills":

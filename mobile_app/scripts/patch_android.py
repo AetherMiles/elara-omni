@@ -28,6 +28,345 @@ FILE_PATHS_XML = """<?xml version="1.0" encoding="utf-8"?>
 </paths>
 """
 
+PLAN_WIDGET_INFO_XML = """<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/elara_plan_widget"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen" />
+"""
+
+WIDGET_BG_XML = """<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:startColor="#F1F6FF"
+        android:endColor="#FFFFFF"
+        android:angle="270" />
+    <corners android:radius="22dp" />
+    <stroke android:width="1dp" android:color="#DCE4F6" />
+</shape>
+"""
+
+WIDGET_BADGE_XML = """<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#E5ECFE" />
+    <corners android:radius="999dp" />
+</shape>
+"""
+
+PLAN_WIDGET_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/elara_widget_bg"
+    android:padding="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="8dp">
+
+        <TextView
+            android:id="@+id/w_header_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="✦ 今日与今晚规划"
+            android:textColor="#181C26"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/w_count_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/elara_widget_badge"
+            android:paddingLeft="9dp"
+            android:paddingRight="9dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="0 项"
+            android:textColor="#2E4296"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/w_btn_add"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="8dp"
+            android:text="＋"
+            android:textColor="#485FC7"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/w_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="8dp"
+        android:text="今天暂无待办，轻点打开 ELARA 记一条自然语言规划"
+        android:textColor="#6B7488"
+        android:textSize="12.5sp" />
+
+    <LinearLayout
+        android:id="@+id/w_row_0"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/w_time_0"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="42dp"
+            android:textColor="#2D7D54"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/w_title_0"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#181C26"
+            android:textSize="13sp"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/w_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/w_time_1"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="42dp"
+            android:textColor="#2D7D54"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/w_title_1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#181C26"
+            android:textSize="13sp"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/w_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/w_time_2"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="42dp"
+            android:textColor="#2D7D54"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/w_title_2"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#181C26"
+            android:textSize="13sp"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/w_row_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/w_time_3"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="42dp"
+            android:textColor="#2D7D54"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/w_title_3"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#181C26"
+            android:textSize="13sp"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/w_row_4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/w_time_4"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="42dp"
+            android:textColor="#2D7D54"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/w_title_4"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#181C26"
+            android:textSize="13sp"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+</LinearLayout>
+"""
+
+PLAN_WIDGET_PROVIDER_JAVA = """package ai.elara.omni;
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.view.View;
+import android.widget.RemoteViews;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class ElaraPlanWidgetProvider extends AppWidgetProvider {
+    private static final String PREFS = "elara_widget_prefs";
+    private static final String KEY_TASKS = "tasks_json";
+    private static final String KEY_TITLE = "widget_title";
+
+    public static void saveAndRefresh(Context ctx, String tasksJson, String title) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        sp.edit()
+                .putString(KEY_TASKS, tasksJson == null ? "[]" : tasksJson)
+                .putString(KEY_TITLE, title == null || title.isEmpty() ? "✦ 今日与今晚规划" : title)
+                .apply();
+        updateAllWidgets(ctx);
+    }
+
+    public static void updateAllWidgets(Context ctx) {
+        AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+        int[] ids = mgr.getAppWidgetIds(
+                new ComponentName(ctx, ElaraPlanWidgetProvider.class)
+        );
+        if (ids != null && ids.length > 0) {
+            for (int id : ids) {
+                updateOne(ctx, mgr, id);
+            }
+        }
+    }
+
+    @Override
+    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+        for (int id : appWidgetIds) {
+            updateOne(context, appWidgetManager, id);
+        }
+    }
+
+    private static void updateOne(Context ctx, AppWidgetManager mgr, int appWidgetId) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String raw = sp.getString(KEY_TASKS, "[]");
+        String title = sp.getString(KEY_TITLE, "✦ 今日与今晚规划");
+        RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.elara_plan_widget);
+        views.setTextViewText(R.id.w_header_title, title);
+
+        Intent openIntent = new Intent(ctx, MainActivity.class);
+        openIntent.putExtra("elara_open_view", "companion");
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(
+                ctx, 1901, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        views.setOnClickPendingIntent(R.id.widget_root, pi);
+        views.setOnClickPendingIntent(R.id.w_btn_add, pi);
+
+        int[] rowIds = {R.id.w_row_0, R.id.w_row_1, R.id.w_row_2, R.id.w_row_3, R.id.w_row_4};
+        int[] timeIds = {R.id.w_time_0, R.id.w_time_1, R.id.w_time_2, R.id.w_time_3, R.id.w_time_4};
+        int[] titleIds = {
+                R.id.w_title_0, R.id.w_title_1, R.id.w_title_2, R.id.w_title_3, R.id.w_title_4
+        };
+        for (int rid : rowIds) {
+            views.setViewVisibility(rid, View.GONE);
+        }
+
+        int shown = 0;
+        int total = 0;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            total = arr.length();
+            for (int i = 0; i < arr.length() && shown < rowIds.length; i++) {
+                JSONObject it = arr.optJSONObject(i);
+                if (it == null) {
+                    continue;
+                }
+                String tm = it.optString("time", "").trim();
+                String txt = it.optString("title", "").trim();
+                if (txt.isEmpty()) {
+                    continue;
+                }
+                views.setViewVisibility(rowIds[shown], View.VISIBLE);
+                views.setTextViewText(timeIds[shown], tm.isEmpty() ? "○" : tm);
+                views.setTextViewText(titleIds[shown], txt);
+                shown++;
+            }
+        } catch (Exception ignored) {
+        }
+
+        views.setViewVisibility(R.id.w_empty, shown == 0 ? View.VISIBLE : View.GONE);
+        views.setTextViewText(R.id.w_count_badge, total > 0 ? total + " 项待办" : "空闲");
+        mgr.updateAppWidget(appWidgetId, views);
+    }
+}
+"""
+
 ACCESSIBILITY_SERVICE_JAVA = """package ai.elara.omni;
 
 import android.accessibilityservice.AccessibilityService;
@@ -333,6 +672,7 @@ MAIN_ACTIVITY_JAVA = """package ai.elara.omni;
 import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.appwidget.AppWidgetManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
@@ -431,6 +771,7 @@ public class MainActivity extends BridgeActivity {
     private SpeechRecognizer speechRecognizer = null;
     private volatile long lastRmsPushMs = 0L;
     private volatile ServerSocket oauthServer = null;
+    private volatile String pendingOpenView = "";
 
     private final Object recLock = new Object();
     private volatile boolean recordingWav = false;
@@ -441,9 +782,32 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        captureLaunchView(getIntent());
         configureEdgeToEdge();
         setupInsetsAndBridges();
         initNativeTts();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureLaunchView(intent);
+        if (pendingOpenView != null && !pendingOpenView.isEmpty()) {
+            String target = pendingOpenView;
+            pendingOpenView = "";
+            evalJs("if(window.__elaraOpenView)window.__elaraOpenView("
+                    + JSONObject.quote(target) + ");");
+        }
+    }
+
+    private void captureLaunchView(Intent intent) {
+        if (intent != null) {
+            String v = intent.getStringExtra("elara_open_view");
+            if (v != null && !v.trim().isEmpty()) {
+                pendingOpenView = v.trim();
+            }
+        }
     }
 
     @Override
@@ -626,6 +990,7 @@ public class MainActivity extends BridgeActivity {
             wv.addJavascriptInterface(new NativeFilesBridge(), "ElaraFiles");
             wv.addJavascriptInterface(new DeviceControlBridge(), "ElaraDevice");
             wv.addJavascriptInterface(new NativeAuthBridge(), "ElaraAuth");
+            wv.addJavascriptInterface(new WidgetBridge(), "ElaraWidget");
             wv.setDownloadListener((url, ua, cd, mime, len) -> {
                 if (url == null || url.isEmpty()) {
                     return;
@@ -2087,6 +2452,42 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private final class WidgetBridge {
+        @JavascriptInterface
+        public boolean syncTasksJson(String tasksJson, String title) {
+            try {
+                ElaraPlanWidgetProvider.saveAndRefresh(MainActivity.this, tasksJson, title);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean requestPinWidget() {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    AppWidgetManager mgr = AppWidgetManager.getInstance(MainActivity.this);
+                    if (mgr != null && mgr.isRequestPinAppWidgetSupported()) {
+                        ComponentName provider = new ComponentName(
+                                MainActivity.this, ElaraPlanWidgetProvider.class
+                        );
+                        return mgr.requestPinAppWidget(provider, null, null);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public String consumePendingView() {
+            String v = pendingOpenView;
+            pendingOpenView = "";
+            return v == null ? "" : v;
+        }
+    }
+
     private final class PhoneControlBridge {
         @JavascriptInterface
         public String getStatusJson() {
@@ -2418,6 +2819,22 @@ def patch_android_project(mobile_dir: Path) -> None:
             "    </application>"
         )
         m_txt = m_txt.replace("</application>", service_xml, 1)
+    if "ElaraPlanWidgetProvider" not in m_txt and "</application>" in m_txt:
+        widget_xml = (
+            "        <receiver\n"
+            '            android:name=".ElaraPlanWidgetProvider"\n'
+            '            android:exported="true"\n'
+            '            android:label="ELARA 今日规划">\n'
+            "            <intent-filter>\n"
+            '                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />\n'
+            "            </intent-filter>\n"
+            "            <meta-data\n"
+            '                android:name="android.appwidget.provider"\n'
+            '                android:resource="@xml/elara_plan_widget_info" />\n'
+            "        </receiver>\n"
+            "    </application>"
+        )
+        m_txt = m_txt.replace("</application>", widget_xml, 1)
     manifest.write_text(m_txt, encoding="utf-8")
 
     res_dir = mobile_dir / "android" / "app" / "src" / "main" / "res"
@@ -2427,6 +2844,16 @@ def patch_android_project(mobile_dir: Path) -> None:
         ACCESSIBILITY_CONFIG_XML, encoding="utf-8"
     )
     (xml_dir / "file_paths.xml").write_text(FILE_PATHS_XML, encoding="utf-8")
+    (xml_dir / "elara_plan_widget_info.xml").write_text(PLAN_WIDGET_INFO_XML, encoding="utf-8")
+
+    drawable_dir = res_dir / "drawable"
+    drawable_dir.mkdir(parents=True, exist_ok=True)
+    (drawable_dir / "elara_widget_bg.xml").write_text(WIDGET_BG_XML, encoding="utf-8")
+    (drawable_dir / "elara_widget_badge.xml").write_text(WIDGET_BADGE_XML, encoding="utf-8")
+
+    layout_dir = res_dir / "layout"
+    layout_dir.mkdir(parents=True, exist_ok=True)
+    (layout_dir / "elara_plan_widget.xml").write_text(PLAN_WIDGET_LAYOUT_XML, encoding="utf-8")
 
     strings = res_dir / "values" / "strings.xml"
     if strings.is_file():
@@ -2464,6 +2891,9 @@ def patch_android_project(mobile_dir: Path) -> None:
     java_pkg.mkdir(parents=True, exist_ok=True)
     (java_pkg / "ElaraAccessibilityService.java").write_text(
         ACCESSIBILITY_SERVICE_JAVA, encoding="utf-8"
+    )
+    (java_pkg / "ElaraPlanWidgetProvider.java").write_text(
+        PLAN_WIDGET_PROVIDER_JAVA, encoding="utf-8"
     )
     (java_pkg / "MainActivity.java").write_text(MAIN_ACTIVITY_JAVA, encoding="utf-8")
 

@@ -70,6 +70,31 @@ CURATED_REPOS: list[dict[str, str]] = [
         "category": "电脑操控",
         "summary": "视觉标注 + 结构化 DOM 混合定位与可靠步骤恢复",
     },
+    {
+        "repo": "mem0ai/mem0",
+        "category": "主动记忆",
+        "summary": "跨会话自动抽取偏好与事实的多层级个人记忆架构（LongMemEval SOTA）",
+    },
+    {
+        "repo": "letta-ai/letta",
+        "category": "状态化伴侣",
+        "summary": "仿操作系统分层核心记忆与归档记忆，支持伴侣主动自演化",
+    },
+    {
+        "repo": "getzep/graphiti",
+        "category": "时序图谱",
+        "summary": "随时间演进的实体关系与习惯偏好时序知识图谱",
+    },
+    {
+        "repo": "johannesjo/super-productivity",
+        "category": "智能规划",
+        "summary": "本地优先的收件箱、今日时间块与每日收尾复盘工作流",
+    },
+    {
+        "repo": "Deyweaver/DeyWeaver",
+        "category": "自然语言日程",
+        "summary": "用自然语言描述目标自动拆解排程与动态调整节奏",
+    },
 ]
 
 

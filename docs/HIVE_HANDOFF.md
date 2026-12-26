@@ -1,6 +1,12 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.18.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.18.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.19.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.19.0)
+
+## v0.19.0 类 ChatGPT 语音声效与动态云球 + Dot/Muse 伴侣与自然语言智能规划 + 手机桌面规划小组件 · 2026-12-26
+
+- **类 ChatGPT 语音声效反馈 + 动态天空云球（`skydive.js` / `styles.css` / `index.html`）**：WebAudio 零外部音频合成按下/发送/取消/勾选清脆谐波声效与触感微震，叠加随人声 RMS 动态脉动的流云球（`#voice-sky-orb`）。
+- **Dot/Muse 个人伴侣 + 中文自然语言智能规划（`planner.js` / `store.py` / `server.py` / `engine.py` / `mobile_local_backend.js`）**：上线收件箱实时中文时间解析（支持全半角冒号 `18：40`、今晚/明天/下周/点半/分钟后、`#标签`、`!重要`）、今日/今晚时间分组、一键设手机闹钟、🌙 每日收尾顺延复盘、Muse 六领域目标与点子收集、Dot/Muse 伴侣取名与个性记忆自动注入。
+- **原生 Android 手机桌面今日规划小组件（`ElaraPlanWidgetProvider.java` / `ElaraWidget`）**：支持应用内一键固定到桌面并实时显示今日/今晚带时间待办，点按直达规划页；跨端大脑同步同步合入规划/目标/点子，自主进化雷达新增 `mem0`/`letta`/`graphiti`/`super-productivity`/`DeyWeaver`。
 
 ## v0.18.0 固定签名免卸载覆盖升级 + 手机独立直登 DeepSeek 官方账号 + 手机打开直进聊天 + 单排排版精修与 Win32 乱码清理 · 2026-12-26
 

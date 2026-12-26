@@ -157,14 +157,30 @@ def merge_brain_payload(engine: OmniEngine, payload: dict[str, Any]) -> dict[str
             lesson_texts.add(txt)
             added_lessons += 1
 
+    existing_plans = engine.store.list_plans()
+    plan_titles = {str(p.get("title") or "").strip().lower() for p in existing_plans}
+    added_plans = 0
+    for pl in payload.get("plans") or []:
+        if not isinstance(pl, dict):
+            continue
+        t = str(pl.get("title") or "").strip()
+        if t and t.lower() not in plan_titles:
+            created = engine.store.add_plan(t, notes=str(pl.get("notes") or ""))
+            if pl.get("status") == "done":
+                engine.store.update_plan(str(created["id"]), status="done")
+            plan_titles.add(t.lower())
+            added_plans += 1
+
     return {
         "ok": True,
         "added_memories": added_mem,
         "added_skills": added_skills,
         "added_lessons": added_lessons,
+        "added_plans": added_plans,
         "memory": engine.evolution.get_memory(),
         "skills": engine.store.list_skills(),
         "lessons": engine.evolution.list_lessons(),
+        "plans": engine.store.list_plans(),
     }
 
 

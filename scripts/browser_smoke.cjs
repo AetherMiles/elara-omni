@@ -223,17 +223,27 @@ async function main() {
     assert.equal(labCheck.hasCompare, true);
     assert.ok(labCheck.meta.includes("Bug 修复"), `Unexpected lab meta: ${labCheck.meta}`);
 
-    // 4) Switch across Chat, API Hub, Skydive, Self-Evolve, Settings + verify Auth & OTA sheets
+    // 4) Switch across Chat, Companion Planner (NLP live test!), API Hub, Skydive, Self-Evolve, Settings
     const navCheck = await client.eval(`(async () => {
       const seen = {};
-      for (const v of ["chat", "apihub", "skydive", "evolve"]) {
+      for (const v of ["chat", "companion", "apihub", "skydive", "evolve"]) {
         document.querySelector('[data-nav="' + v + '"]').click();
         await new Promise(r => setTimeout(r, 320));
         seen[v] = !document.getElementById("view-" + v).classList.contains("hidden");
       }
+      document.querySelector('[data-nav="companion"]').click();
+      await new Promise(r => setTimeout(r, 200));
+      const inp = document.getElementById("pln-quick-input");
+      inp.value = "今天晚上张老师的现代分析技术上课时间提前20分钟，晚上18：40上课 记得带笔和纸";
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      const nlpPreview = document.getElementById("pln-nlp-preview")?.textContent || "";
+      inp.value = "";
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
       const evoCards = document.querySelectorAll("#evo-repo-grid .evo-repo-card").length;
       const hasAuthSheet = !!document.getElementById("agent-auth-sheet");
       const hasOtaSheet = !!document.getElementById("ota-update-sheet");
+      const hasVoiceOrb = !!document.getElementById("voice-sky-orb");
       document.querySelector('[data-nav="skydive"]').click();
       await new Promise(r => setTimeout(r, 200));
       document.querySelector('#sky-target-seg [data-sky-target="phone"]').click();
@@ -242,13 +252,15 @@ async function main() {
       document.getElementById("btn-nav-settings").click();
       await new Promise(r => setTimeout(r, 250));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
-      return { seen, evoCards, hasAuthSheet, hasOtaSheet, phonePaneVisible };
+      return { seen, evoCards, hasAuthSheet, hasOtaSheet, hasVoiceOrb, nlpOk: nlpPreview.includes("18:40") && nlpPreview.includes("今晚"), phonePaneVisible };
     })()`);
     console.log("[4/5] Multi-View Navigation:", JSON.stringify(navCheck));
-    assert.deepEqual(navCheck.seen, { chat: true, apihub: true, skydive: true, evolve: true, settings: true });
-    assert.ok(navCheck.evoCards >= 5, `Expected curated evolve repos, got ${navCheck.evoCards}`);
+    assert.deepEqual(navCheck.seen, { chat: true, companion: true, apihub: true, skydive: true, evolve: true, settings: true });
+    assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.equal(navCheck.hasAuthSheet, true, "DSH-Go agent auth sheet must exist");
     assert.equal(navCheck.hasOtaSheet, true, "DSH-Go OTA update sheet must exist");
+    assert.equal(navCheck.hasVoiceOrb, true, "ChatGPT-style sky voice orb must exist");
+    assert.equal(navCheck.nlpOk, true, "Chinese NLP planner must parse 18:40 & 今晚 live");
     assert.equal(navCheck.phonePaneVisible, true, "Skydive phone self-control pane must open");
 
     // 5) Mobile viewport (390x844) overflow check on Home

@@ -1,5 +1,55 @@
 // Skydive v2 live screen polling, Pipecat-style streamed TTS queue & full-duplex voice input.
 window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, sendPrompt }) {
+  // ── ChatGPT / Apple-Grade WebAudio Harmonic Sound Feedback Engine (Zero External MP3!) ──
+  let soundCtx = null;
+  function playVoiceSound(kind) {
+    if (state.boot?.settings?.voice_sound_feedback === false) return;
+    try {
+      if (navigator.vibrate) {
+        if (kind === "start") navigator.vibrate(14);
+        else if (kind === "send") navigator.vibrate([10, 26, 12]);
+        else if (kind === "cancel") navigator.vibrate(20);
+        else if (kind === "check") navigator.vibrate(8);
+      }
+    } catch {}
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!soundCtx || soundCtx.state === "closed") soundCtx = new AC();
+      if (soundCtx.state === "suspended") soundCtx.resume().catch(() => {});
+      const now = soundCtx.currentTime;
+      const playTone = (freq, startOff, dur, gainPeak, type = "sine") => {
+        const osc = soundCtx.createOscillator();
+        const gain = soundCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + startOff);
+        gain.gain.setValueAtTime(0.0001, now + startOff);
+        gain.gain.exponentialRampToValueAtTime(gainPeak, now + startOff + 0.016);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + startOff + dur);
+        osc.connect(gain);
+        gain.connect(soundCtx.destination);
+        osc.start(now + startOff);
+        osc.stop(now + startOff + dur + 0.02);
+      };
+      if (kind === "start") {
+        // Warm ascending glass-bell triad (ChatGPT voice activation feel)
+        playTone(523.25, 0.00, 0.14, 0.09, "sine");
+        playTone(659.25, 0.05, 0.16, 0.10, "sine");
+        playTone(783.99, 0.10, 0.22, 0.07, "triangle");
+      } else if (kind === "send") {
+        playTone(659.25, 0.00, 0.12, 0.09, "sine");
+        playTone(987.77, 0.06, 0.18, 0.09, "sine");
+      } else if (kind === "cancel") {
+        playTone(440.00, 0.00, 0.10, 0.07, "sine");
+        playTone(311.13, 0.05, 0.14, 0.07, "sine");
+      } else if (kind === "check") {
+        playTone(880.00, 0.00, 0.08, 0.06, "sine");
+        playTone(1174.66, 0.04, 0.11, 0.06, "sine");
+      }
+    } catch {}
+  }
+  window.__elaraPlaySound = playVoiceSound;
+
   function setSkyOrbState(mode, label) {
     const orb = $("sky-orb");
     const pill = $("sky-state-pill");
@@ -120,6 +170,12 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
   function updateVoiceEq(level) {
     initVoiceEq();
     const norm = Math.max(0.06, Math.min(1, Number(level || 0) / 100));
+    const skyOrb = $("voice-sky-orb");
+    if (skyOrb) {
+      const s = (1 + norm * 0.16).toFixed(3);
+      skyOrb.style.setProperty("--orb-scale", s);
+      skyOrb.style.setProperty("--orb-energy", norm.toFixed(2));
+    }
     const n = voiceEqBars.length;
     const t = Date.now() / 130;
     for (let i = 0; i < n; i++) {
@@ -146,6 +202,7 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
 
   function showVoiceOverlay({ holdMode = false, status = "我在听" } = {}) {
     initVoiceEq();
+    playVoiceSound("start");
     voiceCancelled = false;
     voiceHoldMode = holdMode;
     voicePartialText = "";
@@ -285,6 +342,7 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
 
   async function finishOrCancelVoice(cancel = false) {
     voiceCancelled = Boolean(cancel);
+    playVoiceSound(cancel ? "cancel" : "send");
     if (headlessSpeechActive) {
       headlessSpeechActive = false;
       if (cancel) {

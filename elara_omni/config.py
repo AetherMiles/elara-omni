@@ -528,6 +528,10 @@ class HostSettings:
     agent_preset: str = "standard"  # "standard" | "coding" | "cua_fast" | "research"
     theme: str = "mist_blue"  # "mist_blue" (雾蓝) | "midnight" (极夜)
     start_page: str = "auto"  # "auto" (手机直进聊天/电脑工作台) | "chat" | "home"
+    voice_sound_feedback: bool = True  # ChatGPT-style acoustic chimes on voice start/send/cancel
+    companion_name: str = "艾拉拉"  # Customizable Dot/Muse companion name
+    user_callname: str = ""  # Optional user nickname
+    companion_style: str = "dot_warm"  # "dot_warm" | "muse_coach" | "crisp_pro"
     font_size: int = 15
     collapse_process_on_done: bool = True
     pet_enabled: bool = True

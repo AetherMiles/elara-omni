@@ -11,7 +11,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.18.1";
+  const APP_VER = "0.19.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const DS_PLATFORM = "https://platform.deepseek.com";
@@ -125,6 +125,10 @@
   let settings = Object.assign({
     theme: "mist_blue",
     start_page: "auto",
+    voice_sound_feedback: true,
+    companion_name: "艾拉拉",
+    user_callname: "",
+    companion_style: "dot_warm",
     thinking_effort: "medium",
     plan_mode: false,
     permission_mode: "confirm_writes",
@@ -967,10 +971,14 @@
     const lessonNote = lessons.length ? `\n历史避坑经验：\n${lessons.slice(0, 8).map((l) => `- ${l.lesson}`).join("\n")}` : "";
     const memNote = memoryText ? `\n用户长期记忆：\n${memoryText}` : "";
     const planNote = settings.plan_mode ? "\n当前为计划模式：先输出结构化分步方案再执行。" : "";
+    const cname = settings.companion_name || "艾拉拉";
+    const ucall = settings.user_callname ? `，用户希望你称呼 TA 为「${settings.user_callname}」` : "";
+    const activePl = plans.filter((p) => p.status !== "done").slice(0, 6).map((p) => `- ${p.title}`).join("\n");
+    const planCtx = activePl ? `\n用户当前规划与待办：\n${activePl}` : "";
     const wire = [
       {
         role: "system",
-        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 全能 AI 助手（不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅简洁作答。${planNote}${lessonNote}${memNote}`,
+        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 个人智能体（专属名字「${cname}」${ucall}，不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅温暖简洁作答。${planNote}${planCtx}${lessonNote}${memNote}`,
       },
       ...list.slice(-14).map((m) => ({ role: m.role, content: m.content })),
     ];
@@ -1186,6 +1194,11 @@
     { repo: "anthropics/claude-code", category: "Agent 架构", description: "有界工具循环、精准 diff 编辑与测试验证闭环", url: "https://github.com/anthropics/claude-code" },
     { repo: "openai/codex", category: "Agent 架构", description: "隔离工作区执行与人工确认合并工作流", url: "https://github.com/openai/codex" },
     { repo: "browser-use/browser-use", category: "手机与屏幕操控", description: "视觉标注与结构化节点树混合定位", url: "https://github.com/browser-use/browser-use" },
+    { repo: "mem0ai/mem0", category: "主动记忆", description: "跨会话自动抽取偏好与事实的多层级个人记忆架构", url: "https://github.com/mem0ai/mem0" },
+    { repo: "letta-ai/letta", category: "状态化伴侣", description: "分层核心记忆与归档记忆，支持个人智能体长期自演化", url: "https://github.com/letta-ai/letta" },
+    { repo: "getzep/graphiti", category: "时序图谱", description: "随时间演进的偏好与实体关系知识图谱", url: "https://github.com/getzep/graphiti" },
+    { repo: "johannesjo/super-productivity", category: "智能规划", description: "本地优先的收件箱、今日时间块与每日收尾工作流", url: "https://github.com/johannesjo/super-productivity" },
+    { repo: "Deyweaver/DeyWeaver", category: "自然语言日程", description: "用自然语言自动拆解排程与动态调整节奏", url: "https://github.com/Deyweaver/DeyWeaver" },
   ];
 
   // ── Relay Transfer & Brain Sync to Paired PC Host (from Standalone Mode!) ──
@@ -1206,6 +1219,7 @@
         if (typeof data.memory === "string") { memoryText = data.memory; save("memory", memoryText); }
         if (Array.isArray(data.skills)) { skills = data.skills; save("skills", skills); }
         if (Array.isArray(data.lessons)) { lessons = data.lessons; save("lessons", lessons); }
+        if (Array.isArray(data.plans)) { plans = data.plans; save("plans", plans); }
       }
       return jsonResp(data, resp.status);
     } catch {
@@ -1228,7 +1242,7 @@
 
     if (path.startsWith("/api/transfer/")) {
       if (path === "/api/transfer/sync-brain" && method === "POST") {
-        return proxyToPairedPc(path, "POST", { memory: memoryText, skills, lessons });
+        return proxyToPairedPc(path, "POST", { memory: memoryText, skills, lessons, plans });
       }
       return proxyToPairedPc(path, method, body);
     }
@@ -1497,12 +1511,49 @@
       return jsonResp({ lessons, evolution: evoStats() });
     }
     if (path === "/api/plans" && method === "POST") {
-      plans.unshift({ id: uid("p"), title: body.title || "", status: "todo" }); save("plans", plans);
+      plans.unshift({ id: uid("p"), title: body.title || "", status: "todo", notes: String(body.notes || ""), created_at: nowIso(), updated_at: nowIso() });
+      save("plans", plans);
       return jsonResp({ plans });
     }
     if (path === "/api/plans/status" && method === "POST") {
-      const p = plans.find((x) => x.id === body.id); if (p) p.status = body.status || "done"; save("plans", plans);
+      const p = plans.find((x) => x.id === body.id); if (p) { p.status = body.status || "done"; p.updated_at = nowIso(); }
+      save("plans", plans);
       return jsonResp({ plans });
+    }
+    if (path === "/api/plans/update" && method === "POST") {
+      const p = plans.find((x) => x.id === body.id);
+      if (p) {
+        if ("status" in body) p.status = String(body.status);
+        if ("title" in body) p.title = String(body.title);
+        if ("notes" in body) p.notes = String(body.notes);
+        p.updated_at = nowIso();
+        save("plans", plans);
+      }
+      return jsonResp({ ok: true, plans });
+    }
+    if (path === "/api/plans/shutdown" && method === "POST") {
+      const refl = String(body.reflection || "").trim();
+      if (refl) {
+        const stamp = nowIso().slice(0, 10);
+        memoryText = `${memoryText ? `${memoryText}\n` : ""}- [${stamp} 每日收尾] ${refl}`.slice(-8000);
+        save("memory", memoryText);
+      }
+      let rolled = 0;
+      if (body.roll_unfinished) {
+        const tom = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+        for (const p of plans) {
+          if (p.status === "done" || !String(p.notes || "").startsWith("{")) continue;
+          try {
+            const m = JSON.parse(p.notes);
+            if ((m.kind || "task") === "task" && (m.bucket === "today" || m.bucket === "evening")) {
+              m.bucket = "upcoming"; m.due_date = tom; m.date_label = "明天";
+              p.notes = JSON.stringify(m); p.updated_at = nowIso(); rolled++;
+            }
+          } catch {}
+        }
+        save("plans", plans);
+      }
+      return jsonResp({ ok: true, rolled, plans });
     }
     if (path.startsWith("/api/plans/") && method === "DELETE") {
       plans = plans.filter((x) => x.id !== path.split("/")[3]); save("plans", plans);

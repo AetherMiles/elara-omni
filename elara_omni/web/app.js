@@ -295,7 +295,7 @@
 
   function setView(name) {
     state.view = name;
-    for (const v of ["home", "chat", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
+    for (const v of ["home", "chat", "companion", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
     document.querySelectorAll(".sb-nav-btn").forEach((b) => {
@@ -318,6 +318,7 @@
     }
     closeOverlays();
     if (name === "home") station.home();
+    if (name === "companion") companionPlanner?.show?.();
     if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "apihub") renderApiHubPage();
@@ -652,11 +653,17 @@
 
     if (!state._initialViewChosen) {
       state._initialViewChosen = true;
-      const pref = state.boot.settings.start_page || "auto";
-      const wantChat = pref === "chat" || (pref === "auto" && (!isDesktop() || window.__ELARA_STANDALONE__));
-      state.view = wantChat ? "chat" : "home";
+      const widgetTarget = window.ElaraWidget?.consumePendingView?.() || "";
+      if (widgetTarget === "companion") {
+        state.view = "companion";
+      } else {
+        const pref = state.boot.settings.start_page || "auto";
+        const wantChat = pref === "chat" || (pref === "auto" && (!isDesktop() || window.__ELARA_STANDALONE__));
+        state.view = wantChat ? "chat" : "home";
+      }
     }
     setView(state.view);
+    companionPlanner?.syncWidget?.();
     if (state.view === "chat" && !state.activeConvId && state.boot.conversations.length) {
       await selectConversation(state.boot.conversations[0].id);
     }
@@ -1387,6 +1394,11 @@
     startVoiceListen, syncSkydiveStatus, startSkydivePoll,
   } = skydive;
 
+  const companionPlanner = window.createCompanionPlanner
+    ? window.createCompanionPlanner({ $, api, esc, state, toast, openDialog, saveSetting, sendPrompt, setView })
+    : null;
+  window.__elaraOpenView = (v) => { if (v) setView(v); };
+
   const features = window.createFeatures({
     $, api, esc, state, toast, fmtTime, enhanceSelects, bootstrap, setView,
     selectConversation, toggleInspector, openHiveSheet, setBillingRoute,
@@ -1621,6 +1633,7 @@
         : Boolean(document.fullscreenElement);
     }
     $("set-collapse").checked = Boolean(s.collapse_process_on_done);
+    if ($("set-voice-sound")) $("set-voice-sound").checked = s.voice_sound_feedback !== false;
     $("set-ota-url").value = s.ota_manifest_url || "";
     $("about-ver").textContent = `${buildVersionTag(state.boot)} · ${state.boot.host.lan_url}`;
     enhanceSelects($("view-settings"));
@@ -2179,6 +2192,13 @@
   }
   if ($("set-fullscreen")) $("set-fullscreen").onchange = (e) => applyFullscreenMode(e.target.checked);
   $("set-collapse").onchange = (e) => saveSetting({ collapse_process_on_done: e.target.checked });
+  if ($("set-voice-sound")) {
+    $("set-voice-sound").onchange = (e) => {
+      saveSetting({ voice_sound_feedback: e.target.checked });
+      if (e.target.checked) window.__elaraPlaySound?.("start");
+      toast(e.target.checked ? "已开启语音音效与触感反馈" : "已静音语音按键反馈");
+    };
+  }
   $("btn-save-ota").onclick = async () => { await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() }); $("update-msg").textContent = "已保存更新源。"; toast("OTA 更新源已保存", "ok"); };
   if ($("btn-set-phone-ctrl")) {
     $("btn-set-phone-ctrl").onclick = () => {

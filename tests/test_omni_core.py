@@ -579,7 +579,7 @@ class OmniCoreTests(unittest.TestCase):
             (fake_web / "mobile_local_backend.js").write_text("// standalone", encoding="utf-8")
             mob = root_fake / "mobile_app"
             mob.mkdir(parents=True, exist_ok=True)
-            (mob / "package.json").write_text('{"version":"0.18.1"}', encoding="utf-8")
+            (mob / "package.json").write_text('{"version":"0.19.0"}', encoding="utf-8")
             (mob / "elara-debug.p12").write_bytes(b"MOCKPKCS12")
             jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
             jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
@@ -614,8 +614,8 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue((mob / "www" / "mobile_local_backend.js").is_file())
             self.assertIn("full-ui", (mob / "www" / "index.html").read_text(encoding="utf-8"))
             g_out = gradle.read_text(encoding="utf-8")
-            self.assertIn("versionCode 18001", g_out)
-            self.assertIn('versionName "0.18.1"', g_out)
+            self.assertIn("versionCode 19000", g_out)
+            self.assertIn('versionName "0.19.0"', g_out)
             self.assertIn("signingConfigs", g_out)
             self.assertIn('storeFile file("elara-debug.p12")', g_out)
             self.assertTrue((mob / "android" / "app" / "elara-debug.p12").is_file())
@@ -629,6 +629,8 @@ class OmniCoreTests(unittest.TestCase):
             self.assertIn("RECOGNIZE_SPEECH", m_out)
             self.assertIn("RecognitionService", m_out)
             self.assertIn("ElaraAccessibilityService", m_out)
+            self.assertIn("ElaraPlanWidgetProvider", m_out)
+            self.assertIn("APPWIDGET_UPDATE", m_out)
             self.assertIn("adjustResize", m_out)
             s_out = styles.read_text(encoding="utf-8")
             self.assertIn("android:statusBarColor", s_out)
@@ -636,9 +638,18 @@ class OmniCoreTests(unittest.TestCase):
             xml_dir = mob / "android" / "app" / "src" / "main" / "res" / "xml"
             self.assertTrue((xml_dir / "elara_accessibility_config.xml").is_file())
             self.assertTrue((xml_dir / "file_paths.xml").is_file())
+            self.assertTrue((xml_dir / "elara_plan_widget_info.xml").is_file())
+            res_root = mob / "android" / "app" / "src" / "main" / "res"
+            self.assertTrue((res_root / "layout" / "elara_plan_widget.xml").is_file())
+            self.assertTrue((res_root / "drawable" / "elara_widget_bg.xml").is_file())
             java_dir = mob / "android" / "app" / "src" / "main" / "java" / "ai" / "elara" / "omni"
             act_txt = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
             svc_txt = (java_dir / "ElaraAccessibilityService.java").read_text(encoding="utf-8")
+            wdg_txt = (java_dir / "ElaraPlanWidgetProvider.java").read_text(encoding="utf-8")
+            self.assertIn("ElaraWidget", act_txt)
+            self.assertIn("requestPinAppWidget", act_txt)
+            self.assertIn("AppWidgetProvider", wdg_txt)
+            self.assertNotIn("\r", wdg_txt)
             self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", act_txt)
             self.assertIn("ElaraSystemBars", act_txt)
             self.assertIn("ElaraPhone", act_txt)
@@ -880,6 +891,26 @@ class OmniCoreTests(unittest.TestCase):
         self.assertEqual(_clean_window_title("Program Manager"), "")
         self.assertEqual(_clean_window_title("微信"), "微信")
         self.assertEqual(_clean_window_title("Windows PowerShell"), "Windows PowerShell")
+
+    def test_companion_persona_and_plan_update_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = OmniStore(Path(td) / "omni.sqlite3")
+            pl = st.add_plan(
+                "张老师的现代分析技术上课",
+                notes=json.dumps(
+                    {"kind": "task", "bucket": "evening", "due_time": "18:40"},
+                    ensure_ascii=False,
+                ),
+            )
+            st.update_plan(pl["id"], status="done")
+            items = st.list_plans()
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["status"], "done")
+            ss = SettingsStore(Path(td) / "settings.json")
+            self.assertEqual(ss.get().companion_name, "艾拉拉")
+            self.assertTrue(ss.get().voice_sound_feedback)
+            ss.update({"companion_name": "小慕", "user_callname": "Zoe"})
+            self.assertEqual(ss.get().companion_name, "小慕")
 
 
 if __name__ == "__main__":

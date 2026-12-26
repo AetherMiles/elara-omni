@@ -655,11 +655,28 @@ class OmniStore:
                 ).fetchall()
             ]
 
-    def update_plan(self, plan_id: str, status: str) -> None:
+    def update_plan(
+        self,
+        plan_id: str,
+        status: str | None = None,
+        *,
+        title: str | None = None,
+        notes: str | None = None,
+    ) -> None:
+        sets: list[str] = ["updated_at=?"]
+        vals: list[Any] = [_now()]
+        if status is not None:
+            sets.append("status=?")
+            vals.append(status)
+        if title is not None:
+            sets.append("title=?")
+            vals.append(title.strip()[:240])
+        if notes is not None:
+            sets.append("notes=?")
+            vals.append(notes.strip())
+        vals.append(plan_id)
         with self._lock, self._conn() as c:
-            c.execute(
-                "UPDATE plans SET status=?, updated_at=? WHERE id=?", (status, _now(), plan_id)
-            )
+            c.execute(f"UPDATE plans SET {', '.join(sets)} WHERE id=?", vals)
 
     def delete_plan(self, plan_id: str) -> None:
         with self._lock, self._conn() as c:

@@ -1,8 +1,18 @@
-# ELARA Omni (v0.18.0)
+# ELARA Omni (v0.19.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.19.0 类 ChatGPT 语音声效与动态云球 + Dot/Muse 个人伴侣与中文自然语言智能规划 + 手机桌面今日规划小组件 + 热门开源精华融入
+
+- **类 ChatGPT 语音声效反馈与动态云球（`skydive.js` / `styles.css` / `index.html`）**：内置零依赖 WebAudio 谐波玻璃音效与微震触感反馈（按下说话、发送、取消与勾选待办均带清脆高级声效），语音界面中央升级为随实时人声分贝呼吸形变的蓝白流云球（`#voice-sky-orb`），设置页可随时开关。
+- **Dot / Muse 风格个人伴侣 + 中文自然语言智能规划（`planner.js` / `store.py` / `server.py` / `engine.py`）**：
+  - 侧栏新增 **「伴侣与规划」** 一级视图，集齐 **📥 规划 / 🎯 目标 / 💡 点子 / ✨ 伴侣** 四大标签；
+  - 规划收件箱输入任意中文自然语言（如「今天晚上张老师的现代分析技术上课时间提前20分钟，晚上18：40上课 记得带笔和纸」），实时离线解析出 `今天 18:40 · 周六` 与 `🌙 今晚` 可移除标签并自动归类到 **收件箱 / 今天 / 今晚 / 即将到来**，有具体时间的事项支持一键 **⏰ 设手机系统闹钟** 与右下角 **🌙 每日收尾**（顺延未完成 + 沉淀每日小结到记忆）；
+  - 支持给专属智能体自定义取名（艾拉拉 / 小慕 / Dot / Phoenix / 自定义）、选择陪伴风格与追踪六大生活领域目标，伴侣个性与今日日程自动注入系统记忆上下文。
+- **原生 Android 手机桌面今日规划小组件（`ElaraPlanWidgetProvider.java` / `ElaraWidget`）**：每次新增或完成任务自动刷新手机桌面小组件，在「伴侣与规划」右上角点 **「📌 放到手机桌面」** 一键固定到澎湃 OS / Android 桌面，随时看今晚 `18:40` 安排并点按直达规划页。
+- **热门开源精华融入（`self_evolve.py` / `transfer_hub.py`）**：汲取 `mem0ai/mem0`、`letta-ai/letta`、`getzep/graphiti`、`pipecat-ai/pipecat`、`johannesjo/super-productivity`、`Deyweaver/DeyWeaver` 架构精髓并全部纳入自主进化雷达；同步支持手机 ↔ 电脑一键无损合并规划、目标与点子。
 
 ## v0.18.0 固定签名免卸载覆盖升级 + 手机独立直登 DeepSeek 官方账号 + 手机打开直进聊天 + 单排排版精修与 Win32 乱码清理
 

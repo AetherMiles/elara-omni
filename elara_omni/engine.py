@@ -379,9 +379,37 @@ class OmniEngine:
             "research": "\n[预设：深度调研] 优先联网核验一手来源，结构化对比并附明确结论。",
         }
         preset_note = preset_map.get(s.agent_preset, "")
+        cname = str(getattr(s, "companion_name", "") or "艾拉拉").strip()
+        ucall = str(getattr(s, "user_callname", "") or "").strip()
+        cstyle = str(getattr(s, "companion_style", "") or "dot_warm").strip()
+        style_hint = {
+            "dot_warm": "风格像 Dot/Muse：温暖自然、主动关心并记住用户的习惯与日程节奏。",
+            "muse_coach": "风格像个人成长教练：善用目标拆解、温和复盘与每日收尾陪伴。",
+            "crisp_pro": "风格干练高效：直接给结论、精准执行、零冗余废话。",
+        }.get(cstyle, "")
+        who_line = f"你的专属名字是「{cname}」" + (
+            f"，用户希望你称呼 TA 为「{ucall}」" if ucall else ""
+        )
+        active_plans = [p for p in self.store.list_plans() if p.get("status") != "done"][:8]
+        plan_ctx = ""
+        if active_plans:
+            lines_p = []
+            for p in active_plans:
+                meta = {}
+                try:
+                    raw_n = str(p.get("notes") or "")
+                    if raw_n.startswith("{"):
+                        meta = json.loads(raw_n)
+                except ValueError:
+                    pass
+                tm = f" [{meta.get('due_date', '')} {meta.get('due_time', '')}]".strip()
+                lines_p.append(f"- {p.get('title', '')}{(' ' + tm) if tm != '[]' else ''}")
+            plan_ctx = "\n[用户当前规划与待办]\n" + "\n".join(lines_p)
         return (
-            "你是 ELARA Omni，全能个人 AI 助手与电脑管家，运行在用户的 Windows 主机上。\n"
-            "你不局限于任何单一项目：日常问答、知识科普、写作分析、联网检索、电脑管控、软件安装、"
+            f"你是 ELARA Omni（{who_line}），全能个人 AI 伴侣与电脑管家，"
+            "运行在用户的 Windows 主机上。\n"
+            f"{style_hint}\n"
+            "你不局限于任何单一项目：日常问答、日程规划、目标拆解、知识科普、联网检索、电脑管控、软件安装、"
             "文件处理与编程开发都同等擅长。\n"
             f"当前默认工作区：{workspace or Path.home()}。\n"
             f"{vision_hint}\n"
@@ -399,7 +427,7 @@ class OmniEngine:
             "7. 如果用户询问在哪设置执行步数/工具轮次上限，直接回答可在「设置 → AI → 最大执行步数」"
             "「顶栏模型胶囊弹窗 → 最大执行步数」或「右侧会话面板」随时调整（支持 8–200 步），"
             "不要调用工具去搜索源码。"
-            f"{plan_note}{preset_note}{lesson_note}{mem_note}{ws_note}"
+            f"{plan_note}{preset_note}{plan_ctx}{lesson_note}{mem_note}{ws_note}"
         )
 
     def list_pending_approvals(self, conv_id: str = "") -> list[dict[str, Any]]:
