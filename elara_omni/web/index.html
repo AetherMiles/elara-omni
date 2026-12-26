@@ -4,11 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
   <meta name="theme-color" content="#EBF1FE" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>ELARA Omni · 全能自主进化工作台</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.12.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.12.1" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
   <link rel="stylesheet" href="/lab.css?v=12" />
@@ -898,6 +901,14 @@
                   <option value="midnight" data-sub="护眼低对比深海石板深色">深海石板</option>
                 </select>
               </div>
+              <div class="group-row" data-kw="全屏 沉浸 fullscreen 状态栏">
+                <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></span>
+                <div class="row-body">
+                  <div class="row-title">纯沉浸全屏模式</div>
+                  <div class="row-sub">手机端隐藏系统状态栏 / 桌面端切换浏览器全屏</div>
+                </div>
+                <label class="ios-switch"><input id="set-fullscreen" type="checkbox" /><span class="ios-slider"></span></label>
+              </div>
               <div class="group-row" data-kw="折叠 执行过程">
                 <span class="ico-badge round ico-slate"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
                 <div class="row-body"><div class="row-title">完成后折叠执行过程</div></div>
@@ -927,7 +938,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.12.0</div>
+                  <div id="about-ver" class="row-sub">v0.12.1</div>
                 </div>
               </div>
             </div>
@@ -1019,7 +1030,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.12.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.12.1</div>
           </div>
         </div>
       </div>
@@ -1309,9 +1320,9 @@
   <script src="/command.js?v=13"></script>
   <script src="/hive.js?v=13"></script>
   <script src="/lab.js?v=13"></script>
-  <script src="/skydive.js?v=14"></script>
-  <script src="/features.js?v=14"></script>
-  <script src="/evolve.js?v=14"></script>
-  <script src="/app.js?v=14"></script>
+  <script src="/skydive.js?v=15"></script>
+  <script src="/features.js?v=15"></script>
+  <script src="/evolve.js?v=15"></script>
+  <script src="/app.js?v=15"></script>
 </body>
 </html>

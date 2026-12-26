@@ -32,37 +32,7 @@ jobs:
         run: |
           npm install
           npx cap add android
-          python3 - <<'PY'
-          from pathlib import Path
-          import json, re
-          version = json.loads(Path("package.json").read_text())["version"]
-          major, minor, patch = map(int, version.split("."))
-          code = major*1000000 + minor*1000 + patch
-          gradle = Path("android/app/build.gradle")
-          text = gradle.read_text()
-          text, c = re.subn(r"versionCode\s+\d+", f"versionCode {code}", text)
-          text, n = re.subn(r'versionName\s+"[^"]+"', f'versionName "{version}"', text)
-          assert c == n == 1
-          gradle.write_text(text)
-
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          txt = p.read_text(encoding="utf-8")
-          if 'usesCleartextTraffic' not in txt:
-              txt = txt.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
-          if 'RECORD_AUDIO' not in txt:
-              txt = txt.replace(
-                  'android.permission.INTERNET" />',
-                  'android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
-                  1,
-              )
-          if 'android.permission.CAMERA' not in txt:
-              txt = txt.replace(
-                  'android.permission.INTERNET" />',
-                  'android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />',
-                  1,
-              )
-          p.write_text(txt, encoding="utf-8")
-          PY
+          python3 scripts/patch_android.py
           npx cap sync android
 
       - name: Assemble Android APK
@@ -84,7 +54,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：总指挥、独立工作区、任务树、模型验收和版本化协作技能'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：真全屏 Edge-to-Edge 沉浸界面、实时相机扫码直连、DSH Go 引擎登录引导、双向跟手侧滑抽屉与开源自主进化引擎'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

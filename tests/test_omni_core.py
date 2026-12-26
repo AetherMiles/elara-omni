@@ -553,6 +553,65 @@ class OmniCoreTests(unittest.TestCase):
                 lab.delete_proposal(prop["id"])
                 self.assertIsNone(lab.get_proposal(prop["id"]))
 
+    def test_android_edge_to_edge_patcher(self) -> None:
+        import importlib.util
+
+        patcher_path = (
+            Path(__file__).resolve().parent.parent / "mobile_app" / "scripts" / "patch_android.py"
+        )
+        spec = importlib.util.spec_from_file_location("patch_android", patcher_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as td:
+            mob = Path(td)
+            (mob / "package.json").write_text('{"version":"0.12.1"}', encoding="utf-8")
+            gradle = mob / "android" / "app" / "build.gradle"
+            gradle.parent.mkdir(parents=True, exist_ok=True)
+            gradle.write_text('versionCode 1\nversionName "1.0"\n', encoding="utf-8")
+            manifest = mob / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                '<manifest><uses-permission android:name="android.permission.INTERNET" />'
+                '<application><activity android:name=".MainActivity" /></application></manifest>',
+                encoding="utf-8",
+            )
+            styles = mob / "android" / "app" / "src" / "main" / "res" / "values" / "styles.xml"
+            styles.parent.mkdir(parents=True, exist_ok=True)
+            styles.write_text(
+                '<resources><style name="AppTheme.NoActionBar"></style></resources>',
+                encoding="utf-8",
+            )
+
+            mod.patch_android_project(mob)
+
+            self.assertIn("versionCode 12001", gradle.read_text(encoding="utf-8"))
+            self.assertIn('versionName "0.12.1"', gradle.read_text(encoding="utf-8"))
+            m_out = manifest.read_text(encoding="utf-8")
+            self.assertIn("android.permission.CAMERA", m_out)
+            self.assertIn("android.permission.RECORD_AUDIO", m_out)
+            self.assertIn("adjustResize", m_out)
+            s_out = styles.read_text(encoding="utf-8")
+            self.assertIn("android:statusBarColor", s_out)
+            self.assertIn("android:navigationBarColor", s_out)
+            act = (
+                mob
+                / "android"
+                / "app"
+                / "src"
+                / "main"
+                / "java"
+                / "ai"
+                / "elara"
+                / "omni"
+                / "MainActivity.java"
+            )
+            act_txt = act.read_text(encoding="utf-8")
+            self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", act_txt)
+            self.assertIn("ElaraSystemBars", act_txt)
+            self.assertIn("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES", act_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,10 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.12.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.12.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.12.1](https://github.com/AetherMiles/elara-omni/releases/tag/v0.12.1)
+
+## v0.12.1 真全屏 Edge-to-Edge 与沉浸模式 · 2026-12-26
+
+- **Android 原生 Edge-to-Edge 全面屏**（`mobile_app/scripts/patch_android.py`）：`MainActivity.java` 启用 `WindowCompat.setDecorFitsSystemWindows(window, false)`、透明状态栏与导航栏、`LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` 与 `setNavigationBarContrastEnforced(false)`，彻底消除顶部深色状态条与底部白色导航条；通过 `ElaraSystemBars` JS 桥同步精确安全区 `--native-inset-top/bottom`、IME 键盘避让、随晨雾蓝/深海石板自动反转状态栏图标色，并在「设置 → 外观与体验」及 `Ctrl+K` 提供 **「纯沉浸全屏模式」** 一键开关（手机端可完全隐藏状态栏，桌面端支持浏览器全屏）；同步升级 PWA `manifest.json` 为 `"display": "fullscreen"`。
 
 ## v0.12.0 核心升级总览 · 2026-12-26
 
@@ -56,5 +60,5 @@ python -m unittest discover -s tests -v
 node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
 ```
 
-- Android APK 随 `v0.12.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 12000`，含 `ELARA-Omni-v0.12.0.apk`、`latest.json` 与 `SHA256SUMS`，并自动注入 `CAMERA` 扫码权限）。
+- Android APK 随 `v0.12.1` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 12001`，含 Edge-to-Edge 全屏、相机扫码权限、`ELARA-Omni-v0.12.1.apk`、`latest.json` 与 `SHA256SUMS`）。
 - 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。

@@ -3,6 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#EBF1FE" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>ELARA Omni App</title>
   <style>
     :root {
@@ -17,17 +21,23 @@
       --danger: #c6394b;
       --rule: rgba(15, 23, 42, 0.08);
       --spring: cubic-bezier(0.22, 1, 0.36, 1);
+      --safe-t: max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px));
+      --safe-b: max(env(safe-area-inset-bottom, 0px), var(--native-inset-bottom, 0px));
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
+    html, body {
       margin: 0;
+      width: 100%;
+      min-height: 100dvh;
+    }
+    body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "HarmonyOS Sans SC", "PingFang SC", sans-serif;
       background:
         radial-gradient(75% 45% at 88% 4%, rgba(124, 152, 238, 0.22), transparent 70%),
         linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bot) 100%);
+      background-attachment: fixed;
       color: var(--ink);
-      min-height: 100dvh;
-      padding: calc(18px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));
+      padding: calc(18px + var(--safe-t)) 16px calc(28px + var(--safe-b));
     }
     .wrap { max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .hero { text-align: center; padding: 12px 0 4px; }
@@ -209,8 +219,8 @@
       <div class="row" style="justify-content:flex-start;gap:12px;">
         <img src="elara-icon.png" style="width:46px;height:46px;border-radius:14px;object-fit:cover;" alt="" />
         <div>
-          <div id="ota-modal-ver" class="title" style="font-size:16px;">ELARA Omni v0.12.0</div>
-          <div id="ota-modal-sub" class="desc">当前 v0.12.0 · 建议更新</div>
+          <div id="ota-modal-ver" class="title" style="font-size:16px;">ELARA Omni v0.12.1</div>
+          <div id="ota-modal-sub" class="desc">当前 v0.12.1 · 建议更新</div>
         </div>
       </div>
       <div id="ota-modal-notes" class="ota-notes-box"></div>
@@ -222,9 +232,25 @@
   </div>
 
   <script>
-    const APP_VERSION = "0.12.0";
+    const APP_VERSION = "0.12.1";
     const FALLBACK_OTA_URL = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
     const $ = (id) => document.getElementById(id);
+
+    function syncNativeBars() {
+      try {
+        if (window.ElaraSystemBars?.getInsetsJson) {
+          const info = JSON.parse(window.ElaraSystemBars.getInsetsJson());
+          document.documentElement.style.setProperty("--native-inset-top", `${info.top || 0}px`);
+          document.documentElement.style.setProperty("--native-inset-bottom", `${info.bottom || 0}px`);
+          window.ElaraSystemBars.setDarkTheme?.(false);
+        }
+      } catch {}
+    }
+    window.__elaraApplyInsets = (t, b) => {
+      document.documentElement.style.setProperty("--native-inset-top", `${t || 0}px`);
+      document.documentElement.style.setProperty("--native-inset-bottom", `${b || 0}px`);
+    };
+    syncNativeBars();
     const loadHosts = () => { try { return JSON.parse(localStorage.getItem("elara_hosts") || "[]"); } catch { return []; } };
     const saveHosts = (list) => localStorage.setItem("elara_hosts", JSON.stringify(list));
     let otaPayload = null;

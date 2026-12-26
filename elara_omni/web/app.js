@@ -521,9 +521,75 @@
     }
   }
 
+  function syncNativeInsets() {
+    try {
+      if (window.ElaraSystemBars?.getInsetsJson) {
+        const info = JSON.parse(window.ElaraSystemBars.getInsetsJson());
+        document.documentElement.style.setProperty("--native-inset-top", `${info.top || 0}px`);
+        document.documentElement.style.setProperty("--native-inset-bottom", `${info.bottom || 0}px`);
+        if ($("set-fullscreen") && typeof info.immersive === "boolean") {
+          $("set-fullscreen").checked = info.immersive;
+        }
+      }
+    } catch {}
+  }
+
+  window.__elaraApplyInsets = (top, bottom) => {
+    document.documentElement.style.setProperty("--native-inset-top", `${top || 0}px`);
+    document.documentElement.style.setProperty("--native-inset-bottom", `${bottom || 0}px`);
+  };
+
+  function syncThemeChrome(theme) {
+    const isDark = theme === "midnight";
+    document.body.dataset.theme = isDark ? "midnight" : "mist_blue";
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", isDark ? "#1D222C" : "#EBF1FE");
+    try {
+      window.ElaraSystemBars?.setDarkTheme?.(isDark);
+    } catch {}
+  }
+
+  async function applyFullscreenMode(enabled, { silent = false } = {}) {
+    localStorage.setItem("elara_immersive", enabled ? "1" : "0");
+    if (window.ElaraSystemBars?.setImmersive) {
+      try {
+        window.ElaraSystemBars.setImmersive(Boolean(enabled));
+        if (!silent) toast(enabled ? "已开启纯沉浸全屏（边缘轻滑可呼出状态栏）" : "已切回 Edge-to-Edge 全屏模式");
+      } catch {}
+      return;
+    }
+    try {
+      if (enabled) {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        if (!silent) toast("已进入全屏模式（按 Esc 退出）");
+      } else {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+        if (!silent) toast("已退出浏览器全屏");
+      }
+    } catch {
+      if (!silent) toast("当前浏览器限制自动全屏，请点击地址栏全屏或使用 Android App");
+    }
+  }
+
+  syncNativeInsets();
+  window.addEventListener("resize", syncNativeInsets, { passive: true });
+  document.addEventListener("fullscreenchange", () => {
+    if ($("set-fullscreen") && !window.ElaraSystemBars?.setImmersive) {
+      $("set-fullscreen").checked = Boolean(document.fullscreenElement);
+    }
+  });
+
   async function bootstrap() {
     state.boot = await api("/api/bootstrap");
-    document.body.dataset.theme = state.boot.settings.theme || "mist_blue";
+    syncThemeChrome(state.boot.settings.theme || "mist_blue");
+    syncNativeInsets();
+    if (window.ElaraSystemBars?.setImmersive && localStorage.getItem("elara_immersive") === "1") {
+      applyFullscreenMode(true, { silent: true });
+    }
     syncDevhubLinks();
     const evo = state.boot.evolution;
     const verTag = buildVersionTag(state.boot);
@@ -1431,6 +1497,11 @@
     $("set-web").checked = Boolean(s.web_search_enabled);
     if ($("set-ws-lbl")) $("set-ws-lbl").textContent = s.default_workspace || "~";
     $("set-theme").value = s.theme || "mist_blue";
+    if ($("set-fullscreen")) {
+      $("set-fullscreen").checked = window.ElaraSystemBars?.setImmersive
+        ? localStorage.getItem("elara_immersive") === "1"
+        : Boolean(document.fullscreenElement);
+    }
     $("set-collapse").checked = Boolean(s.collapse_process_on_done);
     $("set-ota-url").value = s.ota_manifest_url || "";
     $("about-ver").textContent = `${buildVersionTag(state.boot)} · ${state.boot.host.lan_url}`;
@@ -1441,7 +1512,7 @@
   async function saveSetting(patch) {
     const r = await api("/api/settings", { method: "POST", body: JSON.stringify(patch) });
     state.boot.settings = r.settings;
-    document.body.dataset.theme = r.settings.theme || "mist_blue";
+    syncThemeChrome(r.settings.theme || "mist_blue");
     updateEngineBadges();
     renderInspectorSession();
   }
@@ -1879,6 +1950,7 @@
   $("set-cua").onchange = (e) => saveSetting({ computer_control_enabled: e.target.checked });
   $("set-web").onchange = (e) => saveSetting({ web_search_enabled: e.target.checked });
   $("set-theme").onchange = (e) => { saveSetting({ theme: e.target.value }); toast(e.target.value === "midnight" ? "已切换深海石板深色" : "已切换晨雾蓝浅色"); };
+  if ($("set-fullscreen")) $("set-fullscreen").onchange = (e) => applyFullscreenMode(e.target.checked);
   $("set-collapse").onchange = (e) => saveSetting({ collapse_process_on_done: e.target.checked });
   $("btn-save-ota").onclick = async () => { await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() }); $("update-msg").textContent = "已保存更新源。"; toast("OTA 更新源已保存", "ok"); };
   $("btn-copy-pair").onclick = async () => {

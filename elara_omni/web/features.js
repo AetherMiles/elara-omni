@@ -138,6 +138,7 @@ window.createFeatures = function ({
       { title: "自主进化 · 开源精华引擎", sub: "抓取热门开源项目 → 隔离工位改码测试 → Diff 确认合入", run: () => setView("evolve") },
       { title: "定时自动化（DSH Schedules）", sub: "管理每天或间隔自动运行的任务", run: () => { setView("features"); openFeatureSubpage("schedules"); } },
       { title: "切换深浅主题", sub: "在晨雾蓝与深海石板间切换", run: () => saveSetting({ theme: state.boot?.settings?.theme === "midnight" ? "mist_blue" : "midnight" }) },
+      { title: "切换纯沉浸全屏模式", sub: "手机端隐藏状态栏 / 桌面端浏览器全屏", run: () => { const el = $("set-fullscreen"); if (el) { el.checked = !el.checked; el.dispatchEvent(new Event("change")); } } },
     ];
     const convItems = (state.boot?.conversations || []).slice(0, 12).map((c) => ({
       title: c.title,
