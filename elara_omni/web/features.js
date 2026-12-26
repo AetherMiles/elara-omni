@@ -134,6 +134,7 @@ window.createFeatures = function ({
       { title: "Developer Hub · AI 视频编导", sub: "打开分镜剧本与漫剧视频编导", run: () => window.open(resolveDevhubUrl("/studio/director/"), "_blank", "noopener") },
       { title: "Skydive 实时语音看屏", sub: "远程指点电脑 + 流式逐句语音", run: () => setView("skydive") },
       { title: "📱 手机本机操控（无障碍自主控制）", sub: "控制你自己的 Android 手机应用、点击、滑动与输入", run: () => { setView("skydive"); document.querySelector('#sky-target-seg [data-sky-target="phone"]')?.click(); } },
+      { title: "📡 手机 ↔ 电脑跨端互传与大脑同步", sub: "双向互传文件、照片、安装包与同步记忆/技能", run: () => { setView("features"); openFeatureSubpage("transfer"); } },
       { title: "蜂巢 · 派发任务", sub: "多 Agent 分工或各想各的", run: () => { setView("hive"); openHiveSheet(); } },
       { title: "Agent 中心 & 能力评估", sub: "管理本机 CLI、多题型实测与官方 DSH 桥接", run: () => setView("agents") },
       { title: "自主进化 · 开源精华引擎", sub: "抓取热门开源项目 → 隔离工位改码测试 → Diff 确认合入", run: () => setView("evolve") },
@@ -398,6 +399,114 @@ window.createFeatures = function ({
           await api(`/api/schedules/${b.dataset.schDel}`, { method: "DELETE" });
           toast("已删除定时任务");
           openFeatureSubpage("schedules");
+        };
+      });
+      return;
+    }
+    if (tool === "transfer") {
+      const data = await api("/api/transfer/list");
+      const items = data.items || [];
+      const errBanner = data.error
+        ? `<div class="row-sub" style="color:var(--warn);margin-bottom:10px;">${esc(data.error)}</div>`
+        : "";
+      const rows = items.map((it) => `
+        <div class="group-row no-ico">
+          <div class="row-body">
+            <div class="row-title">${esc(it.filename)} <span class="tag-pill ${it.sender === "phone" ? "active" : "ok"}">${it.sender === "phone" ? "📱 手机发" : "💻 电脑发"}</span></div>
+            <div class="row-sub">${(Number(it.size_bytes || 0) / 1024).toFixed(1)} KB · ${esc(it.created_at || "")}${it.note ? ` · ${esc(it.note)}` : ""}</div>
+          </div>
+          <div class="row-tail">
+            <button class="act-pill soft" data-tr-dl="${esc(it.download_url || `/api/transfer/download/${it.id}`)}" data-tr-name="${esc(it.filename)}">⬇ 保存</button>
+            <button class="act-pill neutral" data-tr-del="${esc(it.id)}">删</button>
+          </div>
+        </div>`).join("");
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div class="row-title">📡 手机 ↔ 电脑跨端互传与大脑同步</div>
+          <button id="btn-tr-sync-brain" class="act-pill primary" style="height:30px;font-size:12.5px;">🧠 双向同步记忆与技能</button>
+        </div>
+        ${errBanner}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button id="btn-tr-pick" class="act-pill soft">📎 选择文件/照片发送</button>
+          <input id="tr-file-in" type="file" class="hidden" />
+          <input id="tr-text-in" class="clean-input" style="flex:1;min-width:160px;" placeholder="或输入一段跨端快传文本/链接…" />
+          <button id="btn-tr-send-txt" class="act-pill neutral">发文本</button>
+        </div>
+        ${rows || '<div class="row-sub">互传箱暂无文件。选任意文件或照片即可在手机与电脑间高速互传。</div>'}
+      `;
+      $("btn-tr-pick").onclick = () => $("tr-file-in").click();
+      $("tr-file-in").onchange = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        if (file.size > 20 * 1024 * 1024) { toast("单文件建议不超过 20 MB", "err"); return; }
+        toast(`正在发送 ${file.name}…`);
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 8192) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        }
+        const r = await api("/api/transfer/upload", {
+          method: "POST",
+          body: JSON.stringify({
+            filename: file.name,
+            content_b64: btoa(bin),
+            sender: window.__ELARA_STANDALONE__ ? "phone" : "pc",
+          }),
+        });
+        toast(r.ok ? `已发送：${file.name}` : (r.error || "发送失败"), r.ok ? "ok" : "err");
+        openFeatureSubpage("transfer");
+      };
+      $("btn-tr-send-txt").onclick = async () => {
+        const txt = $("tr-text-in").value.trim();
+        if (!txt) return;
+        const r = await api("/api/transfer/upload", {
+          method: "POST",
+          body: JSON.stringify({
+            filename: `note_${Date.now().toString().slice(-6)}.txt`,
+            content_text: txt,
+            sender: window.__ELARA_STANDALONE__ ? "phone" : "pc",
+            note: txt.slice(0, 40),
+          }),
+        });
+        toast(r.ok ? "文本已发送至跨端互传箱" : (r.error || "发送失败"), r.ok ? "ok" : "err");
+        openFeatureSubpage("transfer");
+      };
+      $("btn-tr-sync-brain").onclick = async () => {
+        const r = await api("/api/transfer/sync-brain", { method: "POST", body: JSON.stringify({}) });
+        if (r.ok) {
+          toast(`双向大脑同步完成：新增记忆 ${r.added_memories || 0}、技能 ${r.added_skills || 0}、经验 ${r.added_lessons || 0}`, "ok");
+          await bootstrap();
+        } else {
+          toast(r.error || "同步失败，请确认已配对电脑主机", "err");
+        }
+      };
+      box.querySelectorAll("[data-tr-dl]").forEach((b) => {
+        b.onclick = () => {
+          const url = b.dataset.trDl;
+          const name = b.dataset.trName || "file.bin";
+          let tok = state.token || "";
+          if (!tok) {
+            try {
+              const hs = JSON.parse(localStorage.getItem("elara_hosts") || "[]");
+              tok = hs[0]?.token || "";
+            } catch {}
+          }
+          if (window.ElaraFiles?.downloadToPhone) {
+            toast(`正在保存到手机：${name}…`);
+            window.ElaraFiles.downloadToPhone(url, name, tok);
+          } else {
+            const sep = url.includes("?") ? "&" : "?";
+            window.open(tok ? `${url}${sep}token=${encodeURIComponent(tok)}` : url, "_blank");
+          }
+        };
+      });
+      box.querySelectorAll("[data-tr-del]").forEach((b) => {
+        b.onclick = async () => {
+          await api(`/api/transfer/${encodeURIComponent(b.dataset.trDel)}`, { method: "DELETE" });
+          toast("已删除互传文件");
+          openFeatureSubpage("transfer");
         };
       });
       return;

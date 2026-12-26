@@ -1,8 +1,16 @@
-# ELARA Omni (v0.15.1)
+# ELARA Omni (v0.16.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.16.0 手机 100% 独立离线/5G 全功能运行 + 无 CORS 云端推送更新 + 手机↔电脑跨端互传与大脑同步
+
+- **手机端 100% 独立运行全部功能（无需连电脑，`ElaraNet` + `ElaraFiles` + `mobile_local_backend.js`）**：
+  - 在 `MainActivity.java` 新增原生无 CORS 网络桥 `ElaraNet` 与沙箱工作区文件桥 `ElaraFiles`；
+  - 手机独立版（不连电脑 / 出门 5G）完整运行 **联网搜索 `web_search` / 网页抓取 `fetch_url`、本机文件读写与浏览器、全套手机无障碍操控、流式对话 + Claude/DeepSeek/OpenAI 中转、3 模式蜂巢协作、定时自动化调度器、3 层自主进化（技能/避坑反思/`memory.md`）、自主进化 GitHub 真实检索**，零阉割、零死按钮。
+- **独立手机端直接云端推送更新与原生进度条安装**：通过原生 `ElaraNet` 彻底绕过 GitHub Releases `302` 重定向 CORS 限制（并支持局域网高速中继 + 镜像兜底），手机端不连电脑也能自动检测最新打包 APK，弹窗显示更新日志并走原生 `FileProvider` 进度条直接安装覆盖升级。
+- **可选扫码联动电脑：双向互传文件 + 大脑记忆技能同步 + 远程互控（`transfer_hub.py` / `features.js`）**：新增 **「📡 跨端互传与同步」**（支持在手机独立版中直接连接已配对电脑，高速互传照片/视频/文档/文本、一键保存并调起手机系统打开，一键无损合并同步双端 `memory.md` / 进化技能 / 避坑经验，随时可切换全功能电脑控制）。
 
 ## v0.15.0 手机端 100% 完整同款全功能界面（不阉割）+ 原生应用内下载安装 + 离线语音全通 + 扫码零播放图标
 
@@ -51,7 +59,7 @@
 4. **3 层自主进化引擎 + 顶流零闪烁交互**：轨迹记忆、避坑反思经验、一键技能结晶（Lv/XP）、`memory.md` + `mem0` 结构化事实记忆；晨雾蓝 / 深海石板双主题（与桌面工作台双向换肤同步）、零闪烁 rAF 流式排版、全站 Radix 悬浮下拉菜单、Sonner 轻提示与 `Ctrl+K` / `Ctrl+N` / `Ctrl+/` 快捷键。
 5. **手机扫码直连 + Android APK 自动构建与 OTA 推送更新**：
    - 本地零依赖生成离线配对二维码，同 Wi-Fi 或 Tailscale 手机扫码秒连；
-   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.15.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.15.0) 与 `latest.json` 应用内 OTA 更新清单（100% 完整同款全功能独立界面 + 原生应用内进度条下载安装 + 离线语音全通 + 修复扫码黑屏 + 无障碍手机自控 + 真全屏）。
+   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.16.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.16.0) 与 `latest.json` 应用内 OTA 更新清单（手机 100% 独立全功能运行 + 免 CORS 推送更新原生安装 + 跨端互传与大脑同步 + 无障碍手机自控 + 真全屏）。
 
 ## 快速启动
 ```powershell

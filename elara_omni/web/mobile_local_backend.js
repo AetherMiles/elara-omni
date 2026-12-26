@@ -1,6 +1,7 @@
-// Standalone In-App Virtual Backend for ELARA Omni Android APK.
+// 100% Full-Feature Standalone In-App Backend for ELARA Omni Android APK.
 // Activates ONLY when running standalone inside Capacitor (localhost + ElaraSystemBars)
-// so the phone runs the EXACT SAME 100% full Mist-Glass workbench UI even without a PC!
+// so the phone runs EVERY view & capability independently without needing a PC,
+// while also supporting optional QR/LAN linkage for bidirectional file transfer & brain sync!
 (function () {
   const IS_STANDALONE =
     (location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
@@ -10,8 +11,9 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.15.1";
+  const APP_VER = "0.16.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
+  const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const RISK_WORDS = ["支付密码", "确认付款", "立即支付", "转账确认", "银行卡密码", "恢复出厂", "格式化手机", "确认卸载"];
   const realFetch = window.fetch.bind(window);
   const RealEventSource = window.EventSource;
@@ -23,6 +25,27 @@
   const save = (k, v) => localStorage.setItem(`elara_sa_${k}`, JSON.stringify(v));
   const nowIso = () => new Date().toISOString().slice(0, 19);
   const uid = (p) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
+
+  // ── CORS-Free Native HTTP Helpers (via Android ElaraNet) ──
+  function nativeGet(url, headers = {}) {
+    if (window.ElaraNet?.httpGetJson) {
+      try {
+        return JSON.parse(window.ElaraNet.httpGetJson(url, JSON.stringify(headers)));
+      } catch {}
+    }
+    return null;
+  }
+
+  async function universalGetText(url, headers = {}) {
+    const nat = nativeGet(url, headers);
+    if (nat) return nat;
+    try {
+      const r = await realFetch(url, { headers, cache: "no-store" });
+      return { ok: r.ok, status: r.status, body: await r.text() };
+    } catch (e) {
+      return { ok: false, status: 0, error: String(e) };
+    }
+  }
 
   // ── Persistent On-Phone State ──
   const CHANNEL_PRESETS = {
@@ -53,7 +76,7 @@
     permission_mode: "confirm_writes",
     agent_preset: "standard",
     default_agent: "elara",
-    default_workspace: "Android 本机空间",
+    default_workspace: "Android 沙箱工作区",
     computer_control_enabled: false,
     web_search_enabled: true,
     collapse_process_on_done: true,
@@ -67,13 +90,16 @@
   let conversations = load("convs", []);
   let messagesByConv = load("msgs", {});
   let plans = load("plans", []);
+  let schedules = load("schedules", []);
   let skills = load("skills", [
     { id: "sk_phone_open", name: "快速操控手机应用", description: "打开手机本机应用并读取当前屏幕操作", prompt_template: "帮我打开手机上的 ", level: 1 },
+    { id: "sk_web_brief", name: "全网热点速报", description: "联网搜索今日核心科技/AI 进展并结构化总结", prompt_template: "请联网搜索今天最重要的 AI 开源动态，整理成 5 条要点。", level: 1 },
   ]);
   let lessons = load("lessons", []);
   let memoryText = load("memory", "");
-  let evoXp = load("xp", 10);
+  let evoXp = load("xp", 20);
   let hiveMissions = load("hives", []);
+  let hiveRecipes = load("hive_recipes", []);
   let evoProposals = load("evo_props", []);
   let phoneCfg = Object.assign({
     enabled: true,
@@ -94,21 +120,14 @@
     }
   }
 
-  // Intercept EventSource for /api/stream
   window.EventSource = function (url) {
     const u = String(url || "");
     if (!u.startsWith("/api/stream")) return new RealEventSource(url);
     const parsed = new URL(u, location.origin);
     const cid = parsed.searchParams.get("conv_id") || "__global__";
     const es = {
-      url: u,
-      readyState: 1,
-      onmessage: null,
-      onerror: null,
-      close() {
-        this.readyState = 2;
-        sseListeners.get(cid)?.delete(dispatch);
-      },
+      url: u, readyState: 1, onmessage: null, onerror: null,
+      close() { this.readyState = 2; sseListeners.get(cid)?.delete(dispatch); },
     };
     const dispatch = (ev) => { if (typeof es.onmessage === "function") es.onmessage(ev); };
     if (!sseListeners.has(cid)) sseListeners.set(cid, new Set());
@@ -129,6 +148,13 @@
 
   function activeChannel() {
     return channels.find((c) => c.id === activeChId) || channels[0];
+  }
+
+  function savedPcHost() {
+    try {
+      const hs = JSON.parse(localStorage.getItem("elara_hosts") || "[]");
+      return hs[0] || null;
+    } catch { return null; }
   }
 
   function phoneStatusObj() {
@@ -158,33 +184,22 @@
   }
 
   function execPhoneLocal(action, params = {}) {
-    if (Date.now() < phoneStopUntil) {
-      return { ok: false, message: "刚刚触发了手机操控急停，请稍后再试。" };
-    }
-    if (!window.ElaraPhone?.executeActionJson) {
-      return { ok: false, message: "当前环境缺少原生 Android 手机操控桥。" };
-    }
-    if (!phoneCfg.enabled && action !== "list_apps") {
-      return { ok: false, message: "请在 Skydive「📱 操控手机」打开总开关。" };
-    }
+    if (Date.now() < phoneStopUntil) return { ok: false, message: "刚刚触发了手机操控急停，请稍后再试。" };
+    if (!window.ElaraPhone?.executeActionJson) return { ok: false, message: "当前环境缺少原生 Android 手机操控桥。" };
+    if (!phoneCfg.enabled && action !== "list_apps") return { ok: false, message: "请在 Skydive「📱 操控手机」打开总开关。" };
     const permMap = {
       tap: "tap", long_press: "tap", global_key: "tap",
       swipe: "swipe", input_text: "text",
       list_apps: "apps", launch_app: "apps", screenshot: "screenshot",
     };
     const pk = permMap[action] || (action === "ui_tree" && params.with_screenshot ? "screenshot" : "");
-    if (pk && !phoneCfg.permissions[pk]) {
-      return { ok: false, message: `已关闭「${pk}」手机操控权限。` };
-    }
+    if (pk && !phoneCfg.permissions[pk]) return { ok: false, message: `已关闭「${pk}」手机操控权限。` };
     const riskTxt = `${params.text || ""} ${params.reason || ""}`;
     for (const kw of RISK_WORDS) {
-      if (riskTxt.includes(kw)) {
-        return { ok: false, message: `安全护栏拦截敏感操作（${kw}），请本人手动完成。` };
-      }
+      if (riskTxt.includes(kw)) return { ok: false, message: `安全护栏拦截敏感操作（${kw}），请本人手动完成。` };
     }
     try {
-      const payload = Object.assign({}, params, { action });
-      const res = JSON.parse(window.ElaraPhone.executeActionJson(JSON.stringify(payload)));
+      const res = JSON.parse(window.ElaraPhone.executeActionJson(JSON.stringify(Object.assign({}, params, { action }))));
       if (res.jpeg_b64) lastPhoneJpegB64 = res.jpeg_b64;
       return res;
     } catch (e) {
@@ -194,28 +209,36 @@
 
   function buildAgentsList() {
     const hasKey = channels.some((c) => String(c.api_key || "").trim());
+    const hasAnth = channels.some((c) => (c.kind === "anthropic" || c.base_url.includes("anthropic")) && c.api_key.trim());
     return [
       {
         id: "elara", name: "ELARA Omni", group: "primary", builtin: true,
-        installed: true, version: APP_VER, subtitle: "手机独立大脑 · 自主操控本机 · 技能进化",
+        installed: true, version: APP_VER, subtitle: "手机独立全能大脑 · 联网搜索 · 沙箱文件 · 无障碍控机 · 进化",
         auth: {
           authenticated: hasKey, method: hasKey ? "api_key" : "none",
-          label: hasKey ? "已配 API Key" : "请先配置 API Key",
-          account_label: "连接电脑使用 DeepSeek 账号额度",
-          account_sub: "联动电脑主机即可免 Key 用官方账号额度与本地免费模型",
+          label: hasKey ? "手机独立已就绪" : "请先配置 API Key",
+          account_label: "在手机端配置 API Key 即可独立使用",
+          account_sub: "支持 DeepSeek / 硅基流动 / OpenAI / Claude；联动电脑可用账号额度",
           key_kind: "openai_compat", default_url: "https://api.deepseek.com/v1",
           default_model: "deepseek-chat", login_cmd: "",
         },
       },
       {
-        id: "dsh", name: "DSH", group: "primary", builtin: false, installed: false,
-        version: "", subtitle: "需联动电脑主机使用（点击底部本机卡片扫码直连）",
-        auth: { authenticated: false, method: "none", label: "需联动电脑" },
+        id: "claude", name: "Claude Agent", group: "primary", builtin: false, installed: true,
+        version: "mobile-api", subtitle: "在手机端直接通过 Anthropic API / 中转运行（免装电脑 CLI）",
+        auth: {
+          authenticated: hasAnth, method: hasAnth ? "api_key" : "none",
+          label: hasAnth ? "已配 Claude Key" : "配置 Claude Key 即可独立用",
+          account_label: "配置 Claude API Key / 中转",
+          account_sub: "手机端填好 Key 即可直接调用 Claude 4",
+          key_kind: "anthropic", default_url: "https://api.anthropic.com",
+          default_model: "claude-sonnet-4-20250514", login_cmd: "",
+        },
       },
       {
-        id: "claude", name: "Claude Agent", group: "primary", builtin: false, installed: false,
-        version: "", subtitle: "需联动电脑主机，或在 API 与模型页配置 Claude Key",
-        auth: { authenticated: false, method: "none", label: "需联动电脑" },
+        id: "dsh", name: "DSH", group: "primary", builtin: false, installed: false,
+        version: "", subtitle: "电脑端 CLI 引擎（扫码联动电脑主机后可用）",
+        auth: { authenticated: false, method: "none", label: "可选联动电脑" },
       },
     ];
   }
@@ -229,7 +252,52 @@
     };
   }
 
-  const PHONE_TOOLS = [
+  // ── Full Standalone Mobile Toolset (Web + Files + Phone CUA + Memory!) ──
+  const FULL_MOBILE_TOOLS = [
+    {
+      type: "function",
+      function: {
+        name: "web_search",
+        description: "实时联网搜索新闻、技术文档、开源项目与百科信息（手机独立直连，无需电脑）。",
+        parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "fetch_url",
+        description: "抓取指定网页或 API URL 的正文内容（支持中文网页与 GitHub）。",
+        parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "list_dir",
+        description: "列出手机本地 ELARA 沙箱工作区内的文件与文件夹。",
+        parameters: { type: "object", properties: { path: { type: "string" } } },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "read_file",
+        description: "读取手机工作区中的文本或代码文件。",
+        parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "write_file",
+        description: "在手机工作区创建或写入文本、笔记、Markdown 或代码文件。",
+        parameters: {
+          type: "object",
+          properties: { path: { type: "string" }, content: { type: "string" } },
+          required: ["path", "content"],
+        },
+      },
+    },
     {
       type: "function",
       function: {
@@ -246,7 +314,7 @@
       type: "function",
       function: {
         name: "phone_screen",
-        description: "读取手机当前界面的控件树与中心坐标(cx, cy)。",
+        description: "读取手机当前界面控件树与精确坐标(cx, cy)。",
         parameters: { type: "object", properties: { max_nodes: { type: "integer" } } },
       },
     },
@@ -272,7 +340,7 @@
       type: "function",
       function: {
         name: "phone_input_key",
-        description: "在手机输入框填入文本(input_text)或按系统键(global_key: back/home/recents/notifications)。",
+        description: "在手机输入框填入文本(input_text)或触发系统键(global_key: back/home/recents/notifications)。",
         parameters: {
           type: "object",
           properties: { action: { type: "string", enum: ["input_text", "global_key"] }, text: { type: "string" }, key: { type: "string" } },
@@ -284,13 +352,66 @@
       type: "function",
       function: {
         name: "memory_remember",
-        description: "记录用户长期偏好或重要事实到手机本地长期记忆。",
+        description: "保存用户偏好或重要结论到手机本地长期记忆 memory.md。",
         parameters: { type: "object", properties: { fact: { type: "string" } }, required: ["fact"] },
       },
     },
   ];
 
-  function runLocalTool(name, args) {
+  function stripHtml(html) {
+    return String(html || "")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  async function runStandaloneTool(name, args) {
+    if (name === "web_search") {
+      if (!settings.web_search_enabled) return "设置中已关闭联网搜索。";
+      const q = String(args.query || "").trim();
+      if (!q) return "缺少搜索词";
+      const urls = [
+        `https://cn.bing.com/search?q=${encodeURIComponent(q)}`,
+        `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+      ];
+      for (const u of urls) {
+        const res = await universalGetText(u, { "Accept-Language": "zh-CN,zh;q=0.9" });
+        if (res.ok && res.body) {
+          const clean = stripHtml(res.body).slice(0, 3200);
+          if (clean.length > 80) return `联网搜索「${q}」结果摘要：\n${clean}`;
+        }
+      }
+      return `搜索「${q}」暂不可达，请检查手机网络连接。`;
+    }
+    if (name === "fetch_url") {
+      const u = String(args.url || "").trim();
+      if (!/^https?:\/\//i.test(u)) return "URL 必须以 http:// 或 https:// 开头";
+      const res = await universalGetText(u);
+      if (!res.ok) return `抓取失败 (HTTP ${res.status}): ${res.error || ""}`;
+      return stripHtml(res.body).slice(0, 4000) || "(空页面)";
+    }
+    if (name === "list_dir") {
+      if (!window.ElaraFiles?.listDirJson) return "手机工作区不可用";
+      const r = JSON.parse(window.ElaraFiles.listDirJson(String(args.path || "")));
+      if (!r.ok) return r.error || "列目录失败";
+      return (r.entries || []).map((e) => `${e.is_dir ? "[目录]" : "[文件]"} ${e.path} (${e.size} B)`).join("\n") || "(工作区为空)";
+    }
+    if (name === "read_file") {
+      if (!window.ElaraFiles?.listDirJson) return "手机工作区不可用";
+      const r = JSON.parse(window.ElaraFiles.listDirJson(String(args.path || "")));
+      return r.ok ? (r.content || "(空文件)") : (r.error || "读取失败");
+    }
+    if (name === "write_file") {
+      if (!window.ElaraFiles?.writeFileJson) return "手机工作区不可用";
+      const r = JSON.parse(window.ElaraFiles.writeFileJson(String(args.path || ""), String(args.content || "")));
+      return r.ok ? `已写入手机工作区文件：${r.path} (${r.size} B)` : (r.error || "写入失败");
+    }
     if (name === "memory_remember") {
       const f = String(args.fact || "").trim();
       if (f) { memoryText = (memoryText ? `${memoryText}\n- ${f}` : `- ${f}`).slice(-8000); save("memory", memoryText); }
@@ -309,29 +430,30 @@
       const rows = (r.nodes || []).slice(0, 45).map((n) => `[${n.index}] ${n.cls || ""} '${n.text || n.desc || ""}' @ (${n.cx},${n.cy})`);
       return `${head}\n${rows.join("\n")}`;
     }
-    if (name === "phone_tap_swipe") {
-      return execPhoneLocal(args.action || "tap", args).message || "已执行";
-    }
-    if (name === "phone_input_key") {
-      return execPhoneLocal(args.action || "global_key", args).message || "已执行";
-    }
+    if (name === "phone_tap_swipe") return execPhoneLocal(args.action || "tap", args).message || "已执行";
+    if (name === "phone_input_key") return execPhoneLocal(args.action || "global_key", args).message || "已执行";
     return `未知工具：${name}`;
   }
 
   async function callLlmOnce(ch, msgs, { tools, signal, onText, onReason } = {}) {
     const key = String(ch.api_key || "").trim();
-    if (!key) throw new Error("尚未配置 API Key，请前往「API 与模型」填入 DeepSeek / 硅基流动 / OpenAI Key，或点左下角「本机」联动电脑工作台。");
+    if (!key) throw new Error("尚未配置 API Key，请前往「API 与模型」填入 DeepSeek / 硅基流动 / OpenAI / Claude Key，或点左下角「手机独立版」扫码联动电脑。");
     if (ch.kind === "anthropic") {
       const url = `${(ch.base_url || "https://api.anthropic.com").replace(/\/+$/, "")}/v1/messages`;
       const sys = msgs.find((m) => m.role === "system")?.content || "";
       const rest = msgs.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") }));
-      const r = await realFetch(url, {
-        method: "POST", signal,
-        headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model: ch.model || "claude-sonnet-4-20250514", max_tokens: 2048, system: sys, messages: rest }),
-      });
-      const d = await r.json();
-      if (!r.ok || d.error) throw new Error(d.error?.message || `HTTP ${r.status}`);
+      const hdrs = { "x-api-key": key, "anthropic-version": "2023-06-01" };
+      const bodyStr = JSON.stringify({ model: ch.model || "claude-sonnet-4-20250514", max_tokens: 2048, system: sys, messages: rest });
+      let d;
+      if (window.ElaraNet?.httpPostJson) {
+        const nr = JSON.parse(window.ElaraNet.httpPostJson(url, JSON.stringify(hdrs), bodyStr));
+        d = JSON.parse(nr.body || "{}");
+        if (!nr.ok || d.error) throw new Error(d.error?.message || nr.error || `HTTP ${nr.status}`);
+      } else {
+        const r = await realFetch(url, { method: "POST", signal, headers: Object.assign({ "Content-Type": "application/json" }, hdrs), body: bodyStr });
+        d = await r.json();
+        if (!r.ok || d.error) throw new Error(d.error?.message || `HTTP ${r.status}`);
+      }
       const txt = (d.content || []).map((b) => b.text || "").join("");
       if (txt && onText) onText(txt);
       return { content: txt, tool_calls: [] };
@@ -339,55 +461,72 @@
     const url = `${(ch.base_url || "https://api.deepseek.com/v1").replace(/\/+$/, "")}/chat/completions`;
     const body = { model: ch.model || "deepseek-chat", messages: msgs, temperature: 0.45, stream: Boolean(onText) };
     if (tools && tools.length) body.tools = tools;
-    const resp = await realFetch(url, {
-      method: "POST", signal,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify(body),
-    });
-    if (!resp.ok) {
-      let errMsg = `HTTP ${resp.status}`;
-      try { const j = await resp.json(); errMsg = j.error?.message || errMsg; } catch {}
-      throw new Error(errMsg);
-    }
-    if (!body.stream || !resp.body) {
-      const d = await resp.json();
+    try {
+      const resp = await realFetch(url, {
+        method: "POST", signal,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) {
+        let errMsg = `HTTP ${resp.status}`;
+        try { const j = await resp.json(); errMsg = j.error?.message || errMsg; } catch {}
+        throw new Error(errMsg);
+      }
+      if (!body.stream || !resp.body) {
+        const d = await resp.json();
+        const m = d.choices?.[0]?.message || {};
+        if (m.content && onText) onText(m.content);
+        return { content: m.content || "", tool_calls: m.tool_calls || [] };
+      }
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      let fullText = "";
+      const tcMap = new Map();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const ln of lines) {
+          const s = ln.trim();
+          if (!s.startsWith("data:")) continue;
+          const payload = s.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            const chunk = JSON.parse(payload);
+            const delta = chunk.choices?.[0]?.delta || {};
+            if (delta.reasoning_content && onReason) onReason(delta.reasoning_content);
+            if (delta.content) { fullText += delta.content; onText(delta.content); }
+            for (const tc of (delta.tool_calls || [])) {
+              const idx = tc.index ?? 0;
+              if (!tcMap.has(idx)) tcMap.set(idx, { id: tc.id || uid("tc"), type: "function", function: { name: "", arguments: "" } });
+              const cur = tcMap.get(idx);
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.function.name += tc.function.name;
+              if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+            }
+          } catch {}
+        }
+      }
+      return { content: fullText, tool_calls: Array.from(tcMap.values()) };
+    } catch (fetchErr) {
+      // Automatic CORS-free fallback via Android native ElaraNet for custom relays without CORS headers!
+      if (signal?.aborted || !window.ElaraNet?.httpPostJson) throw fetchErr;
+      body.stream = false;
+      const nr = JSON.parse(window.ElaraNet.httpPostJson(
+        url,
+        JSON.stringify({ Authorization: `Bearer ${key}` }),
+        JSON.stringify(body)
+      ));
+      let d = {};
+      try { d = JSON.parse(nr.body || "{}"); } catch {}
+      if (!nr.ok || d.error) throw new Error(d.error?.message || nr.error || fetchErr.message || `HTTP ${nr.status}`);
       const m = d.choices?.[0]?.message || {};
       if (m.content && onText) onText(m.content);
       return { content: m.content || "", tool_calls: m.tool_calls || [] };
     }
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    let fullText = "";
-    const tcMap = new Map();
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() || "";
-      for (const ln of lines) {
-        const s = ln.trim();
-        if (!s.startsWith("data:")) continue;
-        const payload = s.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const chunk = JSON.parse(payload);
-          const delta = chunk.choices?.[0]?.delta || {};
-          if (delta.reasoning_content && onReason) onReason(delta.reasoning_content);
-          if (delta.content) { fullText += delta.content; onText(delta.content); }
-          for (const tc of (delta.tool_calls || [])) {
-            const idx = tc.index ?? 0;
-            if (!tcMap.has(idx)) tcMap.set(idx, { id: tc.id || uid("tc"), type: "function", function: { name: "", arguments: "" } });
-            const cur = tcMap.get(idx);
-            if (tc.id) cur.id = tc.id;
-            if (tc.function?.name) cur.function.name += tc.function.name;
-            if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
-          }
-        } catch {}
-      }
-    }
-    return { content: fullText, tool_calls: Array.from(tcMap.values()) };
   }
 
   async function runStandaloneChat(convId, userText) {
@@ -402,24 +541,28 @@
 
     const ctrl = new AbortController();
     runningAborts.set(convId, ctrl);
-    const ch = activeChannel();
+    const ch = (conv.agent_id === "claude"
+      ? channels.find((c) => (c.kind === "anthropic" || c.base_url.includes("anthropic")) && c.api_key.trim())
+      : null) || activeChannel();
     const steps = [];
     const t0 = Date.now();
+    const lessonNote = lessons.length ? `\n历史避坑经验：\n${lessons.slice(0, 8).map((l) => `- ${l.lesson}`).join("\n")}` : "";
     const memNote = memoryText ? `\n用户长期记忆：\n${memoryText}` : "";
+    const planNote = settings.plan_mode ? "\n当前为计划模式：先输出结构化分步方案再执行。" : "";
     const wire = [
       {
         role: "system",
-        content: `你是 ELARA Omni（独立手机端全能 AI 助手）。日常问答请流畅清晰回复；需要操控用户自己的手机（打开应用、读屏、点击、滑动、输入、返回主页）时直接调用 phone_* 工具。${memNote}`,
+        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 全能 AI 助手。你可以自由联网搜索(web_search/fetch_url)、读写手机工作区文件(list_dir/read_file/write_file)、操控用户手机(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)并维护长期记忆(memory_remember)。日常问答请流畅简洁回答。${planNote}${lessonNote}${memNote}`,
       },
       ...list.slice(-14).map((m) => ({ role: m.role, content: m.content })),
     ];
 
     let finalContent = "";
     try {
-      for (let round = 0; round < 6; round++) {
+      for (let round = 0; round < 7; round++) {
         let roundText = "";
         const res = await callLlmOnce(ch, wire, {
-          tools: window.ElaraPhone ? PHONE_TOOLS : [],
+          tools: FULL_MOBILE_TOOLS,
           signal: ctrl.signal,
           onText: (d) => { roundText += d; emitSse(convId, { type: "text_delta", delta: d }); },
           onReason: (d) => emitSse(convId, { type: "reasoning_delta", delta: d }),
@@ -433,12 +576,12 @@
           const fname = tc.function?.name || "";
           let fargs = {};
           try { fargs = JSON.parse(tc.function?.arguments || "{}"); } catch {}
-          emitSse(convId, { type: "step_start", badge: `📱 ${fname}` });
-          const out = runLocalTool(fname, fargs);
-          const st = { tool: fname, badge: `📱 ${fname}`, ok: !String(out).includes("失败") && !String(out).includes("未开启"), output: String(out).slice(0, 300) };
+          emitSse(convId, { type: "step_start", badge: fname });
+          const out = await runStandaloneTool(fname, fargs);
+          const st = { tool: fname, badge: fname, ok: !String(out).includes("失败") && !String(out).includes("未开启"), output: String(out).slice(0, 360) };
           steps.push(st);
           emitSse(convId, { type: "step_done", step: st });
-          wire.push({ role: "tool", tool_call_id: tc.id, content: String(out).slice(0, 4000) });
+          wire.push({ role: "tool", tool_call_id: tc.id, content: String(out).slice(0, 4200) });
         }
       }
       evoXp += 10; save("xp", evoXp);
@@ -470,7 +613,9 @@
     const ch = activeChannel();
     const roles = mode === "parallel"
       ? [{ role: "方案 A · 工程实现", prompt: `请从工程落地角度完成：${goal}` }, { role: "方案 B · 体验与风控", prompt: `请从用户体验与风险边界角度完成：${goal}` }]
-      : [{ role: "拆解与方案", prompt: `请作为主架构师拆解并执行：${goal}` }, { role: "核验与补充", prompt: `请审视该目标的关键盲点与执行细节：${goal}` }];
+      : mode === "command"
+        ? [{ role: "总指挥拆解", prompt: `请拆解任务目标与关键里程碑：${goal}` }, { role: "执行交付", prompt: `请针对该目标输出可执行交付成果：${goal}` }, { role: "验收复核", prompt: `请审核该目标的风险与验收清单：${goal}` }]
+        : [{ role: "拆解与方案", prompt: `请作为主架构师拆解并执行：${goal}` }, { role: "核验与补充", prompt: `请审视该目标的关键盲点与执行细节：${goal}` }];
     const mission = {
       id, title: goal.slice(0, 28), goal, mode, status: "running",
       created_at: nowIso(), updated_at: nowIso(), revision: 1,
@@ -489,11 +634,12 @@
           save("hives", hiveMissions.slice(0, 20));
         }));
         const merged = await callLlmOnce(ch, [
-          { role: "system", content: "汇总两位蜂巢成员的结论，输出清晰最终交付。" },
+          { role: "system", content: "汇总全部蜂巢成员的结论，输出清晰最终交付。" },
           { role: "user", content: mission.members.map((m) => `【${m.role}】\n${m.output}`).join("\n\n") },
         ]);
         mission.synthesis = merged.content || "";
         mission.status = "done";
+        evoXp += 20; save("xp", evoXp);
       } catch (e) {
         mission.synthesis = `蜂巢执行失败：${e.message || e}`;
         mission.status = "failed";
@@ -505,20 +651,44 @@
     return { ok: true, id, mission };
   }
 
-  function jsonResp(obj, status = 200) {
-    return new Response(JSON.stringify(obj), {
-      status,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-    });
+  // ── Standalone Local Schedules Runner (ticks every 45s while app active) ──
+  function triggerSchedule(sc) {
+    const conv = { id: uid("c"), title: `⏰ ${sc.name || "定时任务"}`, agent_id: "elara", status: "idle", unread: 1, workspace: "Android 本机", created_at: nowIso(), updated_at: nowIso() };
+    conversations.unshift(conv);
+    messagesByConv[conv.id] = [];
+    sc.run_count = (sc.run_count || 0) + 1;
+    sc.last_run_at = nowIso();
+    sc._last_ts = Date.now();
+    save("convs", conversations); save("msgs", messagesByConv); save("schedules", schedules);
+    runStandaloneChat(conv.id, sc.prompt);
   }
+  setInterval(() => {
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const today = now.toISOString().slice(0, 10);
+    for (const sc of schedules) {
+      if (!sc.enabled || !sc.prompt) continue;
+      if (sc.kind === "daily") {
+        if (sc.time_hhmm === hhmm && sc._last_day !== today) {
+          sc._last_day = today;
+          triggerSchedule(sc);
+        }
+      } else {
+        const iv = Math.max(1, Number(sc.interval_minutes || 60)) * 60000;
+        if (Date.now() - Number(sc._last_ts || 0) >= iv) triggerSchedule(sc);
+      }
+    }
+  }, 45000);
 
+  function jsonResp(obj, status = 200) {
+    return new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+  }
   function b64ToBlob(b64, mime) {
     const bin = atob(b64);
     const arr = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
     return new Blob([arr], { type: mime });
   }
-
   function verGreater(a, b) {
     const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
     const pb = String(b || "0").split(".").map((n) => parseInt(n, 10) || 0);
@@ -528,14 +698,15 @@
     return false;
   }
 
+  // ── CORS-Free Standalone OTA Checker (PC LAN Fast Cache -> GitHub -> Mirror!) ──
   async function checkStandaloneVersion() {
-    const savedHosts = (() => { try { return JSON.parse(localStorage.getItem("elara_hosts") || "[]"); } catch { return []; } })();
-    if (savedHosts[0]?.origin) {
-      try {
-        const hdrs = savedHosts[0].token ? { "X-Elara-Token": savedHosts[0].token } : {};
-        const r = await realFetch(`${savedHosts[0].origin}/api/version/check`, { headers: hdrs, cache: "no-store" });
-        if (r.ok) {
-          const d = await r.json();
+    const pc = savedPcHost();
+    if (pc?.origin) {
+      const hdrs = pc.token ? { "X-Elara-Token": pc.token } : {};
+      const r = await universalGetText(`${pc.origin}/api/version/check`, hdrs);
+      if (r.ok && r.body) {
+        try {
+          const d = JSON.parse(r.body);
           const latest = d.latest_version || APP_VER;
           return {
             current_version: APP_VER, latest_version: latest,
@@ -544,21 +715,31 @@
             lan_apk_url: d.lan_apk_url || "",
             notes: d.notes || "",
           };
-        }
-      } catch {}
-    }
-    try {
-      const r = await realFetch(settings.ota_manifest_url || FALLBACK_OTA, { cache: "no-store" });
-      if (r.ok) {
-        const d = await r.json();
-        const latest = d.version || APP_VER;
-        return {
-          current_version: APP_VER, latest_version: latest,
-          has_update: verGreater(latest, APP_VER),
-          apk_url: d.apk_url || "", notes: d.notes || "",
-        };
+        } catch {}
       }
-    } catch {}
+    }
+    const candidates = [settings.ota_manifest_url || FALLBACK_OTA, FALLBACK_OTA, MIRROR_OTA];
+    const seen = new Set();
+    for (const url of candidates) {
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      const r = await universalGetText(url);
+      if (r.ok && r.body) {
+        try {
+          const d = JSON.parse(r.body);
+          const latest = d.version || APP_VER;
+          let apkUrl = d.apk_url || "";
+          if (url === MIRROR_OTA && apkUrl.startsWith("https://github.com/")) {
+            apkUrl = `https://ghfast.top/${apkUrl}`;
+          }
+          return {
+            current_version: APP_VER, latest_version: latest,
+            has_update: verGreater(latest, APP_VER),
+            apk_url: apkUrl, notes: d.notes || "",
+          };
+        } catch {}
+      }
+    }
     return { current_version: APP_VER, latest_version: APP_VER, has_update: false, apk_url: "", notes: "" };
   }
 
@@ -570,6 +751,31 @@
     { repo: "openai/codex", category: "Agent 架构", description: "隔离工作区执行与人工确认合并工作流", url: "https://github.com/openai/codex" },
     { repo: "browser-use/browser-use", category: "手机与屏幕操控", description: "视觉标注与结构化节点树混合定位", url: "https://github.com/browser-use/browser-use" },
   ];
+
+  // ── Relay Transfer & Brain Sync to Paired PC Host (from Standalone Mode!) ──
+  async function proxyToPairedPc(path, method, bodyObj) {
+    const pc = savedPcHost();
+    if (!pc?.origin) {
+      return jsonResp({ ok: false, error: "尚未配对电脑主机。请点左下角「手机独立版」扫码或搜局域网完成一次配对。" }, 400);
+    }
+    const hdrs = { "Content-Type": "application/json" };
+    if (pc.token) hdrs["X-Elara-Token"] = pc.token;
+    try {
+      const resp = await realFetch(`${pc.origin}${path}`, {
+        method, headers: hdrs,
+        body: (method === "POST" || method === "PUT") ? JSON.stringify(bodyObj || {}) : undefined,
+      });
+      const data = await resp.json();
+      if (path === "/api/transfer/sync-brain" && resp.ok && data.ok) {
+        if (typeof data.memory === "string") { memoryText = data.memory; save("memory", memoryText); }
+        if (Array.isArray(data.skills)) { skills = data.skills; save("skills", skills); }
+        if (Array.isArray(data.lessons)) { lessons = data.lessons; save("lessons", lessons); }
+      }
+      return jsonResp(data, resp.status);
+    } catch {
+      return jsonResp({ ok: false, error: `无法连接已配对电脑 (${pc.origin})，请确认同 Wi-Fi 或先更新配对。` }, 502);
+    }
+  }
 
   window.fetch = async function (input, init = {}) {
     const rawUrl = typeof input === "string" ? input : (input?.url || "");
@@ -584,49 +790,57 @@
       try { body = JSON.parse(init.body); } catch {}
     }
 
+    if (path.startsWith("/api/transfer/")) {
+      if (path === "/api/transfer/sync-brain" && method === "POST") {
+        return proxyToPairedPc(path, "POST", { memory: memoryText, skills, lessons });
+      }
+      return proxyToPairedPc(path, method, body);
+    }
     if (path === "/api/health") {
-      return jsonResp({ ok: true, version: APP_VER, commit: "mobile", dirty: false, standalone: true });
+      return jsonResp({ ok: true, version: APP_VER, commit: "独立版", dirty: false, standalone: true });
     }
     if (path === "/api/bootstrap") {
       return jsonResp({
-        version: APP_VER, channel: "mobile-standalone", commit: "手机独立版", dirty: false, started_at: nowIso(),
+        version: APP_VER, channel: "mobile-standalone", commit: "独立全功能版", dirty: false, started_at: nowIso(),
         host: {
           standalone: true, lan_ip: "localhost", port: 0,
-          lan_url: "手机独立运行（可一键联动电脑）", pair_url: "", pairing_token: "",
-          platform: "android", shell_name: "Android 本机",
+          lan_url: "手机独立运行（全功能可用 · 可选联动电脑）", pair_url: "", pairing_token: "",
+          platform: "android", shell_name: "Android 沙箱",
         },
         settings,
         channels: channels.map(pubChannel),
         active_channel_id: activeChId,
         channel_presets: CHANNEL_PRESETS,
-        api_sync: [{ name: "ELARA 手机独立引擎", ok: channels.some((c) => c.api_key), detail: channels.some((c) => c.api_key) ? "已就绪" : "请填写 API Key" }],
+        api_sync: [
+          { name: "ELARA 手机独立全能引擎", ok: channels.some((c) => c.api_key), detail: channels.some((c) => c.api_key) ? "全功能就绪" : "请填写 API Key" },
+          { name: "Android 联网搜索与文件工作区", ok: Boolean(window.ElaraNet && window.ElaraFiles), detail: "原生免代理直连 + 本机沙箱" },
+        ],
         agents: buildAgentsList(),
         conversations,
         evolution: evoStats(),
         skills, lessons, traces: [], memory: memoryText,
         skydive: { watching: false, screen_w: 1080, screen_h: 2400, open_windows: [] },
         phone: phoneStatusObj(),
-        plans, tasks: [], plugins: ["android_accessibility", "native_voice", "offline_qr"],
+        plans, tasks: [], plugins: ["android_accessibility", "native_voice", "native_net", "native_files"],
         plugins_overview: [
           { name: "Android 无障碍手机操控", desc: "读屏、点击滑动、输入文字与启动本机应用", enabled: phoneStatusObj().accessibility_enabled },
-          { name: "原生语音识别与播报", desc: "系统语音识别 + 离线原生中文朗读", enabled: Boolean(window.ElaraVoice) },
-          { name: "离线全机型扫码与局域网发现", desc: "支持随时扫码或自动发现联动电脑主机", enabled: true },
+          { name: "手机独立联网搜索与抓取", desc: "无 CORS 限制实时搜网页、读 GitHub 与检更新", enabled: Boolean(window.ElaraNet) },
+          { name: "手机沙箱文件工作区", desc: "读写本机文档代码并接收电脑互传文件", enabled: Boolean(window.ElaraFiles) },
+          { name: "原生语音识别与离线播报", desc: "系统语音识别 + 离线中文朗读", enabled: Boolean(window.ElaraVoice) },
         ],
         devhub: { available: false, active_projects: 0, active_memories: 0, knowledge_topics: 0, studio_runs: 0, pending_approvals: 0 },
-        account: { signed_in: false, refreshing: false, balance_text: "独立模式（联动电脑可用 DeepSeek 账号额度）", models: [] },
+        account: { signed_in: false, refreshing: false, balance_text: "手机独立版（选联动电脑可用账号额度）", models: [] },
         dsh_bridge: { daemon_running: false, installed: false },
-        schedules: [], tool_count: PHONE_TOOLS.length, mcp_servers: [], pending_approvals: [],
+        schedules, tool_count: FULL_MOBILE_TOOLS.length, mcp_servers: [], pending_approvals: [],
       });
     }
     if (path === "/api/conversations" && method === "GET") {
       const q = (u.searchParams.get("q") || "").trim().toLowerCase();
-      const filtered = conversations.filter((c) => !q || (c.title || "").toLowerCase().includes(q));
-      return jsonResp({ conversations: filtered });
+      return jsonResp({ conversations: conversations.filter((c) => !q || (c.title || "").toLowerCase().includes(q)) });
     }
     if (path === "/api/conversations" && method === "POST") {
-      const conv = { id: uid("c"), title: body.title || "新对话", agent_id: body.agent_id || "elara", status: "idle", unread: 0, workspace: "Android 本机", created_at: nowIso(), updated_at: nowIso() };
-      conversations.unshift(conv);
-      messagesByConv[conv.id] = [];
+      const conv = { id: uid("c"), title: body.title || "新对话", agent_id: body.agent_id || "elara", status: "idle", unread: 0, workspace: "Android 沙箱", created_at: nowIso(), updated_at: nowIso() };
+      conversations.unshift(conv); messagesByConv[conv.id] = [];
       save("convs", conversations); save("msgs", messagesByConv);
       return jsonResp({ conversation: conv });
     }
@@ -647,20 +861,43 @@
       });
     }
     if (path.startsWith("/api/conversations/") && path.endsWith("/messages") && method === "POST") {
-      const cid = path.split("/")[3];
-      setTimeout(() => runStandaloneChat(cid, String(body.content || "")), 10);
+      setTimeout(() => runStandaloneChat(path.split("/")[3], String(body.content || "")), 10);
       return jsonResp({ ok: true });
     }
     if (path.startsWith("/api/conversations/") && path.endsWith("/stop")) {
-      const cid = path.split("/")[3];
-      runningAborts.get(cid)?.abort();
+      runningAborts.get(path.split("/")[3])?.abort();
       return jsonResp({ ok: true });
     }
     if (path.startsWith("/api/conversations/") && path.endsWith("/rename")) {
-      const cid = path.split("/")[3];
-      const conv = conversations.find((c) => c.id === cid);
+      const conv = conversations.find((c) => c.id === path.split("/")[3]);
       if (conv && body.title) { conv.title = String(body.title); save("convs", conversations); }
       return jsonResp({ ok: true, conversation: conv });
+    }
+    if (path.startsWith("/api/conversations/") && path.endsWith("/export.zip")) {
+      const cid = path.split("/")[3];
+      const dump = JSON.stringify({ conversation: conversations.find((c) => c.id === cid), messages: messagesByConv[cid] || [] }, null, 2);
+      if (window.ElaraFiles?.writeFileJson) {
+        window.ElaraFiles.writeFileJson(`exports/chat_${cid}.json`, dump);
+      }
+      return new Response(dump, { headers: { "Content-Type": "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="chat_${cid}.json"` } });
+    }
+    if (path === "/api/files") {
+      const reqPath = u.searchParams.get("path") || "";
+      if (window.ElaraFiles?.listDirJson) {
+        const clean = reqPath === "Android 沙箱工作区" ? "" : reqPath;
+        return jsonResp(JSON.parse(window.ElaraFiles.listDirJson(clean)));
+      }
+      return jsonResp({ kind: "dir", path: "Android 沙箱工作区", parent: "", entries: [] });
+    }
+    if (path === "/api/terminal/exec" && method === "POST") {
+      const cmd = String(body.command || "").trim();
+      const low = cmd.toLowerCase();
+      if (low === "help") return jsonResp({ exit_code: 0, output: "手机本地诊断命令：\n  status  查看手机与无障碍状态\n  ls      查看手机工作区文件\n  apps    列出手机已安装应用\n  memory  查看长期记忆摘要" });
+      if (low === "status") return jsonResp({ exit_code: 0, output: JSON.stringify(phoneStatusObj(), null, 2) });
+      if (low === "ls" || low === "dir") return jsonResp({ exit_code: 0, output: await runStandaloneTool("list_dir", {}) });
+      if (low === "apps") return jsonResp({ exit_code: 0, output: await runStandaloneTool("phone_apps", { action: "list" }) });
+      if (low === "memory") return jsonResp({ exit_code: 0, output: memoryText || "(暂无长期记忆)" });
+      return jsonResp({ exit_code: 0, output: `手机端沙箱支持内置命令：status / ls / apps / memory / help（输入 "${cmd}" 如需运行 Windows PowerShell，可联动电脑主机）。` });
     }
     if (path === "/api/channels" && method === "POST") {
       const id = body.id || uid("ch");
@@ -678,6 +915,12 @@
       if (body.make_active) activeChId = id;
       save("channels", channels); save("active_ch", activeChId);
       return jsonResp({ ok: true, channel: pubChannel(next), channels: channels.map(pubChannel) });
+    }
+    if (path.startsWith("/api/channels/") && method === "DELETE") {
+      const cid = path.split("/")[3];
+      channels = channels.filter((c) => c.id !== cid);
+      save("channels", channels);
+      return jsonResp({ channels: channels.map(pubChannel) });
     }
     if (path === "/api/channels/activate" && method === "POST") {
       activeChId = body.id || activeChId; save("active_ch", activeChId);
@@ -709,14 +952,13 @@
       return jsonResp({ ok: true, channel: pubChannel(next), channels: channels.map(pubChannel), agents: buildAgentsList() });
     }
     if (path === "/api/agents/capabilities") {
-      return jsonResp({ suites: { "files-v1": { title: "文件定位", desc: "需联动电脑执行" } }, members: [], policy_comparison: [], recommendations: [] });
+      return jsonResp({ suites: { "files-v1": { title: "文件定位", desc: "手机端直接体验实测" } }, members: [], policy_comparison: [], recommendations: [] });
     }
     if (path === "/api/settings" && method === "POST") {
       Object.assign(settings, body); save("settings", settings);
       return jsonResp({ settings });
     }
-    if (path === "/api/phone/status") return jsonResp(phoneStatusObj());
-    if (path === "/api/phone/heartbeat") return jsonResp(phoneStatusObj());
+    if (path === "/api/phone/status" || path === "/api/phone/heartbeat") return jsonResp(phoneStatusObj());
     if (path === "/api/phone/poll") return jsonResp({ command: null });
     if (path === "/api/phone/config" && method === "POST") {
       if ("enabled" in body) phoneCfg.enabled = Boolean(body.enabled);
@@ -724,9 +966,7 @@
       save("phone_cfg", phoneCfg);
       return jsonResp(phoneStatusObj());
     }
-    if (path === "/api/phone/action" && method === "POST") {
-      return jsonResp(execPhoneLocal(String(body.action || ""), body));
-    }
+    if (path === "/api/phone/action" && method === "POST") return jsonResp(execPhoneLocal(String(body.action || ""), body));
     if (path === "/api/phone/stop" && method === "POST") {
       phoneStopUntil = Date.now() + 2500;
       return jsonResp({ ok: true, message: "已紧急中止手机操控" });
@@ -740,11 +980,16 @@
       const cur = hiveMissions.find((m) => m.id === selId) || hiveMissions[0] || null;
       return jsonResp({
         mission: cur, recent: hiveMissions.slice(0, 12),
-        roles: { divide: ["拆解与方案", "核验与补充"], parallel: ["方案 A", "方案 B"], command: ["总指挥", "执行"] },
+        roles: { divide: ["拆解与方案", "核验与补充"], parallel: ["方案 A", "方案 B"], command: ["总指挥拆解", "执行交付", "验收复核"] },
         active: [], recommendations: [], devhub_approvals: [],
       });
     }
-    if (path === "/api/hive/recipes") return jsonResp({ recipes: [], lessons });
+    if (path === "/api/hive/recipes" && method === "GET") return jsonResp({ recipes: hiveRecipes, lessons });
+    if (path === "/api/hive/recipes" && method === "POST") {
+      const rec = { id: uid("rc"), name: body.name || "协作技能", instructions: body.instructions || "", version: 1, created_at: nowIso() };
+      hiveRecipes.unshift(rec); save("hive_recipes", hiveRecipes);
+      return jsonResp({ ok: true, recipe: rec });
+    }
     if (path === "/api/hive/project-presets") return jsonResp({ presets: [] });
     if (path === "/api/hive/workrooms") return jsonResp({ count: 0, total_bytes: 0, items: [] });
     if (path === "/api/hive/start" && method === "POST") return jsonResp(await runStandaloneHive(body));
@@ -755,6 +1000,19 @@
       skills.unshift(sk); evoXp += 25; save("skills", skills); save("xp", evoXp);
       return jsonResp({ skill: sk, skills, evolution: evoStats() });
     }
+    if (path.startsWith("/api/skills/") && method === "DELETE") {
+      skills = skills.filter((s) => s.id !== path.split("/")[3]); save("skills", skills);
+      return jsonResp({ skills });
+    }
+    if (path === "/api/lessons" && method === "POST") {
+      const ls = { id: uid("ls"), lesson: String(body.lesson || body.feedback || "").trim(), goal: String(body.goal || "对话纠偏"), created_at: nowIso() };
+      if (ls.lesson) { lessons.unshift(ls); evoXp += 15; save("lessons", lessons); save("xp", evoXp); }
+      return jsonResp({ ok: true, lessons, evolution: evoStats() });
+    }
+    if (path.startsWith("/api/lessons/") && method === "DELETE") {
+      lessons = lessons.filter((l) => l.id !== path.split("/")[3]); save("lessons", lessons);
+      return jsonResp({ lessons, evolution: evoStats() });
+    }
     if (path === "/api/plans" && method === "POST") {
       plans.unshift({ id: uid("p"), title: body.title || "", status: "todo" }); save("plans", plans);
       return jsonResp({ plans });
@@ -764,26 +1022,73 @@
       return jsonResp({ plans });
     }
     if (path.startsWith("/api/plans/") && method === "DELETE") {
-      const pid = path.split("/")[3]; plans = plans.filter((x) => x.id !== pid); save("plans", plans);
+      plans = plans.filter((x) => x.id !== path.split("/")[3]); save("plans", plans);
       return jsonResp({ plans });
     }
+    if (path === "/api/dsh/status") return jsonResp({ dsh_bridge: { daemon_running: false, installed: false }, schedules });
+    if (path === "/api/schedules" && method === "POST") {
+      const sc = {
+        id: uid("sch"), name: body.name || "定时任务", prompt: body.prompt || "",
+        kind: body.kind || "daily", time_hhmm: body.time_hhmm || "09:00",
+        interval_minutes: Number(body.interval_minutes || 60), enabled: true, run_count: 0, last_run_at: "",
+      };
+      schedules.unshift(sc); save("schedules", schedules);
+      return jsonResp({ ok: true, schedules });
+    }
+    if (path === "/api/schedules/toggle" && method === "POST") {
+      const sc = schedules.find((x) => x.id === body.id); if (sc) sc.enabled = Boolean(body.enabled); save("schedules", schedules);
+      return jsonResp({ ok: true, schedules });
+    }
+    if (path === "/api/schedules/run" && method === "POST") {
+      const sc = schedules.find((x) => x.id === body.id); if (sc) triggerSchedule(sc);
+      return jsonResp({ ok: true, schedules });
+    }
+    if (path.startsWith("/api/schedules/") && method === "DELETE") {
+      schedules = schedules.filter((x) => x.id !== path.split("/")[3]); save("schedules", schedules);
+      return jsonResp({ schedules });
+    }
     if (path === "/api/self-evolve/catalog") {
-      const q = (u.searchParams.get("q") || "").trim().toLowerCase();
-      const repos = q ? CURATED_EVO.filter((r) => (r.repo + r.description + r.category).toLowerCase().includes(q)) : CURATED_EVO;
-      return jsonResp({ repos: repos.length ? repos : CURATED_EVO, proposals: evoProposals });
+      const q = (u.searchParams.get("q") || "").trim();
+      let repos = CURATED_EVO;
+      if (q) {
+        const gh = await universalGetText(`https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=8`, { Accept: "application/vnd.github+json" });
+        if (gh.ok && gh.body) {
+          try {
+            const parsed = JSON.parse(gh.body);
+            if (Array.isArray(parsed.items) && parsed.items.length) {
+              repos = parsed.items.map((it) => ({
+                repo: it.full_name, stars: it.stargazers_count || 0, category: "GitHub 热门",
+                description: String(it.description || "").slice(0, 220), url: it.html_url,
+              }));
+            }
+          } catch {}
+        }
+        if (repos === CURATED_EVO) {
+          const low = q.toLowerCase();
+          const f = CURATED_EVO.filter((r) => (r.repo + r.description + r.category).toLowerCase().includes(low));
+          if (f.length) repos = f;
+        }
+      }
+      return jsonResp({ repos, proposals: evoProposals });
     }
     if (path === "/api/self-evolve/scout" && method === "POST") {
-      const repo = String(body.repo || "").trim();
+      const repo = String(body.repo || "").trim().replace(/^https?:\/\/(www\.)?github\.com\//i, "").replace(/\.git$/, "");
       const ch = activeChannel();
+      let readme = "";
+      let stars = 0;
+      const info = await universalGetText(`https://api.github.com/repos/${repo}`, { Accept: "application/vnd.github+json" });
+      if (info.ok && info.body) {
+        try { const j = JSON.parse(info.body); stars = j.stargazers_count || 0; readme = j.description || ""; } catch {}
+      }
       try {
         const res = await callLlmOnce(ch, [
-          { role: "system", content: "简要提炼该开源项目最值得 ELARA 吸收的 3 条工程/交互设计精华（中文，300字内）。" },
-          { role: "user", content: `开源项目：${repo}\n聚焦方向：${body.focus || "整体体验与架构"}` },
+          { role: "system", content: "提炼该开源项目最值得 ELARA 吸收的 3 条工程/交互设计精华与具体落地方案（中文，350字内）。" },
+          { role: "user", content: `开源项目：${repo} (★${stars})\n简介：${readme}\n聚焦方向：${body.focus || "整体体验与架构"}` },
         ]);
         const prop = {
-          id: uid("evo"), repo, repo_url: `https://github.com/${repo}`, target: "elara-omni",
+          id: uid("evo"), repo, repo_url: `https://github.com/${repo}`, stars, target: "elara-omni",
           title: `吸收 ${repo} 精华升级方案`, essence: (res.content || "").slice(0, 350),
-          implementation_plan: res.content || "", target_files: [], verify_goal: "联动电脑工位执行代码试改与测试",
+          implementation_plan: res.content || "", target_files: [], verify_goal: "联动电脑工位可自动改码跑测试合入",
           risk: "low", status: "proposed", changes: [], created_at: nowIso(),
         };
         evoProposals.unshift(prop); save("evo_props", evoProposals.slice(0, 20));
@@ -793,19 +1098,18 @@
       }
     }
     if (path.startsWith("/api/self-evolve/proposals/") && method === "DELETE") {
-      const pid = path.split("/").pop(); evoProposals = evoProposals.filter((x) => x.id !== pid); save("evo_props", evoProposals);
+      evoProposals = evoProposals.filter((x) => x.id !== path.split("/").pop()); save("evo_props", evoProposals);
       return jsonResp({ ok: true });
     }
     if (path === "/api/version/check") return jsonResp(await checkStandaloneVersion());
     if (path === "/api/apk/status") return jsonResp({ cached: false, host_version: APP_VER, download_page_url: "", direct_apk_url: "" });
     if (path === "/api/skydive/status") return jsonResp({ watching: false, screen_w: 1080, screen_h: 2400, open_windows: [] });
-    if (path === "/api/dsh/status") return jsonResp({ dsh_bridge: { daemon_running: false, installed: false }, schedules: [] });
     if (path === "/api/devhub/summary") return jsonResp({ available: false });
-    if (path === "/api/account") return jsonResp({ signed_in: false, refreshing: false, balance_text: "独立模式", models: [] });
+    if (path === "/api/account") return jsonResp({ signed_in: false, refreshing: false, balance_text: "手机独立模式", models: [] });
     if (path === "/api/tts" && method === "POST") {
       if (window.ElaraVoice?.speak && body.text) window.ElaraVoice.speak(String(body.text));
       return new Response(null, { status: 204 });
     }
-    return jsonResp({ ok: false, error: "该功能需联动电脑主机（点左下角「本机」扫码直连）" }, 200);
+    return jsonResp({ ok: false, error: "当前为手机独立模式，如需使用本机 Windows 专属能力请点左下角「手机独立版」扫码联动电脑。" }, 200);
   };
 })();

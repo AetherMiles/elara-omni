@@ -341,6 +341,7 @@ import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
@@ -350,6 +351,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -362,8 +364,10 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
@@ -373,8 +377,10 @@ import java.net.NetworkInterface;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -559,6 +565,8 @@ public class MainActivity extends BridgeActivity {
             wv.addJavascriptInterface(new SystemBarsBridge(), "ElaraSystemBars");
             wv.addJavascriptInterface(new PhoneControlBridge(), "ElaraPhone");
             wv.addJavascriptInterface(new NativeVoiceBridge(), "ElaraVoice");
+            wv.addJavascriptInterface(new NativeNetBridge(), "ElaraNet");
+            wv.addJavascriptInterface(new NativeFilesBridge(), "ElaraFiles");
             wv.setDownloadListener((url, ua, cd, mime, len) -> {
                 if (url == null || url.isEmpty()) {
                     return;
@@ -779,6 +787,348 @@ public class MainActivity extends BridgeActivity {
             return "";
         }
         return Base64.encodeToString(wrapPcmToWav(pcm, 16000), Base64.NO_WRAP);
+    }
+
+    private File getWorkspaceRoot() {
+        File base = getExternalFilesDir(null);
+        if (base == null) {
+            base = getFilesDir();
+        }
+        File ws = new File(base, "workspace");
+        if (!ws.exists()) {
+            ws.mkdirs();
+        }
+        return ws;
+    }
+
+    private File resolveSafeWorkspaceFile(String relPath) throws Exception {
+        File root = getWorkspaceRoot().getCanonicalFile();
+        String clean = relPath == null ? "" : relPath.replace("\\\\", "/").trim();
+        while (clean.startsWith("/")) {
+            clean = clean.substring(1);
+        }
+        File target = clean.isEmpty() ? root : new File(root, clean).getCanonicalFile();
+        String rPath = root.getPath();
+        String tPath = target.getPath();
+        if (!tPath.equals(rPath) && !tPath.startsWith(rPath + File.separator)) {
+            throw new SecurityException("禁止访问工作区外路径");
+        }
+        return target;
+    }
+
+    private final class NativeNetBridge {
+        @JavascriptInterface
+        public String httpGetJson(String rawUrl, String headersJson) {
+            JSONObject res = new JSONObject();
+            HttpURLConnection conn = null;
+            try {
+                String current = rawUrl == null ? "" : rawUrl.trim();
+                JSONObject hdrs = (headersJson != null && !headersJson.isEmpty())
+                        ? new JSONObject(headersJson) : new JSONObject();
+                int code = 0;
+                for (int hop = 0; hop < 6; hop++) {
+                    conn = (HttpURLConnection) new URL(current).openConnection();
+                    conn.setConnectTimeout(12000);
+                    conn.setReadTimeout(20000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", "ELARA-Omni-Android/0.16");
+                    Iterator<String> keys = hdrs.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        conn.setRequestProperty(k, hdrs.optString(k, ""));
+                    }
+                    code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) {
+                            break;
+                        }
+                        current = new URL(new URL(current), loc).toString();
+                        continue;
+                    }
+                    break;
+                }
+                if (conn == null) {
+                    res.put("ok", false);
+                    res.put("error", "无法连接");
+                    return res.toString();
+                }
+                InputStream in = (code >= 200 && code < 400)
+                        ? conn.getInputStream() : conn.getErrorStream();
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                if (in != null) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0 && bos.size() < 512 * 1024) {
+                        bos.write(buf, 0, n);
+                    }
+                    in.close();
+                }
+                res.put("ok", code >= 200 && code < 300);
+                res.put("status", code);
+                res.put("body", new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("status", 0);
+                    res.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+            return res.toString();
+        }
+
+        @JavascriptInterface
+        public String httpPostJson(String rawUrl, String headersJson, String bodyText) {
+            JSONObject res = new JSONObject();
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(rawUrl.trim()).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(45000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("User-Agent", "ELARA-Omni-Android/0.16");
+                if (headersJson != null && !headersJson.isEmpty()) {
+                    JSONObject hdrs = new JSONObject(headersJson);
+                    Iterator<String> keys = hdrs.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        conn.setRequestProperty(k, hdrs.optString(k, ""));
+                    }
+                }
+                byte[] outBytes = (bodyText == null ? "" : bodyText)
+                        .getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(outBytes);
+                }
+                int code = conn.getResponseCode();
+                InputStream in = (code >= 200 && code < 400)
+                        ? conn.getInputStream() : conn.getErrorStream();
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                if (in != null) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0 && bos.size() < 1024 * 1024) {
+                        bos.write(buf, 0, n);
+                    }
+                    in.close();
+                }
+                res.put("ok", code >= 200 && code < 300);
+                res.put("status", code);
+                res.put("body", new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("status", 0);
+                    res.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+            return res.toString();
+        }
+    }
+
+    private final class NativeFilesBridge {
+        @JavascriptInterface
+        public String listDirJson(String relPath) {
+            JSONObject res = new JSONObject();
+            try {
+                File dir = resolveSafeWorkspaceFile(relPath);
+                File root = getWorkspaceRoot().getCanonicalFile();
+                if (dir.isFile()) {
+                    res.put("ok", true);
+                    res.put("kind", "file");
+                    res.put("path", relPath);
+                    res.put("content", readSmallText(dir));
+                    return res.toString();
+                }
+                File[] children = dir.listFiles();
+                JSONArray arr = new JSONArray();
+                if (children != null) {
+                    Arrays.sort(children, (a, b) -> {
+                        if (a.isDirectory() != b.isDirectory()) {
+                            return a.isDirectory() ? -1 : 1;
+                        }
+                        return a.getName().compareToIgnoreCase(b.getName());
+                    });
+                    for (File f : children) {
+                        JSONObject item = new JSONObject();
+                        String rel = f.getCanonicalPath().substring(root.getPath().length());
+                        while (rel.startsWith(File.separator)) {
+                            rel = rel.substring(1);
+                        }
+                        item.put("name", f.getName());
+                        item.put("path", rel.replace("\\\\", "/"));
+                        item.put("is_dir", f.isDirectory());
+                        item.put("size", f.isDirectory() ? 0 : f.length());
+                        arr.put(item);
+                    }
+                }
+                String curRel = dir.getPath().substring(root.getPath().length());
+                while (curRel.startsWith(File.separator)) {
+                    curRel = curRel.substring(1);
+                }
+                int slash = curRel.lastIndexOf(File.separatorChar);
+                String parentRel = slash > 0 ? curRel.substring(0, slash) : "";
+                res.put("ok", true);
+                res.put("kind", "dir");
+                res.put("path", curRel.isEmpty() ? "Android 沙箱工作区" : curRel);
+                res.put("parent", parentRel);
+                res.put("entries", arr);
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return res.toString();
+        }
+
+        private String readSmallText(File f) throws Exception {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            try (FileInputStream fis = new FileInputStream(f)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = fis.read(buf)) > 0 && bos.size() < 65536) {
+                    bos.write(buf, 0, n);
+                }
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+
+        @JavascriptInterface
+        public String writeFileJson(String relPath, String content) {
+            JSONObject res = new JSONObject();
+            try {
+                File f = resolveSafeWorkspaceFile(relPath);
+                if (f.getParentFile() != null) {
+                    f.getParentFile().mkdirs();
+                }
+                try (FileOutputStream fos = new FileOutputStream(f)) {
+                    fos.write((content == null ? "" : content).getBytes(StandardCharsets.UTF_8));
+                }
+                res.put("ok", true);
+                res.put("path", relPath);
+                res.put("size", f.length());
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return res.toString();
+        }
+
+        @JavascriptInterface
+        public String deleteFileJson(String relPath) {
+            JSONObject res = new JSONObject();
+            try {
+                File f = resolveSafeWorkspaceFile(relPath);
+                boolean ok = f.isFile() && f.delete();
+                res.put("ok", ok);
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return res.toString();
+        }
+
+        @JavascriptInterface
+        public void downloadToPhone(
+                final String rawUrl, final String filename, final String token
+        ) {
+            new Thread(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    File dlDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (dlDir == null) {
+                        dlDir = getWorkspaceRoot();
+                    }
+                    dlDir.mkdirs();
+                    String safe = (filename == null ? "file.bin" : filename)
+                            .replaceAll("[/\\\\\\\\:*?\\"<>|]", "_");
+                    if (safe.isEmpty()) {
+                        safe = "elara_file.bin";
+                    }
+                    File dest = new File(dlDir, safe);
+                    conn = (HttpURLConnection) new URL(rawUrl.trim()).openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(60000);
+                    if (token != null && !token.isEmpty()) {
+                        conn.setRequestProperty("X-Elara-Token", token);
+                    }
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new RuntimeException("HTTP " + code);
+                    }
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(dest)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                    }
+                    evalJs("if(window.__elaraTransferDone)window.__elaraTransferDone(true,"
+                            + JSONObject.quote(dest.getName()) + ","
+                            + JSONObject.quote(dest.getAbsolutePath()) + ");");
+                    openDownloadedFile(dest);
+                } catch (Exception e) {
+                    evalJs("if(window.__elaraTransferDone)window.__elaraTransferDone(false,"
+                            + JSONObject.quote(String.valueOf(e.getMessage())) + ",'');");
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }).start();
+        }
+
+        private void openDownloadedFile(final File file) {
+            runOnUiThread(() -> {
+                try {
+                    String name = file.getName().toLowerCase(Locale.ROOT);
+                    if (name.endsWith(".apk")) {
+                        launchApkInstaller(file);
+                        return;
+                    }
+                    int dot = name.lastIndexOf('.');
+                    String ext = dot >= 0 ? name.substring(dot + 1) : "";
+                    String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                    if (mime == null || mime.isEmpty()) {
+                        mime = "*/*";
+                    }
+                    Uri uri = FileProvider.getUriForFile(
+                            MainActivity.this,
+                            getPackageName() + ".fileprovider",
+                            file
+                    );
+                    Intent view = new Intent(Intent.ACTION_VIEW);
+                    view.setDataAndType(uri, mime);
+                    view.addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK
+                    );
+                    startActivity(Intent.createChooser(view, "打开已接收的文件"));
+                } catch (Exception ignored) {
+                }
+            });
+        }
     }
 
     private final class NativeVoiceBridge {

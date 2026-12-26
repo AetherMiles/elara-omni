@@ -54,7 +54,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：手机端与完整工作台 100% 同款全功能界面（独立运行不阉割+一键联动电脑）、原生应用内进度条下载安装 APK、原生 Android 语音识别+离线 Whisper+系统播报、修复扫码相机黑屏播放图标'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：手机端 100% 独立离线/5G 全功能运行（自带联网搜索/沙箱文件/蜂巢/定时/自主进化/原生语音/无障碍控本机）+ 无 CORS 云端推送更新与原生进度条安装 + 手机↔电脑双向互传文件与大脑记忆同步'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

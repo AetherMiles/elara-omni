@@ -1,6 +1,14 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.15.1](https://github.com/AetherMiles/elara-omni/releases/tag/v0.15.1)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.16.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.16.0)
+
+## v0.16.0 手机 100% 独立全功能运行 + 无 CORS 云端推送更新 + 跨端互传与大脑同步 · 2026-12-26
+
+- **Android 原生 `ElaraNet` + `ElaraFiles` 补齐手机 100% 独立闭环（`patch_android.py` / `mobile_local_backend.js`）**：
+  - 手机独立运行（无需局域网与电脑）现完整具备：原生免 CORS 联网搜索（`web_search` / `fetch_url`）、手机沙箱文件读写与文件浏览器（`list_dir` / `read_file` / `write_file` / `/api/files`）、本地定时自动化调度器、3 层进化反思与 `memory.md` 自动注入、实时 GitHub 自主进化检索、3 模式蜂巢协作、无障碍手机自控与原生语音播报。
+  - OTA 更新检测改走原生 `ElaraNet.httpGetJson` 彻底规避 WebView CORS 拦截（依次尝试已配对电脑局域网高速中继 → GitHub 官方 → 镜像加速），手机独立运行即可接收版本推送并用原生 `FileProvider` 进度条原地安装。
+- **可选扫码联动：手机 ↔ 电脑跨端互传文件与大脑记忆同步（`transfer_hub.py` / `server.py` / `features.js`）**：
+  - 新增 `GET /api/transfer/list`、`POST /api/transfer/upload`、`GET /api/transfer/download/<id>`、`DELETE /api/transfer/<id>` 与 `POST /api/transfer/sync-brain`，手机端即使保持独立运行模式也可随时向已配对电脑互传文件/照片/文本、走原生 `ElaraFiles.downloadToPhone` 保存并打开电脑发来的文件，以及一键无损双向合并双端记忆、技能与经验。
 
 ## v0.15.1 极简免输长 Token 配对（一键请求放行 + 6 位数字短码） · 2026-12-26
 
@@ -89,5 +97,5 @@ python -m unittest discover -s tests -v
 node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
 ```
 
-- Android APK 随 `v0.15.1` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 15001`，含 100% 完整工作台前端、一键请求放行/6 位短码配对、原生应用内 APK 下载安装、原生语音与离线 Whisper、修复扫码相机）。
+- Android APK 随 `v0.16.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 16000`，含 100% 独立全功能运行、原生 `ElaraNet`/`ElaraFiles`、无 CORS 推送更新安装、跨端文件互传与大脑同步、无障碍手机自控与真全屏）。
 - 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。

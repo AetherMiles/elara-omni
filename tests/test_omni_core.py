@@ -168,6 +168,7 @@ class OmniCoreTests(unittest.TestCase):
                 "/api/phone/status",
                 "/api/apk/status",
                 "/api/apk-qr.svg",
+                "/api/transfer/list",
                 "/download/app",
                 "/station.css",
                 "/api/hive/recipes",
@@ -578,7 +579,7 @@ class OmniCoreTests(unittest.TestCase):
             (fake_web / "mobile_local_backend.js").write_text("// standalone", encoding="utf-8")
             mob = root_fake / "mobile_app"
             mob.mkdir(parents=True, exist_ok=True)
-            (mob / "package.json").write_text('{"version":"0.15.1"}', encoding="utf-8")
+            (mob / "package.json").write_text('{"version":"0.16.0"}', encoding="utf-8")
             jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
             jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
             jsqr_fake.write_text("window.jsQR=function(){};", encoding="utf-8")
@@ -606,8 +607,8 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue((mob / "www" / "jsQR.js").is_file())
             self.assertTrue((mob / "www" / "mobile_local_backend.js").is_file())
             self.assertIn("full-ui", (mob / "www" / "index.html").read_text(encoding="utf-8"))
-            self.assertIn("versionCode 15001", gradle.read_text(encoding="utf-8"))
-            self.assertIn('versionName "0.15.1"', gradle.read_text(encoding="utf-8"))
+            self.assertIn("versionCode 16000", gradle.read_text(encoding="utf-8"))
+            self.assertIn('versionName "0.16.0"', gradle.read_text(encoding="utf-8"))
             m_out = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.CAMERA", m_out)
             self.assertIn("android.permission.RECORD_AUDIO", m_out)
@@ -629,6 +630,9 @@ class OmniCoreTests(unittest.TestCase):
             self.assertIn("ElaraSystemBars", act_txt)
             self.assertIn("ElaraPhone", act_txt)
             self.assertIn("ElaraVoice", act_txt)
+            self.assertIn("ElaraNet", act_txt)
+            self.assertIn("ElaraFiles", act_txt)
+            self.assertIn("downloadToPhone", act_txt)
             self.assertIn("downloadAndInstallApk", act_txt)
             self.assertIn("setMediaPlaybackRequiresUserGesture(false)", act_txt)
             self.assertIn("discoverLanHostsJson", act_txt)
@@ -793,6 +797,46 @@ class OmniCoreTests(unittest.TestCase):
         self.assertEqual(redeemed["status"], "approved")
         self.assertEqual(redeemed["token"], full_tok)
         self.assertEqual(poll_pair_request(rid)["status"], "expired")
+
+    def test_transfer_hub_and_brain_sync(self) -> None:
+        from elara_omni.transfer_hub import TransferHub, merge_brain_payload, sanitize_filename
+
+        self.assertEqual(sanitize_filename("../../evil.txt"), "evil.txt")
+        with tempfile.TemporaryDirectory() as td:
+            hub = TransferHub(Path(td) / "tbox")
+            item = hub.save_bytes("../demo 报告.txt", b"hello cross-device", sender="phone")
+            self.assertEqual(item["sender"], "phone")
+            self.assertIn("demo", item["filename"])
+            self.assertEqual(len(hub.list_items()), 1)
+            fp, meta = hub.get_file(item["id"])
+            assert fp is not None and meta is not None
+            self.assertEqual(fp.read_bytes(), b"hello cross-device")
+            self.assertTrue(hub.delete_item(item["id"]))
+            self.assertEqual(hub.list_items(), [])
+
+        eng = OmniEngine()
+        orig_mem = eng.evolution.get_memory()
+        added_lesson_ids: list[str] = []
+        try:
+            merged = merge_brain_payload(
+                eng,
+                {
+                    "memory": "- 测试手机同步偏好_v016",
+                    "skills": [],
+                    "lessons": [{"goal": "同步测试", "lesson": "测试跨端纠偏规则_v016"}],
+                },
+            )
+            self.assertTrue(merged["ok"])
+            self.assertIn("测试手机同步偏好_v016", merged["memory"])
+            self.assertEqual(merged["added_lessons"], 1)
+            for ls in merged["lessons"]:
+                if ls.get("lesson") == "测试跨端纠偏规则_v016":
+                    added_lesson_ids.append(str(ls.get("id") or ""))
+        finally:
+            eng.evolution.save_memory(orig_mem)
+            for lid in added_lesson_ids:
+                if lid:
+                    eng.evolution.delete_lesson(lid)
 
 
 if __name__ == "__main__":

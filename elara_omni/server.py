@@ -36,6 +36,7 @@ from elara_omni.providers import test_channel
 from elara_omni.qr_svg import qr_svg_bytes
 from elara_omni.skydive import synthesize_tts_mp3
 from elara_omni.tools import classify_shell_risk, run_platform_shell
+from elara_omni.transfer_hub import TRANSFER_HUB, merge_brain_payload
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 _HANDOFF_LOCK = threading.Lock()
@@ -251,15 +252,16 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
             if extra_headers:
                 for k, v in extra_headers.items():
                     self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
-        def _read_json(self) -> dict[str, Any]:
+        def _read_json(self, max_bytes: int = 4_000_000) -> dict[str, Any]:
             n = int(self.headers.get("Content-Length") or "0")
-            if n <= 0 or n > 4_000_000:
+            if n <= 0 or n > max_bytes:
                 return {}
             raw = self.rfile.read(n).decode("utf-8", "ignore")
             try:
@@ -846,6 +848,33 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json({"error": str(exc)}, status=400)
                 return
 
+            if path == "/api/transfer/list":
+                lan_url = f"http://{get_lan_ip()}:{port}"
+                items = [
+                    {**it, "download_url": f"{lan_url}/api/transfer/download/{it['id']}"}
+                    for it in TRANSFER_HUB.list_items()
+                ]
+                self._send_json({"items": items})
+                return
+
+            if path.startswith("/api/transfer/download/"):
+                tid = path[len("/api/transfer/download/") :].strip("/")
+                fp, meta = TRANSFER_HUB.get_file(tid)
+                if not fp or not meta:
+                    self._send_json({"error": "文件不存在或已删除"}, status=404)
+                    return
+                ctype, _ = mimetypes.guess_type(str(fp))
+                quoted = urllib.parse.quote(str(meta["filename"]))
+                self._send_bytes(
+                    fp.read_bytes(),
+                    ctype or "application/octet-stream",
+                    extra_headers={
+                        "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
+                        "Cache-Control": "no-store",
+                    },
+                )
+                return
+
             if path == "/api/phone/status":
                 self._send_json(PHONE_BRIDGE.status())
                 return
@@ -942,7 +971,30 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if not self._check_auth(parsed):
                 self._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
                 return
+            if path == "/api/transfer/upload":
+                import base64
+
+                body_t = self._read_json(max_bytes=28_000_000)
+                fname = str(body_t.get("filename") or "file.bin")
+                b64 = str(body_t.get("content_b64") or "")
+                txt_c = str(body_t.get("content_text") or "")
+                try:
+                    raw_bytes = base64.b64decode(b64) if b64 else txt_c.encode("utf-8")
+                    item = TRANSFER_HUB.save_bytes(
+                        fname,
+                        raw_bytes,
+                        sender=str(body_t.get("sender") or "pc"),
+                        note=str(body_t.get("note") or ""),
+                    )
+                    self._send_json({"ok": True, "item": item})
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
             body = self._read_json()
+
+            if path == "/api/transfer/sync-brain":
+                self._send_json(merge_brain_payload(engine, body))
+                return
 
             if path == "/api/pair/decide":
                 rid = str(body.get("rid") or "").strip()
@@ -1747,6 +1799,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             if path.startswith("/api/self-evolve/proposals/"):
                 engine.self_evolve.delete_proposal(path.split("/")[-1])
                 self._send_json({"ok": True})
+                return
+            if path.startswith("/api/transfer/"):
+                tid = path[len("/api/transfer/") :].strip("/")
+                self._send_json({"ok": TRANSFER_HUB.delete_item(tid)})
                 return
             if path.startswith("/api/lessons/"):
                 engine.evolution.delete_lesson(path.split("/")[3])

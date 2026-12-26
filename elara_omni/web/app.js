@@ -2355,6 +2355,17 @@
     scanLanHostsInSheet({ manual: false });
   }
 
+  window.__elaraTransferDone = (ok, nameOrErr) => {
+    toast(ok ? `✓ 已保存到手机并尝试打开：${nameOrErr}` : `保存文件失败：${nameOrErr}`, ok ? "ok" : "err");
+  };
+
+  $("btn-hl-open-transfer")?.addEventListener("click", () => {
+    stopHostQr();
+    $("host-link-sheet")?.classList.add("hidden");
+    setView("features");
+    openFeatureSubpage("transfer");
+  });
+
   $("btn-hl-close")?.addEventListener("click", () => { stopHostQr(); $("host-link-sheet")?.classList.add("hidden"); });
   $("host-link-sheet")?.addEventListener("click", (e) => {
     if (e.target === $("host-link-sheet")) { stopHostQr(); $("host-link-sheet").classList.add("hidden"); }
