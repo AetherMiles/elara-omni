@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.12.1" />
+  <link rel="stylesheet" href="/styles.css?v=0.13.0" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=10" />
   <link rel="stylesheet" href="/lab.css?v=12" />
@@ -270,13 +270,21 @@
         </div>
       </section>
 
-      <!-- ══ VIEW 3: SKYDIVE v2 (Pipecat/LiveKit-Inspired Multimodal Live Studio) ══ -->
+      <!-- ══ VIEW 3: SKYDIVE v2 (Dual-Target PC + Android Phone Live Control) ══ -->
       <section id="view-skydive" class="view-pane hidden">
         <div class="scroll-view">
           <div class="page-wrap">
-            <h1 class="page-title">Skydive</h1>
-            <p class="page-subtitle">全双工流式语音 · 远程指点操作 · 实时窗口切换 · 隐私围栏</p>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:4px;">
+              <h1 class="page-title" style="margin:0;">Skydive</h1>
+              <div class="seg-pill" id="sky-target-seg">
+                <button type="button" class="seg-btn active" data-sky-target="pc">💻 操控电脑</button>
+                <button type="button" class="seg-btn" data-sky-target="phone">📱 操控手机</button>
+              </div>
+            </div>
+            <p class="page-subtitle">全双工流式语音 · 远程指点电脑 · 手机本机无障碍自主操控</p>
 
+            <!-- PC Live Stage -->
+            <div id="sky-pc-pane">
             <div class="sky-orb-bar">
               <div id="sky-orb" class="voice-orb">
                 <span class="vbar"></span><span class="vbar"></span><span class="vbar"></span><span class="vbar"></span><span class="vbar"></span>
@@ -311,6 +319,58 @@
 
             <div id="sky-meta" class="row-sub" style="margin:0 4px 8px;">等待开启看屏…</div>
             <div id="sky-windows-row" class="pill-wrap-row" style="margin-bottom:12px;"></div>
+            </div>
+
+            <!-- Phone Self-Control Stage (Android Accessibility Bridge!) -->
+            <div id="sky-phone-pane" class="hidden">
+              <div class="group-card">
+                <div class="group-row">
+                  <span class="ico-badge round ico-blue">
+                    <svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                  </span>
+                  <div class="row-body">
+                    <div class="row-title">手机本机操控 <span id="ph-conn-tag" class="tag-pill">未连接手机</span></div>
+                    <div id="ph-conn-sub" class="row-sub">在 Android App v0.13.0+ 中开启无障碍服务，即可直接操作你自己的手机</div>
+                  </div>
+                  <label class="ios-switch"><input id="chk-ph-enabled" type="checkbox" /><span class="ios-slider"></span></label>
+                </div>
+                <div class="group-row no-ico" style="padding:10px 15px;gap:8px;flex-wrap:wrap;">
+                  <button type="button" id="btn-ph-open-a11y" class="act-pill primary" style="height:30px;font-size:12.5px;">去手机开启无障碍</button>
+                  <button type="button" id="btn-ph-snap" class="act-pill soft" style="height:30px;font-size:12.5px;">📸 刷新手机画面</button>
+                  <button type="button" id="btn-ph-back" class="act-pill neutral" style="height:30px;font-size:12.5px;">◀ 返回</button>
+                  <button type="button" id="btn-ph-home" class="act-pill neutral" style="height:30px;font-size:12.5px;">◯ 主页</button>
+                  <button type="button" id="btn-ph-recents" class="act-pill neutral" style="height:30px;font-size:12.5px;">▢ 多任务</button>
+                  <button type="button" id="btn-ph-stop" class="act-pill danger" style="height:30px;font-size:12.5px;">⏹ 急停</button>
+                </div>
+              </div>
+
+              <div class="group-card pad">
+                <div class="row-title" style="margin-bottom:8px;">五项细粒度操控权限（即时生效）</div>
+                <div class="ph-perm-grid">
+                  <label class="ph-perm-chip"><input type="checkbox" data-ph-perm="tap" checked /> 点击与系统键</label>
+                  <label class="ph-perm-chip"><input type="checkbox" data-ph-perm="swipe" checked /> 滑动与翻页</label>
+                  <label class="ph-perm-chip"><input type="checkbox" data-ph-perm="text" checked /> 填入文本</label>
+                  <label class="ph-perm-chip"><input type="checkbox" data-ph-perm="apps" checked /> 启动手机应用</label>
+                  <label class="ph-perm-chip"><input type="checkbox" data-ph-perm="screenshot" checked /> 手机截屏识图</label>
+                </div>
+              </div>
+
+              <div id="ph-stage" class="sky-stage ph-stage" title="点击画面可直接点击手机对应坐标">
+                <img id="ph-screen-img" class="hidden" alt="手机实时画面" />
+                <div id="ph-screen-placeholder" class="sky-placeholder">
+                  点击上方「📸 刷新手机画面」预览手机屏幕，或直接在下方发语音/文字让 ELARA 操控手机
+                </div>
+              </div>
+
+              <div class="group-card pad">
+                <div class="row-title" style="margin-bottom:8px;">快速打开手机本机应用</div>
+                <div style="display:flex;gap:8px;margin-bottom:8px;">
+                  <input id="ph-app-search" class="clean-input" placeholder="输入手机应用名（如 微信、哔哩哔哩、高德地图、设置）" />
+                  <button type="button" id="btn-ph-apps-load" class="act-pill soft" style="white-space:nowrap;">搜应用</button>
+                </div>
+                <div id="ph-apps-row" class="pill-wrap-row"></div>
+              </div>
+            </div>
 
             <div class="group-card pad">
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
@@ -858,6 +918,14 @@
 
             <div class="section-eyebrow">能力</div>
             <div class="group-card" data-setting-group>
+              <div class="group-row clickable" id="btn-set-phone-ctrl" data-kw="手机操控 无障碍 android phone">
+                <span class="ico-badge round ico-amber"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+                <div class="row-body">
+                  <div class="row-title">手机操控</div>
+                  <div id="set-phone-sub" class="row-sub">授权无障碍后可自主操控手机本机应用与屏幕</div>
+                </div>
+                <div class="row-tail"><span id="set-phone-status">未开启</span><span class="chev">›</span></div>
+              </div>
               <div class="group-row" data-kw="电脑操控 视觉 cua">
                 <span class="ico-badge round ico-amber"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
                 <div class="row-body"><div class="row-title">电脑视觉操控</div><div class="row-sub">截屏、启动软件与键鼠接管</div></div>
@@ -886,6 +954,7 @@
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button id="btn-copy-pair" class="act-pill primary">复制直连链接</button>
                     <button id="btn-rotate-token" class="act-pill neutral">重置配对码</button>
+                    <button id="btn-mobile-relink" class="act-pill soft hidden">📷 扫码切换主机</button>
                   </div>
                 </div>
               </div>
@@ -938,7 +1007,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.12.1</div>
+                  <div id="about-ver" class="row-sub">v0.13.0</div>
                 </div>
               </div>
             </div>
@@ -1030,7 +1099,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.12.1</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.13.0</div>
           </div>
         </div>
       </div>
@@ -1320,9 +1389,9 @@
   <script src="/command.js?v=13"></script>
   <script src="/hive.js?v=13"></script>
   <script src="/lab.js?v=13"></script>
-  <script src="/skydive.js?v=15"></script>
-  <script src="/features.js?v=15"></script>
-  <script src="/evolve.js?v=15"></script>
-  <script src="/app.js?v=15"></script>
+  <script src="/skydive.js?v=16"></script>
+  <script src="/features.js?v=16"></script>
+  <script src="/evolve.js?v=16"></script>
+  <script src="/app.js?v=16"></script>
 </body>
 </html>

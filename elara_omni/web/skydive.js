@@ -118,7 +118,11 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
       if (finalTxt.trim()) {
         if (forSkydive) {
           $("sky-voice-status").textContent = `已发送：${finalTxt.trim()}`;
-          sendPrompt(finalTxt.trim(), { attachScreen: true, showInSkydive: true });
+          const isPhone = state.skyTargetMode === "phone";
+          sendPrompt(isPhone ? `[手机操控任务] ${finalTxt.trim()}` : finalTxt.trim(), {
+            attachScreen: !isPhone,
+            showInSkydive: true,
+          });
         } else {
           sendPrompt(finalTxt.trim());
         }
@@ -170,7 +174,168 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
       });
     }
     if (state.skyWatching) startSkydivePoll();
+    syncPhoneStatus().catch(() => {});
   }
+
+  let phoneMeta = { screen_w: 1080, screen_h: 2400 };
+
+  function renderPhoneStatus(st) {
+    if (!st) return;
+    phoneMeta = { screen_w: st.screen_w || 1080, screen_h: st.screen_h || 2400 };
+    const tag = $("ph-conn-tag");
+    const sub = $("ph-conn-sub");
+    if (tag) {
+      if (!st.connected) { tag.textContent = "未连接手机"; tag.className = "tag-pill"; }
+      else if (st.accessibility_enabled && st.enabled) { tag.textContent = "已就绪 ✓"; tag.className = "tag-pill ok"; }
+      else if (st.accessibility_enabled) { tag.textContent = "已授权 · 待开启"; tag.className = "tag-pill active"; }
+      else { tag.textContent = "待授权无障碍"; tag.className = "tag-pill warn"; }
+    }
+    if (sub) {
+      sub.textContent = st.connected
+        ? `${st.device_name || "Android 手机"} (${st.screen_w || 0}×${st.screen_h || 0}) · 无障碍${st.accessibility_enabled ? "已开启" : "未开启"}${st.foreground_package ? ` · 前台 ${st.foreground_package}` : ""}`
+        : "用新版 ELARA Omni Android App（v0.13.0+）连接后即可直接操控手机本身";
+    }
+    if ($("chk-ph-enabled")) $("chk-ph-enabled").checked = Boolean(st.enabled);
+    if ($("set-phone-status")) {
+      $("set-phone-status").textContent = !st.connected
+        ? "未连接"
+        : (st.enabled && st.accessibility_enabled ? "已开启" : (st.accessibility_enabled ? "已授权" : "未授权"));
+    }
+    if ($("set-phone-sub") && st.connected) {
+      $("set-phone-sub").textContent = `${st.device_name || "Android"} · 点击配置无障碍与五项操控权限`;
+    }
+    document.querySelectorAll("[data-ph-perm]").forEach((cb) => {
+      if (st.permissions && cb.dataset.phPerm in st.permissions) {
+        cb.checked = Boolean(st.permissions[cb.dataset.phPerm]);
+      }
+    });
+  }
+
+  async function syncPhoneStatus() {
+    const st = await api("/api/phone/status");
+    renderPhoneStatus(st);
+    return st;
+  }
+
+  function setSkyTargetMode(mode) {
+    state.skyTargetMode = mode === "phone" ? "phone" : "pc";
+    const isPh = state.skyTargetMode === "phone";
+    $("sky-pc-pane")?.classList.toggle("hidden", isPh);
+    $("sky-phone-pane")?.classList.toggle("hidden", !isPh);
+    document.querySelectorAll("#sky-target-seg [data-sky-target]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.skyTarget === state.skyTargetMode);
+    });
+    if ($("sky-text-input")) {
+      $("sky-text-input").placeholder = isPh
+        ? "直接下达手机操控指令（如：打开B站搜最新AI开源项目 / 打开设置）…"
+        : "或直接打字下达看屏指令…";
+    }
+    if (isPh) syncPhoneStatus().catch(() => {});
+  }
+
+  function bindPhoneControls() {
+    document.querySelectorAll("#sky-target-seg [data-sky-target]").forEach((b) => {
+      b.onclick = () => setSkyTargetMode(b.dataset.skyTarget);
+    });
+    if ($("chk-ph-enabled")) {
+      $("chk-ph-enabled").onchange = async (e) => {
+        const st = await api("/api/phone/config", { method: "POST", body: JSON.stringify({ enabled: e.target.checked }) });
+        renderPhoneStatus(st);
+        toast(e.target.checked ? "已开启手机本机操控" : "已关闭手机操控");
+      };
+    }
+    document.querySelectorAll("[data-ph-perm]").forEach((cb) => {
+      cb.onchange = async () => {
+        const st = await api("/api/phone/config", {
+          method: "POST",
+          body: JSON.stringify({ permissions: { [cb.dataset.phPerm]: cb.checked } }),
+        });
+        renderPhoneStatus(st);
+      };
+    });
+    if ($("btn-ph-open-a11y")) {
+      $("btn-ph-open-a11y").onclick = () => {
+        if (window.ElaraPhone?.openAccessibilitySettings) {
+          window.ElaraPhone.openAccessibilitySettings();
+        } else {
+          toast("请在手机端打开 ELARA Omni App（v0.13.0+）点击此按钮跳转系统无障碍设置");
+        }
+      };
+    }
+    if ($("btn-ph-snap")) {
+      $("btn-ph-snap").onclick = async () => {
+        const r = await api("/api/phone/action", {
+          method: "POST",
+          body: JSON.stringify({ action: "ui_tree", with_screenshot: true, max_nodes: 60 }),
+        });
+        if (!r.ok) { toast(r.message || "获取手机画面失败", "err"); return; }
+        const tok = state.token ? `&token=${encodeURIComponent(state.token)}` : "";
+        const img = $("ph-screen-img");
+        if (r.jpeg_b64 && img) {
+          img.src = `/api/phone/screen.jpg?t=${Date.now()}${tok}`;
+          img.classList.remove("hidden");
+          $("ph-screen-placeholder")?.classList.add("hidden");
+        }
+        toast(`已获取手机画面（识别 ${(r.nodes || []).length} 个控件）`, "ok");
+        syncPhoneStatus().catch(() => {});
+      };
+    }
+    for (const [id, key] of [["btn-ph-back", "back"], ["btn-ph-home", "home"], ["btn-ph-recents", "recents"]]) {
+      if ($(id)) {
+        $(id).onclick = async () => {
+          const r = await api("/api/phone/action", { method: "POST", body: JSON.stringify({ action: "global_key", key }) });
+          toast(r.message || (r.ok ? "已执行" : "失败"), r.ok ? "ok" : "err");
+        };
+      }
+    }
+    if ($("btn-ph-stop")) {
+      $("btn-ph-stop").onclick = async () => {
+        const r = await api("/api/phone/stop", { method: "POST" });
+        toast(r.message || "已急停手机操控", "ok");
+      };
+    }
+    if ($("ph-stage")) {
+      $("ph-stage").onclick = async (e) => {
+        const img = $("ph-screen-img");
+        if (!img || img.classList.contains("hidden")) return;
+        const rect = img.getBoundingClientRect();
+        const rx = (e.clientX - rect.left) / rect.width;
+        const ry = (e.clientY - rect.top) / rect.height;
+        if (rx < 0 || rx > 1 || ry < 0 || ry > 1) return;
+        const x = Math.round(rx * phoneMeta.screen_w);
+        const y = Math.round(ry * phoneMeta.screen_h);
+        const r = await api("/api/phone/action", { method: "POST", body: JSON.stringify({ action: "tap", x, y }) });
+        toast(r.message || `点击 (${x}, ${y})`, r.ok ? "ok" : "err");
+      };
+    }
+    const loadPhoneApps = async () => {
+      const q = $("ph-app-search")?.value?.trim() || "";
+      const r = await api("/api/phone/action", { method: "POST", body: JSON.stringify({ action: "list_apps", query: q }) });
+      const row = $("ph-apps-row");
+      if (!row) return;
+      if (!r.ok) { row.innerHTML = `<span class="row-sub">${esc(r.message || "请先连接手机")}</span>`; return; }
+      const apps = (r.apps || []).slice(0, 24);
+      row.innerHTML = apps.map((a) =>
+        `<button type="button" class="eng-pill" data-ph-launch="${esc(a.package)}">${esc(a.name)}</button>`
+      ).join("") || '<span class="row-sub">未找到匹配应用</span>';
+      row.querySelectorAll("[data-ph-launch]").forEach((btn) => {
+        btn.onclick = async () => {
+          const res = await api("/api/phone/action", {
+            method: "POST",
+            body: JSON.stringify({ action: "launch_app", target: btn.dataset.phLaunch }),
+          });
+          toast(res.message || (res.ok ? "已打开应用" : "启动失败"), res.ok ? "ok" : "err");
+        };
+      });
+    };
+    if ($("btn-ph-apps-load")) $("btn-ph-apps-load").onclick = loadPhoneApps;
+    if ($("ph-app-search")) {
+      $("ph-app-search").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); loadPhoneApps(); }
+      });
+    }
+  }
+  bindPhoneControls();
 
   function startSkydivePoll() {
     if (state.skyTimer) clearInterval(state.skyTimer);
@@ -205,5 +370,8 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     startVoiceListen,
     syncSkydiveStatus,
     startSkydivePoll,
+    syncPhoneStatus,
+    renderPhoneStatus,
+    setSkyTargetMode,
   };
 };

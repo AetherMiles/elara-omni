@@ -8,6 +8,7 @@ import mimetypes
 import queue
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -22,6 +23,7 @@ from typing import Any
 from elara_omni import BUILD_CHANNEL, VERSION
 from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
+from elara_omni.phone_bridge import PHONE_BRIDGE
 from elara_omni.providers import test_channel
 from elara_omni.qr_svg import qr_svg_bytes
 from elara_omni.skydive import synthesize_tts_mp3
@@ -433,6 +435,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "traces": engine.evolution.list_traces(limit=12),
                         "memory": engine.evolution.get_memory(),
                         "skydive": engine.skydive.status(),
+                        "phone": PHONE_BRIDGE.status(),
                         "plans": engine.store.list_plans(),
                         "tasks": engine.store.list_tasks(),
                         "plugins": engine.registry.loaded_plugins,
@@ -620,6 +623,22 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json(engine.self_evolve.preview_merge(pid))
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=400)
+                return
+
+            if path == "/api/phone/status":
+                self._send_json(PHONE_BRIDGE.status())
+                return
+
+            if path == "/api/phone/poll":
+                self._send_json({"command": PHONE_BRIDGE.poll_command()})
+                return
+
+            if path == "/api/phone/screen.jpg":
+                raw_jpg = PHONE_BRIDGE.latest_screen_jpeg()
+                if not raw_jpg:
+                    self._send_bytes(b"", "image/jpeg", status=HTTPStatus.NO_CONTENT)
+                    return
+                self._send_bytes(raw_jpg, "image/jpeg")
                 return
 
             if path == "/api/version/check":
@@ -1354,6 +1373,39 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
+            if path == "/api/phone/heartbeat":
+                self._send_json(PHONE_BRIDGE.heartbeat(body))
+                return
+
+            if path == "/api/phone/result":
+                cid_cmd = str(body.get("id") or "")
+                raw_res = body.get("result")
+                res_obj: dict[str, Any] = raw_res if isinstance(raw_res, dict) else {}
+                ok_done = PHONE_BRIDGE.complete_command(cid_cmd, res_obj)
+                self._send_json({"ok": ok_done})
+                return
+
+            if path == "/api/phone/config":
+                en = body.get("enabled")
+                perms = body.get("permissions")
+                self._send_json(
+                    PHONE_BRIDGE.update_config(
+                        enabled=bool(en) if en is not None else None,
+                        permissions=perms if isinstance(perms, dict) else None,
+                    )
+                )
+                return
+
+            if path == "/api/phone/action":
+                act = str(body.get("action") or "").strip()
+                res_act = PHONE_BRIDGE.execute(act, body)
+                self._send_json(res_act)
+                return
+
+            if path == "/api/phone/stop":
+                self._send_json(PHONE_BRIDGE.emergency_stop())
+                return
+
             if path == "/api/settings":
                 updated = engine.settings.update(body)
                 self._send_json({"settings": asdict(updated)})
@@ -1413,6 +1465,38 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
     return OmniHandler
 
 
+def _start_lan_discovery_beacon(http_port: int, udp_port: int = 8769) -> None:
+    """Reply to LAN UDP broadcast probes so mobile app finds host even if Wi-Fi IP changes."""
+
+    def _loop() -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", udp_port))
+            while True:
+                data, addr = sock.recvfrom(1024)
+                if data.strip() != b"ELARA_OMNI_DISCOVER":
+                    continue
+                lan_ip = get_lan_ip()
+                reply = json.dumps(
+                    {
+                        "app": "elara-omni",
+                        "host": socket.gethostname(),
+                        "lan_url": f"http://{lan_ip}:{http_port}",
+                        "port": http_port,
+                        "version": VERSION,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                sock.sendto(reply, addr)
+        except OSError:
+            pass
+        finally:
+            sock.close()
+
+    threading.Thread(target=_loop, name="elara-lan-beacon", daemon=True).start()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="ELARA Omni Host Server")
     parser.add_argument("--host", default="0.0.0.0")
@@ -1422,6 +1506,7 @@ def main() -> int:
     engine = OmniEngine()
     httpd = ThreadingHTTPServer((args.host, args.port), _make_handler(engine, args.port))
     engine.store.recover_hives()
+    _start_lan_discovery_beacon(args.port)
 
     def _warmup_caches() -> None:
         try:

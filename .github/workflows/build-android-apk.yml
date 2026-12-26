@@ -54,7 +54,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：真全屏 Edge-to-Edge 沉浸界面、实时相机扫码直连、DSH Go 引擎登录引导、双向跟手侧滑抽屉与开源自主进化引擎'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：手机端无障碍自主操控自己手机、局域网自动发现免手输重连、全机型离线扫码配对（兼容鸿蒙/澎湃OS）、Edge-to-Edge 真全屏与开源自主进化'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

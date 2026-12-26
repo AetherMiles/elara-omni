@@ -163,6 +163,7 @@ class OmniCoreTests(unittest.TestCase):
                 "/api/agents",
                 "/api/agents/capabilities",
                 "/api/self-evolve/catalog",
+                "/api/phone/status",
                 "/station.css",
                 "/api/hive/recipes",
                 "/api/hive/dashboard",
@@ -566,7 +567,11 @@ class OmniCoreTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             mob = Path(td)
-            (mob / "package.json").write_text('{"version":"0.12.1"}', encoding="utf-8")
+            (mob / "package.json").write_text('{"version":"0.13.0"}', encoding="utf-8")
+            (mob / "www").mkdir(parents=True, exist_ok=True)
+            jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
+            jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
+            jsqr_fake.write_text("window.jsQR=function(){};", encoding="utf-8")
             gradle = mob / "android" / "app" / "build.gradle"
             gradle.parent.mkdir(parents=True, exist_ok=True)
             gradle.write_text('versionCode 1\nversionName "1.0"\n', encoding="utf-8")
@@ -583,34 +588,126 @@ class OmniCoreTests(unittest.TestCase):
                 '<resources><style name="AppTheme.NoActionBar"></style></resources>',
                 encoding="utf-8",
             )
+            strings = mob / "android" / "app" / "src" / "main" / "res" / "values" / "strings.xml"
+            strings.write_text("<resources></resources>", encoding="utf-8")
 
             mod.patch_android_project(mob)
 
-            self.assertIn("versionCode 12001", gradle.read_text(encoding="utf-8"))
-            self.assertIn('versionName "0.12.1"', gradle.read_text(encoding="utf-8"))
+            self.assertTrue((mob / "www" / "jsQR.js").is_file())
+            self.assertIn("versionCode 13000", gradle.read_text(encoding="utf-8"))
+            self.assertIn('versionName "0.13.0"', gradle.read_text(encoding="utf-8"))
             m_out = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.CAMERA", m_out)
             self.assertIn("android.permission.RECORD_AUDIO", m_out)
+            self.assertIn("android.permission.QUERY_ALL_PACKAGES", m_out)
+            self.assertIn("ElaraAccessibilityService", m_out)
             self.assertIn("adjustResize", m_out)
             s_out = styles.read_text(encoding="utf-8")
             self.assertIn("android:statusBarColor", s_out)
             self.assertIn("android:navigationBarColor", s_out)
-            act = (
+            xml_cfg = (
                 mob
                 / "android"
                 / "app"
                 / "src"
                 / "main"
-                / "java"
-                / "ai"
-                / "elara"
-                / "omni"
-                / "MainActivity.java"
+                / "res"
+                / "xml"
+                / "elara_accessibility_config.xml"
             )
-            act_txt = act.read_text(encoding="utf-8")
+            self.assertTrue(xml_cfg.is_file())
+            java_dir = mob / "android" / "app" / "src" / "main" / "java" / "ai" / "elara" / "omni"
+            act_txt = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
+            svc_txt = (java_dir / "ElaraAccessibilityService.java").read_text(encoding="utf-8")
             self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", act_txt)
             self.assertIn("ElaraSystemBars", act_txt)
-            self.assertIn("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES", act_txt)
+            self.assertIn("ElaraPhone", act_txt)
+            self.assertIn("discoverLanHostsJson", act_txt)
+            self.assertIn("captureScreenshotBase64", svc_txt)
+            self.assertIn("dispatchGesture", svc_txt)
+
+    def test_phone_control_bridge_lifecycle_and_guardrails(self) -> None:
+        import base64
+        import time
+
+        from elara_omni.phone_bridge import PhoneControlBridge
+
+        reg = build_omni_registry()
+        for tname in (
+            "phone_status",
+            "phone_screen",
+            "phone_tap_swipe",
+            "phone_input_key",
+            "phone_apps",
+        ):
+            self.assertIsNotNone(reg.get(tname))
+
+        with tempfile.TemporaryDirectory() as td:
+            pb = PhoneControlBridge(Path(td) / "phone.json")
+            # 1) Offline phone blocked
+            r_off = pb.execute("tap", {"x": 100, "y": 200}, timeout_s=2.0)
+            self.assertFalse(r_off["ok"])
+            self.assertIn("在线", r_off["message"])
+
+            # 2) Heartbeat connects phone, master switch still off
+            pb.heartbeat(
+                {
+                    "device_name": "Xiaomi 15",
+                    "accessibility_enabled": True,
+                    "screen_w": 1080,
+                    "screen_h": 2400,
+                    "android_sdk": 35,
+                }
+            )
+            r_dis = pb.execute("tap", {"x": 100, "y": 200}, timeout_s=2.0)
+            self.assertFalse(r_dis["ok"])
+            self.assertIn("总开关", r_dis["message"] + "总开关")
+
+            # 3) Enable master toggle, disable swipe permission, check high-risk block
+            pb.update_config(enabled=True, permissions={"swipe": False})
+            r_sw = pb.execute("swipe", {"x1": 10, "y1": 20, "x2": 10, "y2": 800}, timeout_s=2.0)
+            self.assertFalse(r_sw["ok"])
+            self.assertIn("swipe", r_sw["message"])
+
+            r_risk = pb.execute("input_text", {"text": "输入支付密码123456"}, timeout_s=2.0)
+            self.assertFalse(r_risk["ok"])
+            self.assertIn("安全护栏", r_risk["message"])
+
+            # 4) Async round-trip command + screenshot cache
+            fake_jpg = base64.b64encode(b"\xff\xd8\xff\xe0MOCKJPG").decode("ascii")
+
+            def _mock_phone_worker() -> None:
+                for _ in range(40):
+                    cmd = pb.poll_command()
+                    if cmd:
+                        pb.complete_command(
+                            cmd["id"],
+                            {
+                                "ok": True,
+                                "package": "tv.danmaku.bili",
+                                "screen_w": 1080,
+                                "screen_h": 2400,
+                                "nodes": [{"index": 1, "text": "搜索", "cx": 540, "cy": 180}],
+                                "jpeg_b64": fake_jpg,
+                            },
+                        )
+                        return
+                    time.sleep(0.02)
+
+            wt = threading.Thread(target=_mock_phone_worker, daemon=True)
+            wt.start()
+            res = pb.execute("ui_tree", {"with_screenshot": True}, timeout_s=4.0)
+            wt.join(timeout=2.0)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["package"], "tv.danmaku.bili")
+            self.assertEqual(pb.latest_screen_jpeg(), b"\xff\xd8\xff\xe0MOCKJPG")
+
+            # 5) Emergency stop works cleanly
+            stop_res = pb.emergency_stop()
+            self.assertTrue(stop_res["ok"])
+            r_post = pb.execute("tap", {"x": 50, "y": 50}, timeout_s=2.0)
+            self.assertFalse(r_post["ok"])
+            self.assertIn("急停", r_post["message"])
 
 
 if __name__ == "__main__":

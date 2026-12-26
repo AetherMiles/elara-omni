@@ -587,6 +587,11 @@
     state.boot = await api("/api/bootstrap");
     syncThemeChrome(state.boot.settings.theme || "mist_blue");
     syncNativeInsets();
+    if (window.ElaraSystemBars?.openLauncher && $("btn-mobile-relink")) {
+      $("btn-mobile-relink").classList.remove("hidden");
+    }
+    if (state.boot.phone) skydive.renderPhoneStatus(state.boot.phone);
+    startPhoneNativeBridge();
     if (window.ElaraSystemBars?.setImmersive && localStorage.getItem("elara_immersive") === "1") {
       applyFullscreenMode(true, { silent: true });
     }
@@ -1880,9 +1885,53 @@
     await api("/api/skydive/interrupt", { method: "POST", body: JSON.stringify({ reason: "点击 Skydive 急停" }) });
     $("sky-voice-status").textContent = "已紧急中止全部桌面操作";
   };
+  let phoneBridgeStarted = false;
+  function startPhoneNativeBridge() {
+    if (phoneBridgeStarted || !window.ElaraPhone?.getStatusJson) return;
+    phoneBridgeStarted = true;
+    const sendHb = async () => {
+      try {
+        const raw = JSON.parse(window.ElaraPhone.getStatusJson());
+        const st = await api("/api/phone/heartbeat", { method: "POST", body: JSON.stringify(raw) });
+        skydive.renderPhoneStatus(st);
+        return st;
+      } catch {
+        return null;
+      }
+    };
+    sendHb();
+    setInterval(sendHb, 6000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) sendHb(); });
+    const pollLoop = async () => {
+      let delay = 1400;
+      try {
+        const res = await api("/api/phone/poll");
+        const cmd = res && res.command;
+        if (cmd && cmd.id && cmd.params) {
+          const outRaw = window.ElaraPhone.executeActionJson(JSON.stringify(cmd.params));
+          const parsed = JSON.parse(outRaw || '{"ok":false}');
+          await api("/api/phone/result", {
+            method: "POST",
+            body: JSON.stringify({ id: cmd.id, result: parsed }),
+          });
+          delay = 180;
+        }
+      } catch {
+        delay = 2200;
+      }
+      setTimeout(pollLoop, delay);
+    };
+    setTimeout(pollLoop, 500);
+  }
+
   $("btn-sky-send").onclick = () => {
     const txt = $("sky-text-input").value.trim(); if (!txt) return;
-    $("sky-text-input").value = ""; sendPrompt(txt, { attachScreen: true, showInSkydive: true });
+    $("sky-text-input").value = "";
+    const isPhone = state.skyTargetMode === "phone";
+    sendPrompt(isPhone ? `[手机操控任务] ${txt}` : txt, {
+      attachScreen: !isPhone,
+      showInSkydive: true,
+    });
   };
   $("sky-text-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btn-sky-send").click(); } });
 
@@ -1953,6 +2002,15 @@
   if ($("set-fullscreen")) $("set-fullscreen").onchange = (e) => applyFullscreenMode(e.target.checked);
   $("set-collapse").onchange = (e) => saveSetting({ collapse_process_on_done: e.target.checked });
   $("btn-save-ota").onclick = async () => { await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() }); $("update-msg").textContent = "已保存更新源。"; toast("OTA 更新源已保存", "ok"); };
+  if ($("btn-set-phone-ctrl")) {
+    $("btn-set-phone-ctrl").onclick = () => {
+      setView("skydive");
+      skydive.setSkyTargetMode("phone");
+    };
+  }
+  if ($("btn-mobile-relink")) {
+    $("btn-mobile-relink").onclick = () => window.ElaraSystemBars?.openLauncher?.();
+  }
   $("btn-copy-pair").onclick = async () => {
     await navigator.clipboard.writeText(state.boot.host.pair_url);
     toast("手机直连链接已复制", "ok");

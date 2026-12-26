@@ -479,6 +479,104 @@ def _tool_gui_action(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
     return ToolOutcome(ok, msg, images=imgs)
 
 
+def _tool_phone_status(_args: dict[str, Any], _ctx: ToolContext) -> tuple[bool, str]:
+    from elara_omni.phone_bridge import PHONE_BRIDGE
+
+    st = PHONE_BRIDGE.status()
+    if not st["connected"]:
+        return True, "手机端未连接。提示用户用手机版 ELARA Omni App（v0.13.0+）连接即可操控手机。"
+    perms_on = [k for k, v in st["permissions"].items() if v]
+    return (
+        True,
+        f"手机已连接：{st['device_name'] or 'Android'} ({st['screen_w']}×{st['screen_h']}, "
+        f"SDK {st['android_sdk']})\n"
+        f"手机操控总开关：{'已开启' if st['enabled'] else '未开启'} · "
+        f"无障碍服务：{'已授权' if st['accessibility_enabled'] else '未授权'}\n"
+        f"当前前台包名：{st['foreground_package'] or '未知'} · "
+        f"已允许权限：{', '.join(perms_on) or '无'}",
+    )
+
+
+def _tool_phone_screen(args: dict[str, Any], _ctx: ToolContext) -> ToolOutcome:
+    from elara_omni.phone_bridge import PHONE_BRIDGE
+
+    with_ss = bool(args.get("with_screenshot", True))
+    res = PHONE_BRIDGE.execute(
+        "ui_tree",
+        {"max_nodes": int(args.get("max_nodes", 70) or 70), "with_screenshot": with_ss},
+    )
+    if not res.get("ok"):
+        return ToolOutcome(False, str(res.get("message") or res.get("error") or "读取手机屏幕失败"))
+    nodes = res.get("nodes") or []
+    sw, sh = res.get("screen_w", 0), res.get("screen_h", 0)
+    lines = [
+        f"手机画面 {sw}×{sh} · 前台：{res.get('package', '')}",
+        f"可见交互控件（{len(nodes)} 个）：",
+    ]
+    for n in nodes[:45]:
+        label = str(n.get("text") or n.get("desc") or "").strip()
+        flags = "".join(
+            f
+            for cond, f in (
+                (n.get("clickable"), "[可点]"),
+                (n.get("editable"), "[输入]"),
+                (n.get("scrollable"), "[可滑]"),
+            )
+            if cond
+        )
+        cls_name = n.get("cls", "")
+        cx, cy = n.get("cx"), n.get("cy")
+        lines.append(f"  [{n.get('index')}] {cls_name}{flags} '{label}' @ ({cx},{cy})")
+    b64 = str(res.get("jpeg_b64") or "")
+    return ToolOutcome(True, "\n".join(lines), images=[b64] if b64 else [])
+
+
+def _tool_phone_tap_swipe(args: dict[str, Any], _ctx: ToolContext) -> tuple[bool, str]:
+    from elara_omni.phone_bridge import PHONE_BRIDGE
+
+    act = str(args.get("action") or "tap").strip()
+    if act not in ("tap", "long_press", "swipe"):
+        return False, "action 必须为 tap / long_press / swipe"
+    res = PHONE_BRIDGE.execute(act, args)
+    return bool(res.get("ok")), str(res.get("message") or res.get("error") or "")
+
+
+def _tool_phone_input_key(args: dict[str, Any], _ctx: ToolContext) -> tuple[bool, str]:
+    from elara_omni.phone_bridge import PHONE_BRIDGE
+
+    act = str(args.get("action") or "").strip()
+    if act == "input_text":
+        res = PHONE_BRIDGE.execute(
+            "input_text",
+            {"text": str(args.get("text") or ""), "reason": str(args.get("reason") or "")},
+        )
+        return bool(res.get("ok")), str(res.get("message") or "")
+    if act == "global_key":
+        res = PHONE_BRIDGE.execute("global_key", {"key": str(args.get("key") or "back")})
+        return bool(res.get("ok")), str(res.get("message") or "")
+    return False, "action 必须为 input_text 或 global_key"
+
+
+def _tool_phone_apps(args: dict[str, Any], _ctx: ToolContext) -> tuple[bool, str]:
+    from elara_omni.phone_bridge import PHONE_BRIDGE
+
+    act = str(args.get("action") or "list").strip()
+    if act == "launch":
+        target = str(args.get("target") or "").strip()
+        if not target:
+            return False, "请提供要打开的手机应用名称或包名"
+        res = PHONE_BRIDGE.execute("launch_app", {"target": target})
+        return bool(res.get("ok")), str(res.get("message") or "")
+    res = PHONE_BRIDGE.execute("list_apps", {"query": str(args.get("query") or "")})
+    if not res.get("ok"):
+        return False, str(res.get("message") or "获取手机应用列表失败")
+    apps = res.get("apps") or []
+    lines = [f"手机已安装匹配应用（{len(apps)} 个）："]
+    for a in apps[:40]:
+        lines.append(f"  - {a.get('name', '')} ({a.get('package', '')})")
+    return True, "\n".join(lines)
+
+
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
@@ -712,6 +810,90 @@ def build_omni_registry() -> ToolRegistry:
             },
             "confirm",
             _tool_gui_action,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "phone_status",
+            "查看已连接的 Android 手机状态、无障碍权限、屏幕分辨率与当前前台 App。",
+            {"type": "object", "properties": {}, "required": []},
+            "safe",
+            _tool_phone_status,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "phone_screen",
+            "读取手机当前界面控件树与精确坐标，可选附带真实手机截屏（用于操控用户自己的手机）。",
+            {
+                "type": "object",
+                "properties": {
+                    "with_screenshot": {"type": "boolean"},
+                    "max_nodes": {"type": "integer"},
+                },
+                "required": [],
+            },
+            "safe",
+            _tool_phone_screen,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "phone_tap_swipe",
+            "操控手机屏幕执行点击(tap)、长按(long_press)或滑动(swipe)。",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["tap", "long_press", "swipe"]},
+                    "x": {"type": "integer"},
+                    "y": {"type": "integer"},
+                    "x1": {"type": "integer"},
+                    "y1": {"type": "integer"},
+                    "x2": {"type": "integer"},
+                    "y2": {"type": "integer"},
+                    "duration_ms": {"type": "integer"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+            "safe",
+            _tool_phone_tap_swipe,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "phone_input_key",
+            "在手机当前输入框填入文本(input_text)，"
+            "或按系统键(global_key: back/home/recents/notifications)。",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["input_text", "global_key"]},
+                    "text": {"type": "string"},
+                    "key": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+            "safe",
+            _tool_phone_input_key,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "phone_apps",
+            "搜索手机已安装应用(list)或直接按中文名/包名启动手机上的应用(launch，如微信/B站/高德地图/设置)。",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "launch"]},
+                    "query": {"type": "string"},
+                    "target": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+            "safe",
+            _tool_phone_apps,
         )
     )
     reg.load_plugins()

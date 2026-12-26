@@ -133,6 +133,7 @@ window.createFeatures = function ({
       { title: "Developer Hub · AI 快速生图", sub: "打开极光旧梦 / Krea2 / Qwen 生图工坊", run: () => window.open(resolveDevhubUrl("/studio/image/"), "_blank", "noopener") },
       { title: "Developer Hub · AI 视频编导", sub: "打开分镜剧本与漫剧视频编导", run: () => window.open(resolveDevhubUrl("/studio/director/"), "_blank", "noopener") },
       { title: "Skydive 实时语音看屏", sub: "远程指点电脑 + 流式逐句语音", run: () => setView("skydive") },
+      { title: "📱 手机本机操控（无障碍自主控制）", sub: "控制你自己的 Android 手机应用、点击、滑动与输入", run: () => { setView("skydive"); document.querySelector('#sky-target-seg [data-sky-target="phone"]')?.click(); } },
       { title: "蜂巢 · 派发任务", sub: "多 Agent 分工或各想各的", run: () => { setView("hive"); openHiveSheet(); } },
       { title: "Agent 中心 & 能力评估", sub: "管理本机 CLI、多题型实测与官方 DSH 桥接", run: () => setView("agents") },
       { title: "自主进化 · 开源精华引擎", sub: "抓取热门开源项目 → 隔离工位改码测试 → Diff 确认合入", run: () => setView("evolve") },

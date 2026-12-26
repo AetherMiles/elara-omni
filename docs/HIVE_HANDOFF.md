@@ -1,6 +1,16 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.12.1](https://github.com/AetherMiles/elara-omni/releases/tag/v0.12.1)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.13.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.13.0)
+
+## v0.13.0 手机本机自主操控、局域网自动发现与全机型离线扫码 · 2026-12-26
+
+- **Android 手机本机无障碍自主操控（`ElaraAccessibilityService.java` / `phone_bridge.py` / `tools.py` / `skydive.js`）**：
+  - 原生注册无障碍服务 `ELARA Omni 手机操控` 与 `ElaraPhone` 桥，无需 Root 支持读取当前手机界面 UI 节点树（精准坐标）、Android 11+ 无障碍截屏、点击/长按/滑动手势、输入框文本填入、返回/主页/多任务按键与本机全部已安装应用模糊搜索启动；
+  - 服务端新增 `elara_omni/phone_bridge.py`（`/api/phone/*` 双向命令通道 + 5 项细粒度权限 + 敏感支付/密码/恢复出厂高危护栏 + 急停）与 5 个 Agent 工具（`phone_status`、`phone_screen`、`phone_tap_swipe`、`phone_input_key`、`phone_apps`）；
+  - Skydive 顶部上线 **「💻 操控电脑 | 📱 操控手机」** 双目标切换，设置页新增 **「能力 → 手机操控」** 入口。
+- **全机型离线扫码 + 局域网免输自动发现重连**：
+  - `mobile_app/package.json` 引入 MIT 纯 JS `jsqr`，`patch_android.py` 自动打包至 `www/jsQR.js` 并支持运行时动态请求相机权限，彻底解决国产 ROM（澎湃 OS / 鸿蒙等）无 GMS 导致 `BarcodeDetector` 不可用的问题；
+  - 电脑主机启动 UDP `:8769` 局域网无密发现信标（不广播配对码），手机 App 自动扫描同 Wi-Fi 主机并沿用已保存 Token 一键直连；Web 设置页新增「📷 扫码切换主机」直达按钮。
 
 ## v0.12.1 真全屏 Edge-to-Edge 与沉浸模式 · 2026-12-26
 
@@ -60,5 +70,5 @@ python -m unittest discover -s tests -v
 node scripts/browser_smoke.cjs --url http://127.0.0.1:8765
 ```
 
-- Android APK 随 `v0.12.1` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 12001`，含 Edge-to-Edge 全屏、相机扫码权限、`ELARA-Omni-v0.12.1.apk`、`latest.json` 与 `SHA256SUMS`）。
+- Android APK 随 `v0.13.0` tag 由 `.github/workflows/build-android-apk.yml` 自动打包发布（`versionCode 13000`，含无障碍手机操控服务、离线 `jsQR` 扫码、局域网自动发现、Edge-to-Edge 全屏、`ELARA-Omni-v0.13.0.apk`、`latest.json` 与 `SHA256SUMS`）。
 - 切勿提交 `data/` 运行时数据库、工位副本与账号凭据。

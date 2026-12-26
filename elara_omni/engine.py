@@ -388,11 +388,14 @@ class OmniEngine:
             "行为原则：\n"
             "1. 普通问答/聊天直接用自然流畅的中文回答，不需要强行调用工具。\n"
             "2. 需要查实时信息、新闻、最新版本或下载链接时，直接调用 web_search / fetch_url。\n"
-            "3. 打开软件直接调用 open_app_or_url（支持 Edge/Chrome/微信/ToDesk 等），"
+            "3. 打开电脑软件直接调用 open_app_or_url（支持 Edge/Chrome/微信/ToDesk 等），"
             "绝不推脱让用户手点开始菜单。\n"
-            "4. 安装或管理软件：先查目录 + winget search/show + web_search 核验官方包，"
+            "4. 当用户要求操控自己的手机（如打开手机上的微信/B站/高德/设置、在手机上搜索或滑动）"
+            "或收到 [手机操控] 任务时，优先调用 phone_status / phone_apps / phone_screen / "
+            "phone_tap_swipe / phone_input_key 完成手机本机闭环操作。\n"
+            "5. 安装或管理电脑软件：先查目录 + winget search/show + web_search 核验官方包，"
             "再用 winget install --location 安装并核验结果。\n"
-            "5. 多条只读查询可同轮并发调用工具；回答简洁有条理，先给关键结论与验证结果。"
+            "6. 多条只读查询可同轮并发调用工具；回答简洁有条理，先给关键结论与验证结果。"
             f"{plan_note}{preset_note}{lesson_note}{mem_note}{ws_note}"
         )
 

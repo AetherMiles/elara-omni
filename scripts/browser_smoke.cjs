@@ -234,16 +234,22 @@ async function main() {
       const evoCards = document.querySelectorAll("#evo-repo-grid .evo-repo-card").length;
       const hasAuthSheet = !!document.getElementById("agent-auth-sheet");
       const hasOtaSheet = !!document.getElementById("ota-update-sheet");
+      document.querySelector('[data-nav="skydive"]').click();
+      await new Promise(r => setTimeout(r, 200));
+      document.querySelector('#sky-target-seg [data-sky-target="phone"]').click();
+      await new Promise(r => setTimeout(r, 200));
+      const phonePaneVisible = !document.getElementById("sky-phone-pane").classList.contains("hidden");
       document.getElementById("btn-nav-settings").click();
       await new Promise(r => setTimeout(r, 250));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
-      return { seen, evoCards, hasAuthSheet, hasOtaSheet };
+      return { seen, evoCards, hasAuthSheet, hasOtaSheet, phonePaneVisible };
     })()`);
     console.log("[4/5] Multi-View Navigation:", JSON.stringify(navCheck));
     assert.deepEqual(navCheck.seen, { chat: true, apihub: true, skydive: true, evolve: true, settings: true });
     assert.ok(navCheck.evoCards >= 5, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.equal(navCheck.hasAuthSheet, true, "DSH-Go agent auth sheet must exist");
     assert.equal(navCheck.hasOtaSheet, true, "DSH-Go OTA update sheet must exist");
+    assert.equal(navCheck.phonePaneVisible, true, "Skydive phone self-control pane must open");
 
     // 5) Mobile viewport (390x844) overflow check on Home
     await client.send("Emulation.setDeviceMetricsOverride", {

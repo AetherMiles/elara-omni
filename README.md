@@ -1,8 +1,13 @@
-# ELARA Omni (v0.12.1)
+# ELARA Omni (v0.13.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.13.0 手机本机无障碍自主操控、局域网自动发现重连与全机型离线扫码
+
+- **手机本机自主操控（`ElaraAccessibilityService.java` / `phone_bridge.py` / `tools.py` / `skydive.js`）**：不再局限于手机遥控电脑！Android APK 内置原生无障碍操控服务（无需 Root），支持读取手机界面控件树、Android 11+ 无弹窗真机截屏、点击/长按/滑动手势、输入框文本填入、返回/主页/多任务系统键以及搜索启动本机全部已安装应用（微信/B站/高德/设置等）；ELARA 新增 5 个手机操控工具并在 Skydive 提供 **「💻 操控电脑 | 📱 操控手机」** 双目标切换、五项细粒度权限开关、敏感支付/卸载高危护栏与一键急停。
+- **零摩擦扫码配对 + 局域网自动发现重连**：手机端内置 MIT 纯 JS 离线扫码引擎 `jsQR` + `BarcodeDetector` 双引擎兜底（无需 Google 服务，完整兼容澎湃 OS / 鸿蒙 / 全机型实时相机与相册截图识别）；电脑主机新增 UDP `:8769` 无密发现信标，手机同 Wi-Fi 下电脑换 IP 后自动搜到主机并沿用已存配对码一键直连，告别反复手输。
 
 ## v0.12.0 引擎认证引导、双向跟手侧滑、手机实时扫码与开源自主进化
 
@@ -30,7 +35,7 @@
 4. **3 层自主进化引擎 + 顶流零闪烁交互**：轨迹记忆、避坑反思经验、一键技能结晶（Lv/XP）、`memory.md` + `mem0` 结构化事实记忆；晨雾蓝 / 深海石板双主题（与桌面工作台双向换肤同步）、零闪烁 rAF 流式排版、全站 Radix 悬浮下拉菜单、Sonner 轻提示与 `Ctrl+K` / `Ctrl+N` / `Ctrl+/` 快捷键。
 5. **手机扫码直连 + Android APK 自动构建与 OTA 推送更新**：
    - 本地零依赖生成离线配对二维码，同 Wi-Fi 或 Tailscale 手机扫码秒连；
-   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.12.1.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.12.1) 与 `latest.json` 应用内 OTA 更新清单（Edge-to-Edge 全屏沉浸界面 + 相机实时扫码 + OTA 更新弹窗）。
+   - `mobile_app/` 为标准 Capacitor 6 Android 工程，已通过 GitHub Actions 云端发布 [`ELARA-Omni-v0.13.0.apk`](https://github.com/AetherMiles/elara-omni/releases/tag/v0.13.0) 与 `latest.json` 应用内 OTA 更新清单（手机无障碍自主操控 + 局域网自动发现 + 离线全机型扫码 + Edge-to-Edge 全屏）。
 
 ## 快速启动
 ```powershell

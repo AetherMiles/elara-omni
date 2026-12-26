@@ -1,29 +1,365 @@
-"""Patch generated Capacitor Android project for true Edge-to-Edge fullscreen & camera QR."""
+"""Patch generated Capacitor Android project for Edge-to-Edge, QR, LAN & Phone Control."""
 
 from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
+
+ACCESSIBILITY_CONFIG_XML = """<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:description="@string/elara_accessibility_desc"
+    android:notificationTimeout="120" />
+"""
+
+ACCESSIBILITY_SERVICE_JAVA = """package ai.elara.omni;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Bitmap;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.Base64;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayDeque;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class ElaraAccessibilityService extends AccessibilityService {
+    private static volatile ElaraAccessibilityService instance;
+    private static volatile String lastPackage = "";
+
+    public static ElaraAccessibilityService getInstance() {
+        return instance;
+    }
+
+    public static boolean isRunning() {
+        return instance != null;
+    }
+
+    public static String getLastPackage() {
+        return lastPackage == null ? "" : lastPackage;
+    }
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        instance = this;
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event != null && event.getPackageName() != null) {
+            lastPackage = event.getPackageName().toString();
+        }
+    }
+
+    @Override
+    public void onInterrupt() {
+        // Keep service bound until user disables it in Android Settings.
+    }
+
+    @Override
+    public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+        }
+        super.onDestroy();
+    }
+
+    public JSONObject dumpUiTree(int maxNodes) {
+        JSONObject out = new JSONObject();
+        JSONArray nodes = new JSONArray();
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        try {
+            out.put("ok", true);
+            out.put("screen_w", dm.widthPixels);
+            out.put("screen_h", dm.heightPixels);
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) {
+                out.put("package", getLastPackage());
+                out.put("nodes", nodes);
+                return out;
+            }
+            String pkg = root.getPackageName() != null
+                    ? root.getPackageName().toString()
+                    : getLastPackage();
+            out.put("package", pkg);
+
+            ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+            q.add(root);
+            int limit = Math.max(20, Math.min(180, maxNodes));
+            int idx = 0;
+            while (!q.isEmpty() && nodes.length() < limit) {
+                AccessibilityNodeInfo n = q.poll();
+                if (n == null) {
+                    continue;
+                }
+                int childCount = n.getChildCount();
+                for (int i = 0; i < childCount; i++) {
+                    AccessibilityNodeInfo c = n.getChild(i);
+                    if (c != null) {
+                        q.add(c);
+                    }
+                }
+                if (!n.isVisibleToUser()) {
+                    continue;
+                }
+                String txt = n.getText() != null ? n.getText().toString().trim() : "";
+                String desc = n.getContentDescription() != null
+                        ? n.getContentDescription().toString().trim() : "";
+                boolean clickable = n.isClickable();
+                boolean editable = n.isEditable();
+                boolean scrollable = n.isScrollable();
+                if (txt.isEmpty() && desc.isEmpty() && !clickable && !editable && !scrollable) {
+                    continue;
+                }
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (r.width() <= 4 || r.height() <= 4) {
+                    continue;
+                }
+                JSONObject item = new JSONObject();
+                item.put("index", ++idx);
+                if (!txt.isEmpty()) {
+                    item.put("text", txt.length() > 80 ? txt.substring(0, 80) : txt);
+                }
+                if (!desc.isEmpty()) {
+                    item.put("desc", desc.length() > 80 ? desc.substring(0, 80) : desc);
+                }
+                String cls = n.getClassName() != null ? n.getClassName().toString() : "";
+                int dot = cls.lastIndexOf('.');
+                item.put("cls", dot >= 0 ? cls.substring(dot + 1) : cls);
+                item.put("clickable", clickable);
+                item.put("editable", editable);
+                item.put("scrollable", scrollable);
+                item.put("cx", (r.left + r.right) / 2);
+                item.put("cy", (r.top + r.bottom) / 2);
+                JSONArray bounds = new JSONArray();
+                bounds.put(r.left);
+                bounds.put(r.top);
+                bounds.put(r.right);
+                bounds.put(r.bottom);
+                item.put("bounds", bounds);
+                nodes.put(item);
+            }
+            out.put("nodes", nodes);
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("error", e.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    public boolean tap(float x, float y, long durationMs) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return false;
+        }
+        Path p = new Path();
+        p.moveTo(x, y);
+        long dur = Math.max(40L, Math.min(2000L, durationMs));
+        GestureDescription.StrokeDescription stroke =
+                new GestureDescription.StrokeDescription(p, 0L, dur);
+        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+        return dispatchGesture(gesture, null, null);
+    }
+
+    public boolean swipe(float x1, float y1, float x2, float y2, long durationMs) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return false;
+        }
+        Path p = new Path();
+        p.moveTo(x1, y1);
+        p.lineTo(x2, y2);
+        long dur = Math.max(120L, Math.min(2000L, durationMs));
+        GestureDescription.StrokeDescription stroke =
+                new GestureDescription.StrokeDescription(p, 0L, dur);
+        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+        return dispatchGesture(gesture, null, null);
+    }
+
+    public boolean inputText(String text) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            return false;
+        }
+        AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (target == null || !target.isEditable()) {
+            target = findFirstEditable(root);
+        }
+        if (target == null) {
+            return false;
+        }
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    }
+
+    private AccessibilityNodeInfo findFirstEditable(AccessibilityNodeInfo root) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) {
+                continue;
+            }
+            if (n.isEditable() && n.isVisibleToUser()) {
+                return n;
+            }
+            int c = n.getChildCount();
+            for (int i = 0; i < c; i++) {
+                AccessibilityNodeInfo ch = n.getChild(i);
+                if (ch != null) {
+                    q.add(ch);
+                }
+            }
+        }
+        return null;
+    }
+
+    public boolean performKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        switch (key.toLowerCase()) {
+            case "back":
+                return performGlobalAction(GLOBAL_ACTION_BACK);
+            case "home":
+                return performGlobalAction(GLOBAL_ACTION_HOME);
+            case "recents":
+                return performGlobalAction(GLOBAL_ACTION_RECENTS);
+            case "notifications":
+                return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+            case "quick_settings":
+                return performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS);
+            default:
+                return false;
+        }
+    }
+
+    public String captureScreenshotBase64() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return "";
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> ref = new AtomicReference<>("");
+        try {
+            takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    getMainExecutor(),
+                    new TakeScreenshotCallback() {
+                        @Override
+                        public void onSuccess(ScreenshotResult result) {
+                            HardwareBuffer hb = result.getHardwareBuffer();
+                            try {
+                                Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+                                if (hw != null) {
+                                    Bitmap soft = hw.copy(Bitmap.Config.ARGB_8888, false);
+                                    hw.recycle();
+                                    if (soft != null) {
+                                        int w = soft.getWidth();
+                                        int h = soft.getHeight();
+                                        Bitmap scaled = soft;
+                                        if (w > 720) {
+                                            int nw = 720;
+                                            int nh = Math.max(1, Math.round(h * (720f / w)));
+                                            scaled = Bitmap.createScaledBitmap(soft, nw, nh, true);
+                                        }
+                                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                        scaled.compress(Bitmap.CompressFormat.JPEG, 72, bos);
+                                        if (scaled != soft) {
+                                            scaled.recycle();
+                                        }
+                                        soft.recycle();
+                                        byte[] jpg = bos.toByteArray();
+                                        ref.set(Base64.encodeToString(jpg, Base64.NO_WRAP));
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            } finally {
+                                if (hb != null) {
+                                    hb.close();
+                                }
+                                latch.countDown();
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(int errorCode) {
+                            latch.countDown();
+                        }
+                    }
+            );
+            latch.await(4500L, TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {
+        }
+        return ref.get();
+    }
+}
+"""
 
 MAIN_ACTIVITY_JAVA = """package ai.elara.omni;
 
+import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.nio.charset.StandardCharsets;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+    private static final int REQ_CAMERA = 1001;
+    private static final int DISCOVERY_PORT = 8769;
     private volatile int insetTopDp = 0;
     private volatile int insetBottomDp = 0;
     private volatile boolean darkTheme = false;
@@ -33,7 +369,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureEdgeToEdge();
-        setupInsetsAndBridge();
+        setupInsetsAndBridges();
     }
 
     @Override
@@ -84,7 +420,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void setupInsetsAndBridge() {
+    private void setupInsetsAndBridges() {
         View root = findViewById(android.R.id.content);
         if (root != null) {
             ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
@@ -106,6 +442,7 @@ public class MainActivity extends BridgeActivity {
             WebView wv = this.bridge.getWebView();
             wv.setBackgroundColor(Color.parseColor("#EBF1FE"));
             wv.addJavascriptInterface(new SystemBarsBridge(), "ElaraSystemBars");
+            wv.addJavascriptInterface(new PhoneControlBridge(), "ElaraPhone");
         }
     }
 
@@ -132,10 +469,15 @@ public class MainActivity extends BridgeActivity {
     private final class SystemBarsBridge {
         @JavascriptInterface
         public String getInsetsJson() {
-            return "{\\"top\\":" + insetTopDp
-                    + ",\\"bottom\\":" + insetBottomDp
-                    + ",\\"immersive\\":" + (immersiveHidden ? "true" : "false")
-                    + ",\\"isNative\\":true}";
+            JSONObject obj = new JSONObject();
+            try {
+                obj.put("top", insetTopDp);
+                obj.put("bottom", insetBottomDp);
+                obj.put("immersive", immersiveHidden);
+                obj.put("isNative", true);
+            } catch (Exception ignored) {
+            }
+            return obj.toString();
         }
 
         @JavascriptInterface
@@ -159,16 +501,311 @@ public class MainActivity extends BridgeActivity {
                 pushInsetsToWeb();
             });
         }
+
+        @JavascriptInterface
+        public void openLauncher() {
+            runOnUiThread(() -> {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().loadUrl("http://localhost/");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean requestCameraPermission() {
+            boolean granted = ContextCompat.checkSelfPermission(
+                    MainActivity.this, Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED;
+            if (!granted) {
+                runOnUiThread(() -> ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{Manifest.permission.CAMERA},
+                        REQ_CAMERA
+                ));
+            }
+            return granted;
+        }
+
+        @JavascriptInterface
+        public String discoverLanHostsJson() {
+            JSONArray found = new JSONArray();
+            Set<String> seen = new HashSet<>();
+            DatagramSocket sock = null;
+            try {
+                sock = new DatagramSocket();
+                sock.setBroadcast(true);
+                sock.setSoTimeout(260);
+                byte[] probe = "ELARA_OMNI_DISCOVER".getBytes(StandardCharsets.UTF_8);
+                Set<InetAddress> targets = new HashSet<>();
+                targets.add(InetAddress.getByName("255.255.255.255"));
+                Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+                while (ifaces != null && ifaces.hasMoreElements()) {
+                    NetworkInterface ni = ifaces.nextElement();
+                    if (!ni.isUp() || ni.isLoopback()) {
+                        continue;
+                    }
+                    for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                        if (ia.getBroadcast() != null) {
+                            targets.add(ia.getBroadcast());
+                        }
+                    }
+                }
+                for (InetAddress addr : targets) {
+                    try {
+                        sock.send(new DatagramPacket(probe, probe.length, addr, DISCOVERY_PORT));
+                    } catch (Exception ignored) {
+                    }
+                }
+                long deadline = System.currentTimeMillis() + 650L;
+                byte[] buf = new byte[2048];
+                while (System.currentTimeMillis() < deadline) {
+                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                    try {
+                        sock.receive(pkt);
+                        String txt = new String(
+                                pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8
+                        ).trim();
+                        JSONObject item = new JSONObject(txt);
+                        String url = item.optString("lan_url", "");
+                        if (!url.isEmpty() && seen.add(url)) {
+                            found.put(item);
+                        }
+                    } catch (Exception timeoutOrBad) {
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (sock != null) {
+                    sock.close();
+                }
+            }
+            return found.toString();
+        }
+    }
+
+    private final class PhoneControlBridge {
+        @JavascriptInterface
+        public String getStatusJson() {
+            JSONObject obj = new JSONObject();
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            try {
+                obj.put("is_native", true);
+                obj.put("accessibility_enabled", ElaraAccessibilityService.isRunning());
+                obj.put("screen_w", dm.widthPixels);
+                obj.put("screen_h", dm.heightPixels);
+                obj.put("android_sdk", Build.VERSION.SDK_INT);
+                obj.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
+                obj.put("foreground_package", ElaraAccessibilityService.getLastPackage());
+            } catch (Exception ignored) {
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public void openAccessibilitySettings() {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            });
+        }
+
+        @JavascriptInterface
+        public String listAppsJson(String query) {
+            JSONArray arr = new JSONArray();
+            String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+            try {
+                PackageManager pm = getPackageManager();
+                Intent main = new Intent(Intent.ACTION_MAIN, null);
+                main.addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> list = pm.queryIntentActivities(main, 0);
+                for (ResolveInfo ri : list) {
+                    String pkg = ri.activityInfo.packageName;
+                    String label = ri.loadLabel(pm).toString();
+                    if (!q.isEmpty()
+                            && !label.toLowerCase(Locale.ROOT).contains(q)
+                            && !pkg.toLowerCase(Locale.ROOT).contains(q)) {
+                        continue;
+                    }
+                    JSONObject item = new JSONObject();
+                    item.put("name", label);
+                    item.put("package", pkg);
+                    arr.put(item);
+                    if (arr.length() >= 80) {
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public String launchAppJson(String queryOrPkg) {
+            JSONObject res = new JSONObject();
+            try {
+                String q = queryOrPkg == null ? "" : queryOrPkg.trim();
+                PackageManager pm = getPackageManager();
+                Intent direct = pm.getLaunchIntentForPackage(q);
+                String matchedName = q;
+                String matchedPkg = q;
+                if (direct == null) {
+                    String low = q.toLowerCase(Locale.ROOT);
+                    Intent main = new Intent(Intent.ACTION_MAIN, null);
+                    main.addCategory(Intent.CATEGORY_LAUNCHER);
+                    List<ResolveInfo> list = pm.queryIntentActivities(main, 0);
+                    for (ResolveInfo ri : list) {
+                        String pkg = ri.activityInfo.packageName;
+                        String label = ri.loadLabel(pm).toString();
+                        if (label.toLowerCase(Locale.ROOT).equals(low)
+                                || label.toLowerCase(Locale.ROOT).contains(low)
+                                || pkg.toLowerCase(Locale.ROOT).contains(low)) {
+                            direct = pm.getLaunchIntentForPackage(pkg);
+                            matchedName = label;
+                            matchedPkg = pkg;
+                            if (direct != null) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (direct == null) {
+                    res.put("ok", false);
+                    res.put("message", "手机上未找到匹配应用：" + q);
+                    return res.toString();
+                }
+                direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(direct);
+                res.put("ok", true);
+                res.put("package", matchedPkg);
+                res.put("message", "已在手机上打开：" + matchedName + " (" + matchedPkg + ")");
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("message", "启动应用失败：" + e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return res.toString();
+        }
+
+        @JavascriptInterface
+        public String executeActionJson(String actionJson) {
+            JSONObject res = new JSONObject();
+            try {
+                JSONObject req = new JSONObject(actionJson);
+                String action = req.optString("action", "");
+                if ("list_apps".equals(action)) {
+                    res.put("ok", true);
+                    res.put("apps", new JSONArray(listAppsJson(req.optString("query", ""))));
+                    return res.toString();
+                }
+                if ("launch_app".equals(action)) {
+                    return launchAppJson(req.optString("target", ""));
+                }
+                ElaraAccessibilityService svc = ElaraAccessibilityService.getInstance();
+                if (svc == null) {
+                    res.put("ok", false);
+                    res.put("message", "手机无障碍服务未开启，请先授权 ELARA Omni 手机操控。");
+                    return res.toString();
+                }
+                switch (action) {
+                    case "ui_tree": {
+                        JSONObject tree = svc.dumpUiTree(req.optInt("max_nodes", 90));
+                        if (req.optBoolean("with_screenshot", false)) {
+                            tree.put("jpeg_b64", svc.captureScreenshotBase64());
+                        }
+                        return tree.toString();
+                    }
+                    case "screenshot": {
+                        String b64 = svc.captureScreenshotBase64();
+                        res.put("ok", !b64.isEmpty());
+                        res.put("jpeg_b64", b64);
+                        if (b64.isEmpty()) {
+                            res.put("message", "截屏需要 Android 11+ 且已开启无障碍服务。");
+                        }
+                        return res.toString();
+                    }
+                    case "tap": {
+                        float x = (float) req.optDouble("x", 0);
+                        float y = (float) req.optDouble("y", 0);
+                        boolean ok = svc.tap(x, y, 70L);
+                        String msg = ok
+                                ? "已点击手机坐标 (" + Math.round(x) + ", " + Math.round(y) + ")"
+                                : "点击手势派发失败";
+                        res.put("ok", ok);
+                        res.put("message", msg);
+                        return res.toString();
+                    }
+                    case "long_press": {
+                        float x = (float) req.optDouble("x", 0);
+                        float y = (float) req.optDouble("y", 0);
+                        long ms = req.optLong("duration_ms", 650L);
+                        boolean ok = svc.tap(x, y, ms);
+                        String msg = ok
+                                ? "已长按手机坐标 (" + Math.round(x) + ", " + Math.round(y) + ")"
+                                : "长按失败";
+                        res.put("ok", ok);
+                        res.put("message", msg);
+                        return res.toString();
+                    }
+                    case "swipe": {
+                        float x1 = (float) req.optDouble("x1", 0);
+                        float y1 = (float) req.optDouble("y1", 0);
+                        float x2 = (float) req.optDouble("x2", 0);
+                        float y2 = (float) req.optDouble("y2", 0);
+                        long ms = req.optLong("duration_ms", 320L);
+                        boolean ok = svc.swipe(x1, y1, x2, y2, ms);
+                        res.put("ok", ok);
+                        res.put("message", ok ? "已在手机屏幕完成滑动" : "滑动手势派发失败");
+                        return res.toString();
+                    }
+                    case "input_text": {
+                        String text = req.optString("text", "");
+                        boolean ok = svc.inputText(text);
+                        String msg = ok
+                                ? "已在手机输入框填入文本"
+                                : "未找到可编辑输入框，请先点击输入框再输入";
+                        res.put("ok", ok);
+                        res.put("message", msg);
+                        return res.toString();
+                    }
+                    case "global_key": {
+                        String key = req.optString("key", "back");
+                        boolean ok = svc.performKey(key);
+                        res.put("ok", ok);
+                        res.put("message", ok ? "已触发手机系统键：" + key : "未知系统键：" + key);
+                        return res.toString();
+                    }
+                    default:
+                        res.put("ok", false);
+                        res.put("message", "不支持的手机动作：" + action);
+                        return res.toString();
+                }
+            } catch (Exception e) {
+                try {
+                    res.put("ok", false);
+                    res.put("message", "手机操控执行异常：" + e.getMessage());
+                } catch (Exception ignored) {
+                }
+                return res.toString();
+            }
+        }
     }
 }
 """
 
 
 def patch_android_project(mobile_dir: Path) -> None:
-    """Apply version, permissions, transparent bars & edge-to-edge MainActivity patches."""
+    """Apply version, permissions, offline jsQR, transparent bars, LAN discovery & phone control."""
     version = json.loads((mobile_dir / "package.json").read_text(encoding="utf-8"))["version"]
     major, minor, patch = map(int, version.split("."))
     code = major * 1000000 + minor * 1000 + patch
+
+    jsqr_src = mobile_dir / "node_modules" / "jsqr" / "dist" / "jsQR.js"
+    if jsqr_src.is_file():
+        shutil.copy2(jsqr_src, mobile_dir / "www" / "jsQR.js")
 
     gradle = mobile_dir / "android" / "app" / "build.gradle"
     g_txt = gradle.read_text(encoding="utf-8")
@@ -188,16 +825,66 @@ def patch_android_project(mobile_dir: Path) -> None:
         m_txt = m_txt.replace(
             "<activity", '<activity android:windowSoftInputMode="adjustResize"', 1
         )
-    for perm in ("android.permission.RECORD_AUDIO", "android.permission.CAMERA"):
+    for perm in (
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.QUERY_ALL_PACKAGES",
+    ):
         if perm not in m_txt:
             m_txt = m_txt.replace(
                 'android.permission.INTERNET" />',
                 f'android.permission.INTERNET" />\n    <uses-permission android:name="{perm}" />',
                 1,
             )
+    if "<queries>" not in m_txt and "<application" in m_txt:
+        queries_xml = (
+            "    <queries>\n"
+            "        <intent>\n"
+            '            <action android:name="android.intent.action.MAIN" />\n'
+            '            <category android:name="android.intent.category.LAUNCHER" />\n'
+            "        </intent>\n"
+            "    </queries>\n\n    "
+        )
+        m_txt = m_txt.replace("<application", f"{queries_xml}<application", 1)
+    if "ElaraAccessibilityService" not in m_txt and "</application>" in m_txt:
+        service_xml = (
+            "        <service\n"
+            '            android:name=".ElaraAccessibilityService"\n'
+            '            android:exported="false"\n'
+            '            android:label="ELARA Omni 手机操控"\n'
+            '            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">\n'
+            "            <intent-filter>\n"
+            '                <action android:name="android.accessibilityservice.'
+            'AccessibilityService" />\n'
+            "            </intent-filter>\n"
+            "            <meta-data\n"
+            '                android:name="android.accessibilityservice"\n'
+            '                android:resource="@xml/elara_accessibility_config" />\n'
+            "        </service>\n"
+            "    </application>"
+        )
+        m_txt = m_txt.replace("</application>", service_xml, 1)
     manifest.write_text(m_txt, encoding="utf-8")
 
-    styles = mobile_dir / "android" / "app" / "src" / "main" / "res" / "values" / "styles.xml"
+    res_dir = mobile_dir / "android" / "app" / "src" / "main" / "res"
+    xml_dir = res_dir / "xml"
+    xml_dir.mkdir(parents=True, exist_ok=True)
+    (xml_dir / "elara_accessibility_config.xml").write_text(
+        ACCESSIBILITY_CONFIG_XML, encoding="utf-8"
+    )
+
+    strings = res_dir / "values" / "strings.xml"
+    if strings.is_file():
+        st_txt = strings.read_text(encoding="utf-8")
+        if "elara_accessibility_desc" not in st_txt and "</resources>" in st_txt:
+            desc_line = (
+                '    <string name="elara_accessibility_desc">'
+                "允许 ELARA Omni 在你开启手机操控后读取屏幕控件、点击滑动输入及启动手机应用。"
+                "</string>\n</resources>"
+            )
+            strings.write_text(st_txt.replace("</resources>", desc_line, 1), encoding="utf-8")
+
+    styles = res_dir / "values" / "styles.xml"
     if styles.is_file():
         s_txt = styles.read_text(encoding="utf-8")
         edge_items = (
@@ -218,20 +905,12 @@ def patch_android_project(mobile_dir: Path) -> None:
                 s_txt = s_txt.replace("</style>", f"{edge_items}    </style>", 1)
             styles.write_text(s_txt, encoding="utf-8")
 
-    activity = (
-        mobile_dir
-        / "android"
-        / "app"
-        / "src"
-        / "main"
-        / "java"
-        / "ai"
-        / "elara"
-        / "omni"
-        / "MainActivity.java"
+    java_pkg = mobile_dir / "android" / "app" / "src" / "main" / "java" / "ai" / "elara" / "omni"
+    java_pkg.mkdir(parents=True, exist_ok=True)
+    (java_pkg / "ElaraAccessibilityService.java").write_text(
+        ACCESSIBILITY_SERVICE_JAVA, encoding="utf-8"
     )
-    activity.parent.mkdir(parents=True, exist_ok=True)
-    activity.write_text(MAIN_ACTIVITY_JAVA, encoding="utf-8")
+    (java_pkg / "MainActivity.java").write_text(MAIN_ACTIVITY_JAVA, encoding="utf-8")
 
 
 if __name__ == "__main__":
