@@ -527,6 +527,7 @@ class HostSettings:
     plan_mode: bool = False
     agent_preset: str = "standard"  # "standard" | "coding" | "cua_fast" | "research"
     theme: str = "mist_blue"  # "mist_blue" (雾蓝) | "midnight" (极夜)
+    start_page: str = "auto"  # "auto" (手机直进聊天/电脑工作台) | "chat" | "home"
     font_size: int = 15
     collapse_process_on_done: bool = True
     pet_enabled: bool = True

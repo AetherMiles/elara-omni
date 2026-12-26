@@ -1,8 +1,15 @@
-# ELARA Omni (v0.17.0)
+# ELARA Omni (v0.18.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.18.0 固定签名免卸载覆盖升级 + 手机独立直登 DeepSeek 官方账号 + 手机打开直进聊天 + 单排排版精修与 Win32 乱码清理
+
+- **永久固定 APK 签名（告别每次卸载重装，`mobile_app/elara-debug.p12` + `patch_android.py` + `build-android-apk.yml`）**：Gradle 构建全面接入固定调试签名证书（并支持 `ELARA_KEYSTORE_B64` 覆盖），从 `v0.18.0` 起后续所有 OTA 更新均可**直接原地覆盖升级**，100% 保留聊天记录、账号登录、记忆与技能。
+- **手机端与电脑端权限完全一致：不连电脑直接登录 DeepSeek 官方账号（`ElaraAuth` + `mobile_local_backend.js`）**：`MainActivity.java` 新增本机临时 OAuth 回调服务 `ElaraAuth.startLoopbackCallback()`；手机独立运行也能一键拉起系统浏览器完成 DeepSeek 官方 PKCE 授权、查看实时余额与赠金、拉取实时官方模型目录并直接消耗官方账号额度对话（免 API Key、无需连电脑）。
+- **手机端打开直进聊天 + 单排清爽按钮排版（`config.py` / `styles.css` / `index.html` / `app.js`）**：手机端与窄屏默认启动直达对话页（打开即聊即说，可在「设置 → 外观与体验 → 启动默认进入」自由切换自动/直接聊天/工作台）；将模型弹窗的「额度与路由模式」「最大执行步数」与全部胶囊按钮改为自适应单排不折行布局。
+- **修复 Skydive 窗口列表乱码 `桓睩呪獡䵫獡k`（`desktop_cua.py`）**：自动识别并过滤 `WS_EX_TOOLWINDOW` 浮层工具窗、`DWMWA_CLOAKED` 休眠幽灵窗及第三方软件 UTF-16LE 字节错位乱码标题（如 `ShiwjTaskMask`），并自动去重同名窗口。
 
 ## v0.17.0 豆包/Apple 级光晕无弹窗实时语音 + 可自定义执行步数 + 零卡顿全异步提速 + 100% 独立手机全功能包
 

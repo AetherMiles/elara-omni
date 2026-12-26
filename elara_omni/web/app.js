@@ -650,9 +650,25 @@
     renderInspectorSession();
     enhanceSelects();
 
-    if (state.view==="home") setView("home");
-    if (state.view==="chat" && !state.activeConvId && state.boot.conversations.length) {
+    if (!state._initialViewChosen) {
+      state._initialViewChosen = true;
+      const pref = state.boot.settings.start_page || "auto";
+      const wantChat = pref === "chat" || (pref === "auto" && (!isDesktop() || window.__ELARA_STANDALONE__));
+      state.view = wantChat ? "chat" : "home";
+    }
+    setView(state.view);
+    if (state.view === "chat" && !state.activeConvId && state.boot.conversations.length) {
       await selectConversation(state.boot.conversations[0].id);
+    }
+    if (window.__ELARA_STANDALONE__ && state.boot.account?.signed_in && !state._saAccRefreshed) {
+      state._saAccRefreshed = true;
+      api("/api/account?refresh=1").then((acc) => {
+        if (state.boot && acc && typeof acc === "object") {
+          state.boot.account = acc;
+          renderAccountUI(acc);
+          updateRouteUI();
+        }
+      }).catch(() => {});
     }
     if (state.boot.account?.refreshing) {
       setTimeout(async () => {
@@ -1598,6 +1614,7 @@
     $("set-web").checked = Boolean(s.web_search_enabled);
     if ($("set-ws-lbl")) $("set-ws-lbl").textContent = s.default_workspace || "~";
     $("set-theme").value = s.theme || "mist_blue";
+    if ($("set-start-page")) $("set-start-page").value = s.start_page || "auto";
     if ($("set-fullscreen")) {
       $("set-fullscreen").checked = window.ElaraSystemBars?.setImmersive
         ? localStorage.getItem("elara_immersive") === "1"
@@ -1739,7 +1756,10 @@
       $("btn-acc-action").textContent = "一键登录";
       return;
     }
-    if (r.authorize_url) window.open(r.authorize_url, "_blank");
+    if (r.authorize_url) {
+      if (window.ElaraSystemBars?.openExternalUrl) window.ElaraSystemBars.openExternalUrl(r.authorize_url);
+      else window.open(r.authorize_url, "_blank");
+    }
     $("acc-balance-line").textContent = "请在浏览器中确认 DeepSeek 授权…";
     toast("已打开 DeepSeek 官方授权页，请确认登录");
     if (state.oauthPoll) clearInterval(state.oauthPoll);
@@ -1747,13 +1767,18 @@
     state.oauthPoll = setInterval(async () => {
       tries++;
       const acc = await api("/api/account?refresh=1");
-      if (acc.signed_in || tries > 40) {
+      if (acc.signed_in || tries > 45) {
         clearInterval(state.oauthPoll); state.oauthPoll = null;
         state.boot.account = acc;
         renderAccountUI(acc);
-        if (acc.signed_in) toast("DeepSeek 官方账号登录成功！", "ok");
+        updateRouteUI();
+        updateEngineBadges();
+        if (acc.signed_in) {
+          api("/api/agents").then((d) => { if (d?.agents) state.boot.agents = d.agents; }).catch(() => {});
+          toast("DeepSeek 官方账号登录成功！余额与模型已同步", "ok");
+        }
       }
-    }, 2500);
+    }, 2200);
   };
   $("btn-acc-signout").onclick = async () => {
     const ok = await openDialog({ title: "退出 DeepSeek 账号", body: "退出后将清除本机官方登录令牌（保留你手动填写的 API Key）。", confirmText: "退出登录", danger: true });
@@ -2146,6 +2171,12 @@
   $("set-cua").onchange = (e) => saveSetting({ computer_control_enabled: e.target.checked });
   $("set-web").onchange = (e) => saveSetting({ web_search_enabled: e.target.checked });
   $("set-theme").onchange = (e) => { saveSetting({ theme: e.target.value }); toast(e.target.value === "midnight" ? "已切换深海石板深色" : "已切换晨雾蓝浅色"); };
+  if ($("set-start-page")) {
+    $("set-start-page").onchange = (e) => {
+      saveSetting({ start_page: e.target.value });
+      toast("启动默认页面已保存，下次打开立即生效", "ok");
+    };
+  }
   if ($("set-fullscreen")) $("set-fullscreen").onchange = (e) => applyFullscreenMode(e.target.checked);
   $("set-collapse").onchange = (e) => saveSetting({ collapse_process_on_done: e.target.checked });
   $("btn-save-ota").onclick = async () => { await saveSetting({ ota_manifest_url: $("set-ota-url").value.trim() }); $("update-msg").textContent = "已保存更新源。"; toast("OTA 更新源已保存", "ok"); };

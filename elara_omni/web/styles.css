@@ -1775,24 +1775,30 @@ body[data-theme="midnight"] .ios-slider { background: rgba(255, 255, 255, 0.18);
 }
 .sheet-title { font-size: 17px; font-weight: 700; margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; }
 
-/* Effort Capsule Selector (DSH Go model_sheet) */
+/* Effort / Route / Step Capsule Selector (Single-line crisp pills on every screen width!) */
 .effort-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
   padding: 4px;
   border-radius: var(--r-pill);
   background: var(--input-fill);
   margin-bottom: 14px;
 }
 .effort-btn {
+  flex: 1 1 0;
+  min-width: 0;
   height: 32px;
+  padding: 0 6px;
   border: none;
   border-radius: var(--r-pill);
   background: transparent;
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 .effort-btn.active {
@@ -2214,6 +2220,10 @@ body[data-theme="midnight"] .voice-aura-sheet {
   background: var(--accent);
   color: #fff;
   box-shadow: 0 0 0 6px var(--accent-soft);
+}
+
+.act-pill, .tag-pill, .foot-pill, .eng-pill, .seg-btn {
+  white-space: nowrap;
 }
 
 @media (max-width: 720px) {

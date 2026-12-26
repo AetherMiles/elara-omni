@@ -11,9 +11,17 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.17.0";
+  const APP_VER = "0.18.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
+  const DS_PLATFORM = "https://platform.deepseek.com";
+  const DS_API = "https://api.deepseek.com";
+  const DS_CLIENT_HDRS = { "x-client-platform": "desktop-linux", "x-client-version": "0.3.0" };
+  const DEFAULT_DS_MODELS = [
+    { id: "deepseek-flash", name: "V4.1 Flash", raw_name: "DeepSeek Flash", context_window: 1048576, supports_vision: true, supports_thinking: true, badge: "视觉 · 极速" },
+    { id: "deepseek-chat", name: "V3 Chat", raw_name: "DeepSeek Chat", context_window: 131072, supports_vision: false, supports_thinking: false, badge: "通用对话" },
+    { id: "deepseek-reasoner", name: "R1 Reasoner", raw_name: "DeepSeek Reasoner", context_window: 131072, supports_vision: false, supports_thinking: true, badge: "深度推理" },
+  ];
   const RISK_WORDS = ["支付密码", "确认付款", "立即支付", "转账确认", "银行卡密码", "恢复出厂", "格式化手机", "确认卸载"];
   const realFetch = window.fetch.bind(window);
   const RealEventSource = window.EventSource;
@@ -99,9 +107,9 @@
 
   let channels = load("channels", [
     {
-      id: "deepseek_flash", name: "DeepSeek 官方 API", kind: "openai_compat",
-      base_url: "https://api.deepseek.com/v1", model: "deepseek-chat",
-      api_key: "", proxy_url: "", supports_vision: false,
+      id: "deepseek_flash", name: "DeepSeek 官方", kind: "openai_compat",
+      base_url: "https://api.deepseek.com/v1", model: "deepseek-flash",
+      api_key: "", proxy_url: "", supports_vision: true,
     },
     {
       id: "siliconflow", name: "硅基流动（国内直连）", kind: "openai_compat",
@@ -110,8 +118,13 @@
     },
   ]);
   let activeChId = load("active_ch", channels[0]?.id || "deepseek_flash");
+  let dsAccount = Object.assign({
+    device_id: uid("dev"), token: "", profile: null, balance: null, models: DEFAULT_DS_MODELS,
+  }, load("ds_account", {}));
+  let pendingOauth = null;
   let settings = Object.assign({
     theme: "mist_blue",
+    start_page: "auto",
     thinking_effort: "medium",
     plan_mode: false,
     permission_mode: "confirm_writes",
@@ -121,13 +134,224 @@
     computer_control_enabled: false,
     web_search_enabled: true,
     collapse_process_on_done: true,
-    billing_route: "api_key",
+    billing_route: dsAccount.token ? "deepseek_account" : "deepseek_account",
     ota_manifest_url: FALLBACK_OTA,
     idle_reclaim_minutes: 15,
     max_concurrent_agents: 2,
     max_tool_steps: 24,
     pairing_token: "standalone",
   }, load("settings", {}));
+
+  // ── Direct On-Phone DeepSeek Official Account OAuth PKCE + Balance + Live Models ──
+  function randB64Url(len = 32) {
+    const arr = new Uint8Array(len);
+    (window.crypto || { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); } }).getRandomValues(arr);
+    let bin = "";
+    for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  async function sha256B64Url(str) {
+    const buf = new TextEncoder().encode(str);
+    const dig = await crypto.subtle.digest("SHA-256", buf);
+    const arr = new Uint8Array(dig);
+    let bin = "";
+    for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function unwrapPlatformJson(bodyText) {
+    const obj = JSON.parse(bodyText || "{}");
+    if (!obj || obj.code !== 0) throw new Error(obj?.msg || `平台错误 code=${obj?.code}`);
+    const data = obj.data || {};
+    if (Number(data.biz_code ?? -1) !== 0) throw new Error(`业务错误 code=${data.biz_code}`);
+    return data.biz_data || {};
+  }
+
+  function getDsApiKey() {
+    const found = channels.find((c) => /deepseek/i.test(`${c.base_url} ${c.model}`) && String(c.api_key || "").trim());
+    return found ? String(found.api_key).trim() : "";
+  }
+
+  function accountSnapshotObj() {
+    const tok = String(dsAccount.token || "").trim();
+    const key = getDsApiKey();
+    return {
+      signed_in: Boolean(tok),
+      auth_mode: tok ? "oauth" : (key ? "api_key" : "none"),
+      profile: dsAccount.profile || null,
+      balance: dsAccount.balance || { status: tok || key ? "unknown" : "no_key", available: false },
+      models: Array.isArray(dsAccount.models) && dsAccount.models.length ? dsAccount.models : DEFAULT_DS_MODELS,
+      refreshing: false,
+      links: { top_up_url: `${DS_PLATFORM}/top_up`, usage_url: `${DS_PLATFORM}/usage` },
+    };
+  }
+
+  async function refreshDsAccountRemote() {
+    const tok = String(dsAccount.token || "").trim();
+    const key = getDsApiKey();
+    if (tok) {
+      const hdrs = Object.assign({ "x-dsh-auth-token": tok, Accept: "application/json" }, DS_CLIENT_HDRS);
+      const [pRes, bRes, mRes] = await Promise.all([
+        universalGetText(`${DS_PLATFORM}/auth-api/v0/users/current`, hdrs),
+        universalGetText(`${DS_PLATFORM}/api/v0/users/get_user_summary`, hdrs),
+        universalGetText(`${DS_API}/models`, hdrs),
+      ]);
+      if (pRes.status === 401) {
+        dsAccount.token = ""; dsAccount.profile = null; dsAccount.balance = null;
+        save("ds_account", dsAccount);
+        return accountSnapshotObj();
+      }
+      if (pRes.ok && pRes.body) {
+        try {
+          const biz = unwrapPlatformJson(pRes.body);
+          const idp = biz.id_profile || {};
+          dsAccount.profile = {
+            id: String(biz.id || ""),
+            name: String(idp.name || biz.mobile || biz.email || "DeepSeek 用户").trim(),
+            contact: String(biz.mobile || biz.mobile_number || biz.email || ""),
+            avatar_url: String(idp.picture || "").trim(),
+          };
+        } catch {}
+      }
+      if (bRes.ok && bRes.body) {
+        try {
+          const biz = unwrapPlatformJson(bRes.body);
+          const normal = biz.normal_wallets || [];
+          const bonus = biz.bonus_wallets || [];
+          const allW = [...normal, ...bonus];
+          if (allW.length) {
+            const cur = allW.some((w) => w.currency === "CNY") ? "CNY" : (allW[0].currency || "CNY");
+            const topped = normal.filter((w) => w.currency === cur).reduce((a, w) => a + Number(w.balance || 0), 0);
+            const granted = bonus.filter((w) => w.currency === cur).reduce((a, w) => a + Number(w.balance || 0), 0);
+            dsAccount.balance = {
+              status: "ok", source: "deepseek_account", currency: cur,
+              symbol: cur === "USD" ? "$" : "¥",
+              total: Math.round((topped + granted) * 100) / 100,
+              topped_up: Math.round(topped * 100) / 100,
+              granted: Math.round(granted * 100) / 100,
+              available: (topped + granted) > 0,
+            };
+          }
+        } catch {}
+      }
+      if (mRes.ok && mRes.body) {
+        try {
+          const rawList = JSON.parse(mRes.body).data || [];
+          if (rawList.length) {
+            dsAccount.models = rawList.filter((x) => x?.id).map((x) => {
+              const id = String(x.id);
+              const low = id.toLowerCase();
+              const vis = (x.input_modalities || []).includes("image") || low.includes("flash");
+              const thk = low.includes("reasoner") || low.includes("flash") || low.includes("r1");
+              return {
+                id, name: id === "deepseek-flash" ? "V4.1 Flash" : (x.name || id),
+                context_window: Number(x.context_window || (low.includes("flash") ? 1048576 : 131072)),
+                supports_vision: vis, supports_thinking: thk,
+                badge: vis && thk ? "视觉 · 思考" : (thk ? "深度思考" : "通用"),
+              };
+            });
+          }
+        } catch {}
+      }
+      save("ds_account", dsAccount);
+      return accountSnapshotObj();
+    }
+    if (key) {
+      const bRes = await universalGetText(`${DS_API}/user/balance`, { Authorization: `Bearer ${key}`, Accept: "application/json" });
+      if (bRes.ok && bRes.body) {
+        try {
+          const obj = JSON.parse(bRes.body);
+          const infos = obj.balance_infos || [];
+          const chosen = infos.find((i) => i.currency === "CNY") || infos[0];
+          if (chosen) {
+            const cur = chosen.currency || "CNY";
+            dsAccount.balance = {
+              status: "ok", source: "api_key", currency: cur,
+              symbol: cur === "USD" ? "$" : "¥",
+              total: Number(chosen.total_balance || 0),
+              topped_up: Number(chosen.topped_up_balance || 0),
+              granted: Number(chosen.granted_balance || 0),
+              available: Boolean(obj.is_available ?? true),
+            };
+            save("ds_account", dsAccount);
+          }
+        } catch {}
+      }
+    }
+    return accountSnapshotObj();
+  }
+
+  window.__elaraOAuthCallback = async (code, st) => {
+    if (!pendingOauth || !code || st !== pendingOauth.state) return;
+    const pend = pendingOauth;
+    pendingOauth = null;
+    try {
+      const payload = {
+        code, code_verifier: pend.verifier, redirect_uri: pend.redirect_uri,
+        device_id: dsAccount.device_id || uid("dev"),
+        device_model: "android-mobile", os_version: "Android",
+      };
+      const nr = await nativePostAsync(
+        `${DS_PLATFORM}/auth-api/v0/dsh/auth_exchange`,
+        DS_CLIENT_HDRS,
+        JSON.stringify(payload)
+      );
+      if (!nr || !nr.ok) throw new Error(nr?.error || `HTTP ${nr?.status}`);
+      const biz = unwrapPlatformJson(nr.body);
+      if (!biz.token) throw new Error("未返回登录令牌");
+      dsAccount.token = String(biz.token).trim();
+      if (biz.user && typeof biz.user === "object") {
+        const idp = biz.user.id_profile || {};
+        dsAccount.profile = {
+          id: String(biz.user.id || ""),
+          name: String(idp.name || biz.user.mobile || biz.user.email || "DeepSeek 用户").trim(),
+          contact: String(biz.user.mobile || biz.user.email || ""),
+          avatar_url: String(idp.picture || "").trim(),
+        };
+      }
+      settings.billing_route = "deepseek_account";
+      save("settings", settings);
+      save("ds_account", dsAccount);
+      await refreshDsAccountRemote();
+    } catch {}
+  };
+
+  async function startStandaloneDsSignIn() {
+    if (!window.ElaraAuth?.startLoopbackCallback) {
+      return { ok: false, error: "请更新至 ELARA Omni v0.18.0+ APK 以使用手机直接登录 DeepSeek 官方账号。" };
+    }
+    const cbOrigin = window.ElaraAuth.startLoopbackCallback();
+    if (!cbOrigin) return { ok: false, error: "启动本机授权回调端口失败" };
+    const verifier = randB64Url(32);
+    const st = randB64Url(32);
+    const challenge = await sha256B64Url(verifier);
+    const redirectUri = `${cbOrigin}/oauth/callback`;
+    const payload = {
+      code_challenge: challenge, code_challenge_method: "S256",
+      state: st, redirect_uri: redirectUri, locale: "zh_CN", login_source: "web",
+    };
+    const nr = await nativePostAsync(
+      `${DS_PLATFORM}/auth-api/v0/dsh/auth_init`,
+      DS_CLIENT_HDRS,
+      JSON.stringify(payload)
+    );
+    if (!nr || !nr.ok) {
+      window.ElaraAuth.stopLoopbackCallback();
+      return { ok: false, error: `发起 DeepSeek 登录失败：${nr?.error || `HTTP ${nr?.status}`}` };
+    }
+    try {
+      const biz = unwrapPlatformJson(nr.body);
+      const authUrl = String(biz.authorize_url || "");
+      if (!authUrl.startsWith(DS_PLATFORM)) throw new Error("授权地址异常");
+      pendingOauth = { verifier, state: st, redirect_uri: redirectUri, expires_at: Date.now() + 300000 };
+      window.ElaraSystemBars?.openExternalUrl?.(authUrl);
+      return { ok: true, authorize_url: authUrl, expires_in: biz.expires_in || 300 };
+    } catch (e) {
+      window.ElaraAuth.stopLoopbackCallback();
+      return { ok: false, error: `解析授权响应失败：${e.message || e}` };
+    }
+  }
 
   let conversations = load("convs", []);
   let messagesByConv = load("msgs", {});
@@ -250,19 +474,21 @@
   }
 
   function buildAgentsList() {
+    const hasOauth = Boolean(String(dsAccount.token || "").trim());
     const hasKey = channels.some((c) => String(c.api_key || "").trim());
+    const authedElara = hasOauth || hasKey;
     const hasAnth = channels.some((c) => (c.kind === "anthropic" || c.base_url.includes("anthropic")) && c.api_key.trim());
     return [
       {
         id: "elara", name: "ELARA Omni", group: "primary", builtin: true,
-        installed: true, version: APP_VER, subtitle: "手机独立全能大脑 · 联网搜索 · 沙箱文件 · 无障碍控机 · 进化",
+        installed: true, version: APP_VER, subtitle: "手机独立全能大脑 · 账号直登 · 联网 · 控机 · 进化",
         auth: {
-          authenticated: hasKey, method: hasKey ? "api_key" : "none",
-          label: hasKey ? "手机独立已就绪" : "请先配置 API Key",
-          account_label: "在手机端配置 API Key 即可独立使用",
-          account_sub: "支持 DeepSeek / 硅基流动 / OpenAI / Claude；联动电脑可用账号额度",
+          authenticated: authedElara, method: hasOauth ? "oauth" : (hasKey ? "api_key" : "none"),
+          label: hasOauth ? "DeepSeek 官方账号已登录" : (hasKey ? "API Key 已就绪" : "登录官方账号或填 Key"),
+          account_label: "用 DeepSeek 官方账号一键登录（免 API Key）",
+          account_sub: "在手机浏览器完成官方授权，直接使用账号额度与赠金余额",
           key_kind: "openai_compat", default_url: "https://api.deepseek.com/v1",
-          default_model: "deepseek-chat", login_cmd: "",
+          default_model: "deepseek-flash", login_cmd: "",
         },
       },
       {
@@ -600,8 +826,39 @@
   }
 
   async function callLlmOnce(ch, msgs, { tools, signal, onText, onReason } = {}) {
+    const route = settings.billing_route || "deepseek_account";
+    const accTok = String(dsAccount.token || "").trim();
+    const useOauth = route === "deepseek_account" && Boolean(accTok) && ch.kind !== "anthropic";
     const key = String(ch.api_key || "").trim();
-    if (!key) throw new Error("尚未配置 API Key，请前往「API 与模型」填入 DeepSeek / 硅基流动 / OpenAI / Claude Key，或点左下角「手机独立版」扫码联动电脑。");
+    if (!useOauth && !key) {
+      throw new Error(
+        route === "deepseek_account"
+          ? "尚未登录 DeepSeek 官方账号。请点击「模型中心」或「设置 → DeepSeek 账号 → 一键登录」，也可切到 API Key 渠道填入密钥。"
+          : "尚未配置 API Key。请前往「模型中心」填入密钥，或切换到「官方账号」一键登录使用账号额度。"
+      );
+    }
+    if (useOauth) {
+      const url = `${DS_API}/v1/chat/completions`;
+      const modelId = /deepseek/i.test(ch.model || "") ? ch.model : "deepseek-flash";
+      const body = { model: modelId, messages: msgs, temperature: 0.45, stream: false };
+      if (tools && tools.length) body.tools = tools;
+      const hdrs = Object.assign({ "x-dsh-auth-token": accTok }, DS_CLIENT_HDRS);
+      const nr = await nativePostAsync(url, hdrs, JSON.stringify(body));
+      if (!nr) throw new Error("原生网络桥不可用，请更新至最新 Android APK");
+      let d = {};
+      try { d = JSON.parse(nr.body || "{}"); } catch {}
+      if (!nr.ok || d.error) {
+        if (nr.status === 401) {
+          dsAccount.token = ""; save("ds_account", dsAccount);
+          throw new Error("DeepSeek 账号登录已过期，请在设置中重新一键登录。");
+        }
+        throw new Error(d.error?.message || nr.error || `HTTP ${nr.status}`);
+      }
+      const m = d.choices?.[0]?.message || {};
+      if (m.reasoning_content && onReason) onReason(m.reasoning_content);
+      if (m.content && onText) onText(m.content);
+      return { content: m.content || "", tool_calls: m.tool_calls || [] };
+    }
     if (ch.kind === "anthropic") {
       const url = `${(ch.base_url || "https://api.anthropic.com").replace(/\/+$/, "")}/v1/messages`;
       const sys = msgs.find((m) => m.role === "system")?.content || "";
@@ -1008,7 +1265,7 @@
           { name: "原生语音识别与离线播报", desc: "系统语音识别 + 离线中文朗读", enabled: Boolean(window.ElaraVoice) },
         ],
         devhub: { available: false, active_projects: 0, active_memories: 0, knowledge_topics: 0, studio_runs: 0, pending_approvals: 0 },
-        account: { signed_in: false, refreshing: false, balance_text: "手机独立版（选联动电脑可用账号额度）", models: [] },
+        account: accountSnapshotObj(),
         dsh_bridge: { daemon_running: false, installed: false },
         schedules, tool_count: FULL_MOBILE_TOOLS.length, mcp_servers: [], pending_approvals: [],
       });
@@ -1362,10 +1619,23 @@
           }
         } catch {}
       }
-      return jsonResp({ ok: false, error: "手机未检测到系统无弹窗语音服务；可在「模型中心」配置硅基流动/OpenAI Key 启用云端独立语音转文字" });
+      return jsonResp({ ok: false, need_stt_setup: true, error: "当前手机未检测到系统语音引擎，请直接点键盘麦克风说话，或在模型中心配置硅基流动 Key 启用内置转写" });
     }
     if (path === "/api/devhub/summary") return jsonResp({ available: false });
-    if (path === "/api/account") return jsonResp({ signed_in: false, refreshing: false, balance_text: "手机独立模式", models: [] });
+    if (path === "/api/account") {
+      if (u.searchParams.get("refresh") === "1") return jsonResp(await refreshDsAccountRemote());
+      return jsonResp(accountSnapshotObj());
+    }
+    if (path === "/api/account/sign-in" && method === "POST") {
+      return jsonResp(await startStandaloneDsSignIn());
+    }
+    if (path === "/api/account/sign-out" && method === "POST") {
+      const tok = String(dsAccount.token || "").trim();
+      dsAccount.token = ""; dsAccount.profile = null; dsAccount.balance = null;
+      save("ds_account", dsAccount);
+      if (tok) nativePostAsync(`${DS_PLATFORM}/auth-api/v0/users/logout`, Object.assign({ "x-dsh-auth-token": tok }, DS_CLIENT_HDRS), "{}").catch(() => {});
+      return jsonResp({ ok: true, account: accountSnapshotObj() });
+    }
     if (path === "/api/tts" && method === "POST") {
       if (window.ElaraVoice?.speak && body.text) window.ElaraVoice.speak(String(body.text));
       return new Response(null, { status: 204 });

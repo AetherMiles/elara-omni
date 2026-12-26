@@ -11,6 +11,7 @@ import ctypes
 import ctypes.wintypes as wt
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -128,6 +129,51 @@ def check_kill_switch(abort_event: threading.Event | None = None) -> str:
     return ""
 
 
+_IGNORED_WINDOW_KEYWORDS = (
+    "program manager",
+    "taskmask",
+    "shiwjta",
+    "default ime",
+    "msctfime",
+    "windows input experience",
+    "nvidia geforce overlay",
+)
+
+
+def _clean_window_title(raw: str) -> str:
+    """Repair UTF-16LE-packed ASCII mojibake (e.g. ShiwjTaskMask) and filter overlay junk."""
+    t = str(raw or "").strip()
+    if not t:
+        return ""
+    # Detect ASCII string mistakenly copied as raw bytes into a UTF-16LE buffer
+    if len(t) >= 3:
+        raw_bytes = t.encode("utf-16-le", errors="ignore").rstrip(b"\x00")
+        if raw_bytes and all(32 <= b <= 126 for b in raw_bytes):
+            cjk_count = sum(1 for ch in t if 0x3400 <= ord(ch) <= 0x9FFF)
+            decoded = raw_bytes.decode("ascii", errors="ignore").strip()
+            if cjk_count >= max(2, len(t) // 2) and re.search(r"[A-Za-z]{4,}", decoded):
+                t = decoded
+    low = t.lower()
+    if any(k in low for k in _IGNORED_WINDOW_KEYWORDS):
+        return ""
+    return t
+
+
+def _is_cloaked_window(hwnd: int) -> bool:
+    """Detect UWP suspended/background cloaked windows via DwmGetWindowAttribute."""
+    if sys.platform != "win32":
+        return False
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        cloaked = wt.DWORD(0)
+        hr = dwmapi.DwmGetWindowAttribute(
+            wt.HWND(hwnd), wt.DWORD(14), ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+        )
+        return hr == 0 and bool(cloaked.value)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def get_foreground_title() -> str:
     if sys.platform != "win32":
         return ""
@@ -138,7 +184,7 @@ def get_foreground_title() -> str:
             return ""
         buf = ctypes.create_unicode_buffer(256)
         u32.GetWindowTextW(hwnd, buf, 256)
-        return buf.value.strip()
+        return _clean_window_title(buf.value)
     except Exception:  # noqa: BLE001
         return ""
 
@@ -158,6 +204,7 @@ def list_windows(limit: int = 24) -> list[dict[str, Any]]:
     u32 = ctypes.windll.user32
     fg = int(u32.GetForegroundWindow())
     out: list[dict[str, Any]] = []
+    seen_titles: set[str] = set()
     cb_t = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
     def _cb(hwnd: int, _lp: int) -> bool:
@@ -165,13 +212,18 @@ def list_windows(limit: int = 24) -> list[dict[str, Any]]:
             return False
         if not u32.IsWindowVisible(hwnd):
             return True
+        ex_style = int(u32.GetWindowLongW(hwnd, -20))
+        if ex_style & 0x00000080:  # WS_EX_TOOLWINDOW (floating/overlay helper)
+            return True
+        if _is_cloaked_window(int(hwnd)):
+            return True
         ln = u32.GetWindowTextLengthW(hwnd)
         if ln <= 0:
             return True
         buf = ctypes.create_unicode_buffer(min(ln + 1, 256))
         u32.GetWindowTextW(hwnd, buf, len(buf))
-        title = buf.value.strip()
-        if not title or title == "Program Manager":
+        title = _clean_window_title(buf.value)
+        if not title:
             return True
         r = wt.RECT()
         if not u32.GetWindowRect(hwnd, ctypes.byref(r)):
@@ -179,6 +231,10 @@ def list_windows(limit: int = 24) -> list[dict[str, Any]]:
         w, h = r.right - r.left, r.bottom - r.top
         if w < 40 or h < 30:
             return True
+        key = title[:80].lower()
+        if key in seen_titles:
+            return True
+        seen_titles.add(key)
         out.append(
             {
                 "hwnd": int(hwnd),

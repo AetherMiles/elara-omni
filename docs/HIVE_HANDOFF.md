@@ -1,6 +1,13 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.17.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.17.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.18.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.18.0)
+
+## v0.18.0 固定签名免卸载覆盖升级 + 手机独立直登 DeepSeek 官方账号 + 手机打开直进聊天 + 单排排版精修与 Win32 乱码清理 · 2026-12-26
+
+- **永久固定 APK 签名（`mobile_app/elara-debug.p12` / `patch_android.py` / `build-android-apk.yml`）**：消除每次 CI 重新生成随机 `debug.keystore` 导致的签名冲突（兼容 `ELARA_KEYSTORE_B64` 覆写），自 `v0.18.0` 起未来版本全部支持原地覆盖升级、保留全部本地数据。
+- **手机独立直登 DeepSeek 官方账号（`MainActivity.java` `ElaraAuth` / `mobile_local_backend.js` / `app.js`）**：内置临时 `127.0.0.1:<port>/oauth/callback` 回调服务与 PKCE S256 完整流程，手机不连电脑也能直接登录官方账号、同步余额赠金与实时模型目录并用 `x-dsh-auth-token` 对话，与电脑端拥有完全一致的账号与能力权限。
+- **手机打开直进聊天 + 单排清爽按钮排版（`config.py` / `styles.css` / `index.html` / `app.js`）**：新增 `start_page`（默认 `auto`：手机/窄屏直进聊天、电脑进工作台）；`.effort-row` 改为单排弹性等宽，`额度与路由模式` 与 `最大执行步数`（5 档）全部一行清爽排齐不再折行。
+- **修复 Win32 窗口标题乱码与重复幽灵窗（`desktop_cua.py`）**：过滤 `WS_EX_TOOLWINDOW` 与 `DWMWA_CLOAKED` 窗口、识别解码并剔除 UTF-16LE 错位乱码（如 `桓睩呪獡䵫獡k` / `ShiwjTaskMask`）并去重同名窗口。
 
 ## v0.17.0 豆包/Apple 级光晕无弹窗实时语音 + 自定义执行步数 + 零卡顿全异步提速 + 100% 独立手机全功能包 · 2026-12-26
 

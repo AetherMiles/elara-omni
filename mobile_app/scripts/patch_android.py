@@ -335,11 +335,13 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -355,6 +357,7 @@ import android.os.SystemClock;
 import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
+import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
@@ -377,11 +380,13 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -389,7 +394,10 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -422,6 +430,7 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean ttsReady = false;
     private SpeechRecognizer speechRecognizer = null;
     private volatile long lastRmsPushMs = 0L;
+    private volatile ServerSocket oauthServer = null;
 
     private final Object recLock = new Object();
     private volatile boolean recordingWav = false;
@@ -456,6 +465,7 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         stopWavRecordingInternal();
         destroySpeechRecognizer();
+        closeOauthServer();
         bgPool.shutdownNow();
         if (ttsEngine != null) {
             try {
@@ -466,6 +476,17 @@ public class MainActivity extends BridgeActivity {
             ttsEngine = null;
         }
         super.onDestroy();
+    }
+
+    private void closeOauthServer() {
+        ServerSocket srv = oauthServer;
+        oauthServer = null;
+        if (srv != null) {
+            try {
+                srv.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void destroySpeechRecognizer() {
@@ -604,6 +625,7 @@ public class MainActivity extends BridgeActivity {
             wv.addJavascriptInterface(new NativeNetBridge(), "ElaraNet");
             wv.addJavascriptInterface(new NativeFilesBridge(), "ElaraFiles");
             wv.addJavascriptInterface(new DeviceControlBridge(), "ElaraDevice");
+            wv.addJavascriptInterface(new NativeAuthBridge(), "ElaraAuth");
             wv.setDownloadListener((url, ua, cd, mime, len) -> {
                 if (url == null || url.isEmpty()) {
                     return;
@@ -1222,10 +1244,26 @@ public class MainActivity extends BridgeActivity {
             return i.resolveActivity(getPackageManager()) != null;
         }
 
+        private ComponentName findRecognitionService() {
+            try {
+                Intent svcIntent = new Intent(RecognitionService.SERVICE_INTERFACE);
+                List<ResolveInfo> list = getPackageManager().queryIntentServices(svcIntent, 0);
+                if (list != null && !list.isEmpty()) {
+                    ServiceInfo si = list.get(0).serviceInfo;
+                    if (si != null) {
+                        return new ComponentName(si.packageName, si.name);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return null;
+        }
+
         @JavascriptInterface
         public boolean hasHeadlessSpeech() {
             try {
-                return SpeechRecognizer.isRecognitionAvailable(MainActivity.this);
+                return SpeechRecognizer.isRecognitionAvailable(MainActivity.this)
+                        || findRecognitionService() != null;
             } catch (Exception e) {
                 return false;
             }
@@ -1249,7 +1287,20 @@ public class MainActivity extends BridgeActivity {
                         } catch (Exception ignored) {
                         }
                     }
-                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+                    if (SpeechRecognizer.isRecognitionAvailable(MainActivity.this)) {
+                        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(
+                                MainActivity.this
+                        );
+                    } else {
+                        ComponentName cn = findRecognitionService();
+                        speechRecognizer = cn != null
+                                ? SpeechRecognizer.createSpeechRecognizer(MainActivity.this, cn)
+                                : null;
+                    }
+                    if (speechRecognizer == null) {
+                        evalJs("if(window.__elaraVoiceError)window.__elaraVoiceError(-1);");
+                        return;
+                    }
                     speechRecognizer.setRecognitionListener(new RecognitionListener() {
                         @Override
                         public void onReadyForSpeech(Bundle params) {
@@ -1915,6 +1966,127 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private final class NativeAuthBridge {
+        @JavascriptInterface
+        public String startLoopbackCallback() {
+            closeOauthServer();
+            try {
+                final ServerSocket srv = new ServerSocket(
+                        0, 4, InetAddress.getByName("127.0.0.1")
+                );
+                srv.setSoTimeout(300000);
+                oauthServer = srv;
+                final int port = srv.getLocalPort();
+                bgPool.execute(() -> {
+                    try {
+                        long deadline = System.currentTimeMillis() + 300000L;
+                        while (oauthServer == srv && System.currentTimeMillis() < deadline) {
+                            Socket sock = srv.accept();
+                            try {
+                                sock.setSoTimeout(5000);
+                                BufferedReader br = new BufferedReader(
+                                        new InputStreamReader(
+                                                sock.getInputStream(), StandardCharsets.UTF_8
+                                        )
+                                );
+                                String reqLine = br.readLine();
+                                if (reqLine == null) {
+                                    sock.close();
+                                    continue;
+                                }
+                                String[] parts = reqLine.split(" ");
+                                String rawPath = parts.length >= 2 ? parts[1] : "/";
+                                String code = "";
+                                String st = "";
+                                int qIdx = rawPath.indexOf('?');
+                                if (qIdx >= 0) {
+                                    String qs = rawPath.substring(qIdx + 1);
+                                    for (String kv : qs.split("&")) {
+                                        int eq = kv.indexOf('=');
+                                        if (eq <= 0) {
+                                            continue;
+                                        }
+                                        String k = URLDecoder.decode(
+                                                kv.substring(0, eq), "UTF-8"
+                                        );
+                                        String v = URLDecoder.decode(
+                                                kv.substring(eq + 1), "UTF-8"
+                                        );
+                                        if ("code".equals(k)) {
+                                            code = v;
+                                        } else if ("state".equals(k)) {
+                                            st = v;
+                                        }
+                                    }
+                                }
+                                boolean hit = rawPath.startsWith("/oauth/callback")
+                                        && !code.isEmpty();
+                                String html = hit
+                                        ? "<!doctype html><html><meta charset='utf-8'>"
+                                          + "<meta name='viewport' content='width=device-width,"
+                                          + "initial-scale=1'><body style='font-family:sans-serif;"
+                                          + "text-align:center;padding:56px 22px;"
+                                          + "background:#EBF1FE;color:#181C26'>"
+                                          + "<h2>DeepSeek 账号授权成功</h2>"
+                                          + "<p>正在返回 ELARA Omni，余额与模型将自动同步…</p>"
+                                          + "</body></html>"
+                                        : "<!doctype html><html><body>OK</body></html>";
+                                byte[] bodyBytes = html.getBytes(StandardCharsets.UTF_8);
+                                OutputStream out = sock.getOutputStream();
+                                String hdr = "HTTP/1.1 200 OK\r\n"
+                                        + "Content-Type: text/html; charset=utf-8\r\n"
+                                        + "Content-Length: " + bodyBytes.length + "\r\n"
+                                        + "Connection: close\r\n\r\n";
+                                out.write(hdr.getBytes(StandardCharsets.US_ASCII));
+                                out.write(bodyBytes);
+                                out.flush();
+                                sock.close();
+                                if (hit) {
+                                    final String fCode = code;
+                                    final String fSt = st;
+                                    evalJs("if(window.__elaraOAuthCallback)"
+                                            + "window.__elaraOAuthCallback("
+                                            + JSONObject.quote(fCode) + ","
+                                            + JSONObject.quote(fSt) + ");");
+                                    runOnUiThread(() -> {
+                                        try {
+                                            Intent back = new Intent(
+                                                    MainActivity.this, MainActivity.class
+                                            );
+                                            back.addFlags(
+                                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                                                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                            );
+                                            startActivity(back);
+                                        } catch (Exception ignored) {
+                                        }
+                                    });
+                                    break;
+                                }
+                            } catch (Exception ignored) {
+                                try {
+                                    sock.close();
+                                } catch (Exception ignored2) {
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        closeOauthServer();
+                    }
+                });
+                return "http://127.0.0.1:" + port;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void stopLoopbackCallback() {
+            closeOauthServer();
+        }
+    }
+
     private final class PhoneControlBridge {
         @JavascriptInterface
         public String getStatusJson() {
@@ -2164,6 +2336,28 @@ def patch_android_project(mobile_dir: Path) -> None:
     g_txt, n = re.subn(r'versionName\s+"[^"]+"', f'versionName "{version}"', g_txt)
     if c != 1 or n != 1:
         raise RuntimeError(f"Unexpected build.gradle replacements: code={c}, name={n}")
+    ks_src = mobile_dir / "elara-debug.p12"
+    ks_dst = mobile_dir / "android" / "app" / "elara-debug.p12"
+    if ks_src.is_file():
+        ks_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ks_src, ks_dst)
+    if ks_dst.is_file() and "elara-debug.p12" not in g_txt and "buildTypes {" in g_txt:
+        signing_block = (
+            "    signingConfigs {\n"
+            "        debug {\n"
+            '            storeFile file("elara-debug.p12")\n'
+            '            storeType "PKCS12"\n'
+            '            storePassword "android"\n'
+            '            keyAlias "androiddebugkey"\n'
+            '            keyPassword "android"\n'
+            "        }\n"
+            "    }\n"
+            "    buildTypes {\n"
+            "        debug {\n"
+            "            signingConfig signingConfigs.debug\n"
+            "        }\n"
+        )
+        g_txt = g_txt.replace("    buildTypes {", signing_block, 1)
     gradle.write_text(g_txt, encoding="utf-8")
 
     manifest = mobile_dir / "android" / "app" / "src" / "main" / "AndroidManifest.xml"

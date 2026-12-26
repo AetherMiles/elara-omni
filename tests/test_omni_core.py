@@ -579,13 +579,19 @@ class OmniCoreTests(unittest.TestCase):
             (fake_web / "mobile_local_backend.js").write_text("// standalone", encoding="utf-8")
             mob = root_fake / "mobile_app"
             mob.mkdir(parents=True, exist_ok=True)
-            (mob / "package.json").write_text('{"version":"0.17.0"}', encoding="utf-8")
+            (mob / "package.json").write_text('{"version":"0.18.0"}', encoding="utf-8")
+            (mob / "elara-debug.p12").write_bytes(b"MOCKPKCS12")
             jsqr_fake = mob / "node_modules" / "jsqr" / "dist" / "jsQR.js"
             jsqr_fake.parent.mkdir(parents=True, exist_ok=True)
             jsqr_fake.write_text("window.jsQR=function(){};", encoding="utf-8")
             gradle = mob / "android" / "app" / "build.gradle"
             gradle.parent.mkdir(parents=True, exist_ok=True)
-            gradle.write_text('versionCode 1\nversionName "1.0"\n', encoding="utf-8")
+            gradle.write_text(
+                'android {\n    defaultConfig {\n        versionCode 1\n'
+                '        versionName "1.0"\n    }\n    buildTypes {\n'
+                "        release {}\n    }\n}\n",
+                encoding="utf-8",
+            )
             manifest = mob / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
             manifest.parent.mkdir(parents=True, exist_ok=True)
             manifest.write_text(
@@ -607,8 +613,12 @@ class OmniCoreTests(unittest.TestCase):
             self.assertTrue((mob / "www" / "jsQR.js").is_file())
             self.assertTrue((mob / "www" / "mobile_local_backend.js").is_file())
             self.assertIn("full-ui", (mob / "www" / "index.html").read_text(encoding="utf-8"))
-            self.assertIn("versionCode 17000", gradle.read_text(encoding="utf-8"))
-            self.assertIn('versionName "0.17.0"', gradle.read_text(encoding="utf-8"))
+            g_out = gradle.read_text(encoding="utf-8")
+            self.assertIn("versionCode 18000", g_out)
+            self.assertIn('versionName "0.18.0"', g_out)
+            self.assertIn("signingConfigs", g_out)
+            self.assertIn('storeFile file("elara-debug.p12")', g_out)
+            self.assertTrue((mob / "android" / "app" / "elara-debug.p12").is_file())
             m_out = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.CAMERA", m_out)
             self.assertIn("android.permission.RECORD_AUDIO", m_out)
@@ -639,6 +649,9 @@ class OmniCoreTests(unittest.TestCase):
             self.assertIn("httpGetAsync", act_txt)
             self.assertIn("ElaraFiles", act_txt)
             self.assertIn("ElaraDevice", act_txt)
+            self.assertIn("ElaraAuth", act_txt)
+            self.assertIn("startLoopbackCallback", act_txt)
+            self.assertIn("findRecognitionService", act_txt)
             self.assertIn("setAlarmJson", act_txt)
             self.assertIn("mediaControlJson", act_txt)
             self.assertIn("downloadToPhone", act_txt)
@@ -855,6 +868,17 @@ class OmniCoreTests(unittest.TestCase):
             self.assertEqual(ss.get().max_tool_steps, 80)
             self.assertEqual(ss.update({"max_tool_steps": 1}).max_tool_steps, 4)
             self.assertEqual(ss.update({"max_tool_steps": 999}).max_tool_steps, 200)
+
+    def test_win32_window_title_mojibake_repair_and_filter(self) -> None:
+        from elara_omni.desktop_cua import _clean_window_title
+
+        # Real UTF-16LE packed ASCII mojibake ("ShiwjTaskMask") gets decoded & filtered out
+        mojibake = b"ShiwjTaskMask\x00".decode("utf-16-le")
+        self.assertEqual(_clean_window_title(mojibake), "")
+        self.assertEqual(_clean_window_title("ShiwjTa"), "")
+        self.assertEqual(_clean_window_title("Program Manager"), "")
+        self.assertEqual(_clean_window_title("微信"), "微信")
+        self.assertEqual(_clean_window_title("Windows PowerShell"), "Windows PowerShell")
 
 
 if __name__ == "__main__":

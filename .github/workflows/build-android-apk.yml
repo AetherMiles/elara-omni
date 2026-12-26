@@ -29,7 +29,12 @@ jobs:
 
       - name: Install Capacitor & generate Android project
         working-directory: mobile_app
+        env:
+          ELARA_KEYSTORE_B64: ${{ secrets.ELARA_KEYSTORE_B64 }}
         run: |
+          if [ -n "$ELARA_KEYSTORE_B64" ]; then
+            echo "$ELARA_KEYSTORE_B64" | base64 -d > elara-debug.p12
+          fi
           npm install
           npx cap add android
           python3 scripts/patch_android.py
@@ -54,7 +59,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：豆包/Apple 级光晕无弹窗实时语音输入（按住说话/上滑取消/声浪共振）+ 自定义最大执行步数（12–200步/防死循环）+ 全异步零卡顿切页提速 + 手机端 100% 独立全功能包（原生闹钟/倒计时/音乐切歌/通知/录屏控制中心/16工具不依赖电脑）'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}：永久固定签名支持直接覆盖升级 + 手机端免连电脑直接一键登录 DeepSeek 官方账号查余额用赠金 + 手机打开直进聊天 + 单排清爽按钮排版 + 修复 Win32 窗口标题乱码'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

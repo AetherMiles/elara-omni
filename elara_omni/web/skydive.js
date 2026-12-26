@@ -271,6 +271,9 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
       setVoiceBusyUI(false, forSkydive);
       if (r.ok && r.text) {
         dispatchVoiceText(r.text, forSkydive);
+      } else if (r.need_stt_setup) {
+        toast("已为你聚焦输入框，可直接点键盘麦克风说话；或在「模型中心」配置硅基流动 Key 启用内置语音", "info");
+        $("composer-input")?.focus();
       } else {
         toast(r.error || "未能识别到清晰语音", "err");
       }
@@ -355,14 +358,12 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
         if (window.ElaraVoice.startHeadlessSpeech()) return;
         headlessSpeechActive = false;
       }
-      if (window.ElaraVoice.startWavRecord?.()) {
+      if (window.ElaraVoice.startWavRecord && window.ElaraVoice.startWavRecord()) {
         showVoiceOverlay({ holdMode, status: "高精收音中" });
-        if ($("voice-live-card")) $("voice-live-card").textContent = "正在高保真收音，说完自动转文字…";
+        if ($("voice-live-card")) $("voice-live-card").textContent = "正在高保真收音，说完点「说完发送」转文字…";
         setVoiceBusyUI(true, forSkydive, "正在收音…");
         nativeWavActive = true;
-        if (window.ElaraVoice.startWavRecord()) return;
-        nativeWavActive = false;
-        setVoiceBusyUI(false, forSkydive);
+        return;
       }
       toast("当前设备未开启语音识别引擎，请检查麦克风权限", "err");
       return;
