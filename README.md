@@ -1,8 +1,20 @@
-# ELARA Omni (v0.23.0)
+# ELARA Omni (v0.24.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.24.0 根治离线语音 PyAV 崩溃 + 深度融合开源 Live2D Cubism 4 引擎（眼动/口型同步/自定义 ZIP）+ 高质感双栏上传工坊与定制全身立绘
+
+- **根治离线语音 `metadata_errors` 报错（`server.py`）**：
+  - 针对 `PyAV 19.x` 移除 `av.open(..., metadata_errors="ignore")` 导致的 `faster-whisper` 崩溃，新增 `_decode_audio_to_f32_16k`（WAV 走纯 Python `wave` ~1ms 解码，WebM/Opus/M4A/MP3/OGG 走本机 `ffmpeg` 16kHz f32le 管道解码）并注入简体中文 `initial_prompt` 与无 VAD 兜底重试；真实语音端到端实测 MP3/WebM/WAV 均在 **0.41–0.44 秒** 内精准离线转写为简体中文。
+- **深度融合开源 Live2D Cubism 4 引擎（借鉴 `Open-LLM-VTuber` / `Project AIRI` / `guansss/pixi-live2d-display`）**：
+  - 本地离线内置 `PixiJS 6.5` + `Live2D Cubism 4 Core` + `pixi-live2d-display` 与官方全身拟人模型 `Hiyori`（优化纹理后全套仅 2.43 MB，双端离线秒开）；
+  - 新增 [stage_live2d.js](elara_omni/web/stage_live2d.js)：支持鼠标/触摸实时眼动与头部追踪、点击触发身体互动动作、拖拽平移与滚轮缩放、`全身/半身/特写` 机位切换、以及 **60fps 实时 WebAudio 语音口型同步（`ParamMouthOpenY`）**，在「试听音色」与「实时语音通话」中角色嘴型随语音实时开合；
+  - 后端 [avatars.py](elara_omni/avatars.py) / [server.py](elara_omni/server.py) 新增 **自定义 Live2D `.zip` 模型包上传**（64 MB 上限、严格 zip-slip 与扩展名白名单校验、自动定位 `.model3.json` 并由 `GET /api/avatars/<id>/live2d/<subpath>` 下发）；同步将 `Open-LLM-VTuber`、`moeru-ai/airi`、`guansss/pixi-live2d-display` 收录至自主进化雷达。
+- **精致高级的数字人展示与双栏拖拽上传工坊（ELARA Omni + Developer Hub）**：
+  - 3 位内置数字人（`艾拉拉`、`小慕 · 成长教练`、`星穹 · 研发架构师`）全面升级差异化 720×960 全身拟人立绘海报（彻底告别重复圆头 Q 版图标）；
+  - 英雄舞台重构为 **三模切换（Live2D 全身 | 3D 骨骼 | 全身立绘）+ 右侧 3 格规格卡与人设面板**；创建/上传面板升级为 **左侧 3:4 实时预览 + 立绘/Live2D `.zip`/3D `.glb` 三区拖拽上传槽位 + 右侧分组表单与字数计数**；同步修复 3D 舞台支持左键/单指直接 360° 旋转（免按 Shift）与工作台首屏输入框满宽比例。
 
 ## v0.23.0 手机后台常驻保活控机 + 极简高质感语音栏与离线秒转写 + 通用 API 中心（根治 404）+ 双模式拟人全身 3D/9:16 数字人舞台 + ELARA Cortex 4 层全局记忆压缩
 

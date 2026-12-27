@@ -1,6 +1,12 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.23.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.23.0)
+2026-12-27 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.24.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.24.0)
+
+## v0.24.0 根治离线语音 PyAV 崩溃 + 开源 Live2D Cubism 4 引擎融合（眼动/实时口型/ZIP 上传）+ 高质感双栏上传工坊 · 2026-12-27
+
+- **彻底修复离线语音 `metadata_errors` 崩溃（`server.py`）**：新增 `_decode_audio_to_f32_16k`（WAV 走 `wave` ~1ms 解码，WebM/Opus/MP3/M4A 走 `ffmpeg` 16kHz f32le 管道解码）绕过 PyAV 19.x 移除参数问题，加入简体中文提示词与无 VAD 兜底重试，真实中文语音实测 **0.41–0.44s** 离线转写成功。
+- **融合开源 Live2D Cubism 4（`vendor/live2d/`、`stage_live2d.js`、`avatars.py`、`call_stage.js`）**：本地集成 PixiJS 6.5 + Cubism 4 Core + `pixi-live2d-display` + 官方全身模型 `Hiyori`（仅 2.43 MB），支持鼠标眼动追踪、点击互动、实时 TTS 音频口型同步（`ParamMouthOpenY`）与自定义 Live2D `.zip` 安全上传解压（`GET /api/avatars/<id>/live2d/<subpath>`）。
+- **高质感数字人舞台与双栏上传工坊（`index.html`、`avatars_ui.js`、`call.css`、`station.css`、`vendor/posters/`）**：3 位内置数字人换装独立定制 720×960 全身立绘海报；舞台支持 `Live2D 全身 | 3D 骨骼 | 全身立绘` 三模切换 + 右侧 3 格规格面板；新建区升级为左侧 3:4 预览 + 三区拖拽上传槽位 + 右侧结构化表单，3D 舞台支持免 Shift 直接 360° 拖拽。
 
 ## v0.23.0 手机后台常驻保活控机 + 极简语音栏与离线秒转写 + 通用 API 一键拉模 + 全身 3D/9:16 数字人舞台 + ELARA Cortex 4 层全局记忆压缩 · 2026-12-26
 

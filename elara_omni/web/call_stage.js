@@ -15,8 +15,8 @@ window.createCallStage = function ({
   let timerHandle = null;
   let callState = "idle"; // "listening" | "thinking" | "speaking" | "muted"
   let awaitingReply = false;
-  let fullBodyMode = true; // Anthropomorphic full-body standing / 3D presentation by default in voice call!
-  let call3dInst = null;
+  let fullBodyMode = true; // Anthropomorphic full-body Live2D / 3D presentation by default in voice call!
+  let callStageInst = null;
 
   // Dedicated in-call speech recognizer + MediaRecorder fallback
   let recObj = null;
@@ -39,6 +39,9 @@ window.createCallStage = function ({
     const v = Math.max(0.06, Math.min(1, Number(norm || 0)));
     const orb = $("call-avatar-orb");
     if (orb) orb.style.setProperty("--call-energy", v.toFixed(3));
+    if (callStageInst?.setMouthOpen && callState === "speaking") {
+      callStageInst.setMouthOpen(v);
+    }
     const bars = document.querySelectorAll("#call-eq-mini i");
     const t = Date.now() / 110;
     bars.forEach((b, i) => {
@@ -48,10 +51,15 @@ window.createCallStage = function ({
   }
 
   function disposeCall3d() {
-    if (call3dInst) {
-      try { call3dInst.dispose(); } catch {}
-      call3dInst = null;
+    if (callStageInst) {
+      try { callStageInst.dispose(); } catch {}
+      callStageInst = null;
     }
+  }
+
+  function withTokenUrl(rawUrl) {
+    if (!state.token || !rawUrl || !rawUrl.startsWith("/api/")) return rawUrl || "";
+    return `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}token=${encodeURIComponent(state.token)}`;
   }
 
   function applyCallPresentation(av) {
@@ -61,17 +69,30 @@ window.createCallStage = function ({
     if (!orb) return;
     const useFull = mode === "voice" && fullBodyMode;
     orb.classList.toggle("fullbody", useFull);
-    const can3d = useFull && !window.__ELARA_STANDALONE__ && typeof window.mountElara3DStage === "function" && (av?.driver_mode === "vrm_3d" || av?.has_model_3d);
-    if (can3d && cv) {
+    const hasL2d = Boolean(av?.live2d_model_url || av?.has_live2d);
+    const wantL2d = useFull && hasL2d && typeof window.mountElaraLive2DStage === "function" && (av?.driver_mode === "live_2d" || !av?.has_model_3d);
+    const can3d = useFull && !wantL2d && !window.__ELARA_STANDALONE__ && typeof window.mountElara3DStage === "function" && (av?.driver_mode === "vrm_3d" || av?.has_model_3d);
+    if (wantL2d && cv) {
+      cv.classList.remove("hidden");
+      img?.classList.add("hidden");
+      disposeCall3d();
+      callStageInst = window.mountElaraLive2DStage(cv, orb, {
+        modelUrl: withTokenUrl(av.live2d_model_url || "/vendor/live2d/hiyori/Hiyori.model3.json"),
+        cameraPreset: "portrait",
+        onState: (st) => {
+          if (st === "fallback") {
+            cv.classList.add("hidden");
+            img?.classList.remove("hidden");
+          }
+        },
+      });
+    } else if (can3d && cv) {
       cv.classList.remove("hidden");
       img?.classList.add("hidden");
       const rawUrl = av?.model_3d_url || `/api/avatars/${encodeURIComponent(av?.id || "builtin_elara")}/model3d`;
-      const mUrl = state.token && rawUrl.startsWith("/api/")
-        ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}token=${encodeURIComponent(state.token)}`
-        : rawUrl;
       disposeCall3d();
-      call3dInst = window.mountElara3DStage(cv, orb, {
-        modelUrl: mUrl,
+      callStageInst = window.mountElara3DStage(cv, orb, {
+        modelUrl: withTokenUrl(rawUrl),
         cameraPreset: "full",
         lightPreset: "mist",
         showRing: true,
@@ -105,10 +126,10 @@ window.createCallStage = function ({
       orb.classList.toggle("speaking", nextState === "speaking");
       orb.classList.toggle("thinking", nextState === "thinking");
     }
-    if (call3dInst) {
-      if (nextState === "thinking") call3dInst.setMood("thinking");
-      else if (nextState === "speaking") call3dInst.setMood("happy");
-      else call3dInst.setMood("idle");
+    if (callStageInst) {
+      if (nextState === "thinking") callStageInst.setMood("thinking");
+      else if (nextState === "speaking") callStageInst.setMood("happy");
+      else { callStageInst.setMouthOpen?.(0); callStageInst.setMood("idle"); }
     }
     if ($("call-status-text")) {
       $("call-status-text").textContent = label || (
@@ -414,7 +435,12 @@ window.createCallStage = function ({
             await new Promise((resolve) => {
               const au = new Audio(url);
               state.ttsAudio = au;
-              au.onended = au.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+              callStageInst?.attachAudioElement?.(au);
+              au.onended = au.onerror = () => {
+                callStageInst?.setMouthOpen?.(0);
+                URL.revokeObjectURL(url);
+                resolve();
+              };
               au.play().catch(resolve);
             });
           } else if (window.ElaraVoice?.speak) {

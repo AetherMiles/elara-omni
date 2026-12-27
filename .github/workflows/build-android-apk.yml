@@ -59,7 +59,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持直接覆盖升级）：Android 无障碍后台常驻桥接（App 切后台/锁屏仍可控手机 & 原生切歌媒体键）+ 离线秒开语音识别与极简底部语音栏（去浮夸遮屏大球）+ 修复 API Key 404 并支持任意通用 API 一键拉取模型 + 双模式拟人全身数字人舞台（WebGL2 41 骨骼全身 3D + 9:16 全身立绘）+ ELARA Cortex 4 层全局记忆压缩与 Developer Hub 联邦记忆'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持直接覆盖升级）：根治 PyAV 19 离线语音报错（0.4s 离线简体中文秒转写）+ 深度融合开源 Live2D Cubism 4 引擎（PixiJS + pixi-live2d-display + 官方拟人全身模型 Hiyori，支持眼动追踪/点击互动/实时音频口型同步 & 自定义 Live2D .zip 上传）+ 全新精致双栏拖拽上传工坊与三张定制全身立绘海报'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

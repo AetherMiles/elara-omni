@@ -1,0 +1,16 @@
+Third-Party Live2D Runtime & Sample Attribution
+===============================================
+
+1. PixiJS v6.5.10 (pixi.min.js)
+   Source: https://github.com/pixijs/pixijs
+   License: MIT
+
+2. pixi-live2d-display v0.4.0 (pixi-live2d-cubism4.min.js)
+   Source: https://github.com/guansss/pixi-live2d-display
+   License: MIT
+
+3. Live2D Cubism Core for Web (live2dcubismcore.min.js) & Official Sample Model "Hiyori" (hiyori/)
+   Source: https://github.com/Live2D/CubismWebSamples
+   License: Live2D Proprietary / Free Material License Agreement (for personal / non-commercial evaluation and compatible SDK use).
+
+Audio lip-sync & interactive companion patterns inspired by Open-LLM-VTuber (MIT) and Project AIRI (MIT).

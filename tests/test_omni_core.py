@@ -1267,6 +1267,58 @@ class OmniCoreTests(unittest.TestCase):
             finally:
                 eng.evolution.save_memory(orig_mem)
 
+    def test_v024_live2d_zip_extraction_and_pyav_free_wav_decode(self) -> None:
+        import base64
+        import io
+        import struct
+        import wave
+        import zipfile
+
+        from elara_omni import avatars as av_mod
+        from elara_omni.server import _decode_audio_to_f32_16k
+
+        # 1. Pure-Python WAV -> 16kHz float32 decode (zero PyAV metadata_errors crash)
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(44100)
+            wf.writeframes(struct.pack("<" + "h" * 8820, *([1200] * 8820)))
+        with tempfile.TemporaryDirectory() as td:
+            wav_bytes = wav_buf.getvalue()
+            tmp_wav = Path(td) / "sample.wav"
+            tmp_wav.write_bytes(wav_bytes)
+            arr = _decode_audio_to_f32_16k(wav_bytes, tmp_wav)
+            self.assertEqual(str(arr.dtype), "float32")
+            self.assertGreaterEqual(arr.size, 1500)
+
+            # 2. Live2D .zip bundle extraction, zip-slip rejection & asset streaming
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w") as zf:
+                zf.writestr("demo/demo.model3.json", '{"Version":3}')
+                zf.writestr("demo/demo.moc3", b"MOC3_BINARY")
+                zf.writestr("../../evil.txt", "blocked")
+            old_act = av_mod.ACTIVE_FILE
+            av_mod.ACTIVE_FILE = Path(td) / "active_l2d.json"
+            try:
+                hub = av_mod.AvatarHub(avatars_dir=Path(td) / "av_l2d")
+                created = hub.create_avatar(
+                    name="琉璃 · Live2D",
+                    role="全能伴侣",
+                    live2d_zip_b64=base64.b64encode(zbuf.getvalue()).decode(),
+                    make_active=True,
+                )
+                self.assertTrue(created["has_live2d"])
+                self.assertTrue(created["live2d_model_url"].endswith("demo/demo.model3.json"))
+                raw_j, mime_j = hub.read_live2d_asset(created["id"], "demo/demo.model3.json")
+                self.assertIn("application/json", mime_j)
+                self.assertIn(b'"Version":3', raw_j)
+                raw_evil, _ = hub.read_live2d_asset(created["id"], "../../evil.txt")
+                self.assertEqual(raw_evil, b"")
+                hub.delete_avatar(created["id"])
+            finally:
+                av_mod.ACTIVE_FILE = old_act
+
 
 if __name__ == "__main__":
     unittest.main()

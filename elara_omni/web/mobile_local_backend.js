@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.23.0";
+  const APP_VER = "0.24.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const DS_PLATFORM = "https://platform.deepseek.com";
@@ -346,22 +346,25 @@
       id: "builtin_elara", name: "艾拉拉", role: "全能个人伴侣",
       persona_prompt: "你是用户的专属全能个人智能体「艾拉拉」，温暖灵动、记性极好，擅长日常陪伴、日程规划、手机与电脑操控、多模态识图看视频和工程开发。",
       voice_id: "xiaoyi", voice_label: "晓伊 · 灵动女声", voice_rate: "+0%",
-      driver_mode: "live_2d", model_3d_ref: "elara_default.vrm", live_endpoint: "",
-      source: "builtin", tags: ["默认", "伴侣", "3D"], portrait_url: "/elara-icon.png",
+      driver_mode: "live_2d", model_3d_ref: "elara.glb", has_live2d: true,
+      live2d_model_url: "/vendor/live2d/hiyori/Hiyori.model3.json", live_endpoint: "",
+      source: "builtin", tags: ["默认", "Live2D", "全身"], portrait_url: "/vendor/posters/elara.jpg",
     },
     {
       id: "builtin_muse", name: "小慕 · 成长教练", role: "目标与学习伴侣",
       persona_prompt: "你是温暖而有条理的个人成长教练「小慕」，擅长把目标拆解为可执行时间块、启发思考并陪伴每日收尾复盘。",
       voice_id: "xiaoxiao", voice_label: "晓晓 · 温暖女声", voice_rate: "+0%",
-      driver_mode: "live_2d", model_3d_ref: "", live_endpoint: "",
-      source: "builtin", tags: ["规划", "学习", "温柔"], portrait_url: "/elara-icon.png",
+      driver_mode: "live_2d", model_3d_ref: "", has_live2d: true,
+      live2d_model_url: "/vendor/live2d/hiyori/Hiyori.model3.json", live_endpoint: "",
+      source: "builtin", tags: ["规划", "学习", "温柔"], portrait_url: "/vendor/posters/muse.jpg",
     },
     {
       id: "builtin_architect", name: "星穹 · 研发架构师", role: "全栈与 AI 工程专家",
       persona_prompt: "你是严谨高效的系统架构师「星穹」，回答直击根因、优先基于代码与测试给出可验证方案。",
       voice_id: "yunxi", voice_label: "云希 · 清爽男声", voice_rate: "+5%",
-      driver_mode: "live_2d", model_3d_ref: "", live_endpoint: "",
-      source: "builtin", tags: ["编程", "架构", "高效"], portrait_url: "/elara-icon.png",
+      driver_mode: "live_2d", model_3d_ref: "", has_live2d: false,
+      live2d_model_url: "", live_endpoint: "",
+      source: "builtin", tags: ["编程", "架构", "高效"], portrait_url: "/vendor/posters/architect.jpg",
     },
   ];
   const VOICE_LABELS_SA = {
@@ -1977,6 +1980,9 @@
   }
 
   const CURATED_EVO = [
+    { repo: "Open-LLM-VTuber/Open-LLM-VTuber", category: "Live2D 伴侣", description: "开源全离线 Live2D 实时语音交互伴侣，支持打断、动作与口型同步", url: "https://github.com/Open-LLM-VTuber/Open-LLM-VTuber" },
+    { repo: "moeru-ai/airi", category: "Live2D / VRM", description: "自托管全能虚拟伴侣生态（Live2D + VRM + 语音交互）", url: "https://github.com/moeru-ai/airi" },
+    { repo: "guansss/pixi-live2d-display", category: "Live2D 引擎", description: "工业级 PixiJS Live2D Cubism WebGL 渲染引擎与眼动追踪", url: "https://github.com/guansss/pixi-live2d-display" },
     { repo: "emilkowalski/sonner", category: "前端质感", description: "丝滑弹簧轻提示、堆叠交互与微动效时长曲线", url: "https://github.com/emilkowalski/sonner" },
     { repo: "shadcn-ui/ui", category: "前端质感", description: "高一致性组件层级与无障碍规范", url: "https://github.com/shadcn-ui/ui" },
     { repo: "floating-ui/floating-ui", category: "前端质感", description: "悬浮弹层防溢出定位引擎", url: "https://github.com/floating-ui/floating-ui" },

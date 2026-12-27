@@ -232,9 +232,11 @@ async function main() {
         seen[v] = !document.getElementById("view-" + v).classList.contains("hidden");
       }
       document.querySelector('[data-nav="avatars"]').click();
-      await new Promise(r => setTimeout(r, 250));
+      await new Promise(r => setTimeout(r, 900));
       const avCards = document.querySelectorAll("#av-grid .av-card").length;
       const hasFullBodyStage = !!document.getElementById("av-stage-wrap");
+      const hasLive2dDropzone = !!document.getElementById("av-dz-l2d");
+      const live2dState = document.getElementById("av-stage-wrap")?.dataset?.live2dState || "";
       const hasCallStage = !!document.getElementById("call-stage");
       const hasCall3d = !!document.getElementById("call-3d-canvas");
       const hasVoiceCallBtn = !!document.getElementById("btn-chat-voice-call");
@@ -264,7 +266,7 @@ async function main() {
       await new Promise(r => setTimeout(r, 250));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
       return {
-        seen, evoCards, avCards, hasFullBodyStage, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, hasFullBodyStage, hasLive2dDropzone, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -275,7 +277,8 @@ async function main() {
     assert.deepEqual(navCheck.seen, { chat: true, companion: true, avatars: true, apihub: true, skydive: true, evolve: true, settings: true });
     assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.ok(navCheck.avCards >= 3, `Expected built-in Digital Humans, got ${navCheck.avCards}`);
-    assert.equal(navCheck.hasFullBodyStage, true, "Dual-mode full-body 3D / 9:16 avatar stage must exist");
+    assert.equal(navCheck.hasFullBodyStage, true, "Triple-mode full-body Live2D / 3D avatar stage must exist");
+    assert.equal(navCheck.hasLive2dDropzone, true, "Refined studio Live2D .zip upload dropzone must exist");
     assert.equal(navCheck.hasCallStage, true, "Fullscreen Live Voice/Video Call stage must exist");
     assert.equal(navCheck.hasCall3d, true, "Call stage 3D full-body canvas must exist");
     assert.equal(navCheck.hasCortexBtn, true, "ELARA Cortex global memory compress button must exist");

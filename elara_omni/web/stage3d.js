@@ -12,6 +12,7 @@
     var bytesPromise = null;
     var activeUrl = String(opts.modelUrl || stageWrap.dataset.elaraModel || "/static/elara.glb");
     stageWrap.dataset.elaraModel = activeUrl;
+    stageWrap.dataset.elaraDirectOrbit = "1";
     var backend = {
       readModel: function () {
         if (bytesPromise) return bytesPromise;
@@ -549,7 +550,8 @@
   );
 
   canvas.addEventListener("pointerdown", function (ev) {
-    if (ev.button !== 0 || !ev.shiftKey || !ev.isPrimary) return;
+    var allowDirectDrag = Boolean(wrap && wrap.dataset && wrap.dataset.elaraDirectOrbit === "1");
+    if (ev.button !== 0 || (!allowDirectDrag && !ev.shiftKey) || !ev.isPrimary) return;
     state.dragging = true;
     state.dragMoved = false;
     state.lastX = ev.clientX;

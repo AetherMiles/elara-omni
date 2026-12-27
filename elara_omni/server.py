@@ -10,7 +10,9 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -297,14 +299,28 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             # Static UI shell (accessible over LAN so mobile browser loads pairing cleanly).
             if path.startswith("/vendor/"):
-                vname = path[len("/vendor/") :]
-                if "/" not in vname and "\\" not in vname and ".." not in vname:
-                    vpath = WEB_DIR / "vendor" / vname
-                    if vpath.exists() and vpath.is_file():
-                        vct, _ = mimetypes.guess_type(str(vpath))
+                vrel = urllib.parse.unquote(path[len("/vendor/") :]).lstrip("/")
+                if vrel and ".." not in vrel and "\\" not in vrel:
+                    vroot = (WEB_DIR / "vendor").resolve()
+                    vpath = (vroot / vrel).resolve()
+                    if (
+                        str(vpath).startswith(str(vroot) + os.sep)
+                        and vpath.exists()
+                        and vpath.is_file()
+                    ):
+                        suf = vpath.suffix.lower()
+                        if suf == ".moc3":
+                            vct = "application/octet-stream"
+                        elif suf == ".json":
+                            vct = "application/json; charset=utf-8"
+                        elif suf in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                            vct = mimetypes.guess_type(str(vpath))[0] or "image/png"
+                        else:
+                            gct, _ = mimetypes.guess_type(str(vpath))
+                            vct = f"{gct or 'application/octet-stream'}; charset=utf-8"
                         self._send_bytes(
                             vpath.read_bytes(),
-                            f"{vct or 'application/octet-stream'}; charset=utf-8",
+                            vct,
                             extra_headers={"Cache-Control": "public, max-age=604800"},
                         )
                         return
@@ -320,6 +336,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/ui_popovers.js",
                 "/call_stage.js",
                 "/stage3d.js",
+                "/stage_live2d.js",
                 "/avatars_ui.js",
                 "/hive.js",
                 "/command.js",
@@ -676,6 +693,25 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     }
                 )
                 return
+
+            if path.startswith("/api/avatars/") and "/live2d/" in path:
+                parts = path.split("/", 4)
+                if len(parts) == 5:
+                    aid = parts[3]
+                    rel_l2d = urllib.parse.unquote(parts[4])
+                    raw_l2d, mime_l2d = engine.avatars.read_live2d_asset(aid, rel_l2d)
+                    if not raw_l2d:
+                        self._send_json({"error": "Live2D 资源不存在"}, status=404)
+                        return
+                    self._send_bytes(
+                        raw_l2d,
+                        mime_l2d,
+                        extra_headers={
+                            "Cache-Control": "private, max-age=600",
+                            "X-Content-Type-Options": "nosniff",
+                        },
+                    )
+                    return
 
             if path.startswith("/api/avatars/") and path.endswith("/model3d"):
                 aid = path.split("/")[3]
@@ -1120,7 +1156,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 return
 
             if path == "/api/avatars":
-                body_av = self._read_json(max_bytes=56_000_000)
+                body_av = self._read_json(max_bytes=90_000_000)
                 try:
                     av = engine.avatars.create_avatar(
                         name=str(body_av.get("name") or ""),
@@ -1132,6 +1168,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         live_endpoint=str(body_av.get("live_endpoint") or ""),
                         portrait_b64=str(body_av.get("portrait_b64") or ""),
                         model_3d_b64=str(body_av.get("model_3d_b64") or ""),
+                        live2d_zip_b64=str(body_av.get("live2d_zip_b64") or ""),
                         tags=list(body_av.get("tags") or [])
                         if isinstance(body_av.get("tags"), list)
                         else [],
@@ -2187,6 +2224,88 @@ _STT_LOCK = threading.Lock()
 _STT_MODEL: Any = None
 
 
+def _find_ffmpeg_bin() -> str:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for pat in (
+        Path.home() / "AppData/Local/Microsoft/WinGet/Packages",
+        Path("C:/ffmpeg/bin"),
+    ):
+        if pat.is_dir():
+            for cand in pat.rglob("ffmpeg.exe"):
+                return str(cand)
+    return ""
+
+
+def _decode_audio_to_f32_16k(raw: bytes, tmp_path: Path) -> Any:
+    """Decode WAV/WebM/Opus/MP3/M4A into 16kHz mono float32 numpy array (bypasses PyAV 19 bug)."""
+    import io
+    import wave
+
+    import numpy as np
+
+    # Fast path 1: standard uncompressed PCM WAV decoded in pure Python (~1 ms)
+    if len(raw) >= 44 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
+        try:
+            with wave.open(io.BytesIO(raw), "rb") as wf:
+                if wf.getcomptype() == "NONE" and wf.getsampwidth() == 2:
+                    nch = max(1, wf.getnchannels())
+                    sr = max(1, wf.getframerate())
+                    frames = wf.readframes(wf.getnframes())
+                    arr = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+                    if nch > 1:
+                        arr = arr.reshape(-1, nch).mean(axis=1)
+                    if sr != 16000 and arr.size > 1:
+                        new_len = max(1, int(round(arr.size * 16000.0 / sr)))
+                        x_old = np.linspace(0.0, 1.0, arr.size, dtype=np.float32)
+                        x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
+                        arr = np.interp(x_new, x_old, arr).astype(np.float32)
+                    if arr.size >= 800:
+                        return arr
+        except Exception:  # noqa: BLE001
+            pass
+
+    # Universal path 2: FFmpeg -> 16kHz mono f32le PCM pipe (handles WebM/Opus/M4A/MP3/OGG)
+    ff = _find_ffmpeg_bin()
+    if ff:
+        proc = subprocess.run(  # noqa: S603
+            [
+                ff,
+                "-nostdin",
+                "-v",
+                "error",
+                "-i",
+                str(tmp_path),
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                "-f",
+                "f32le",
+                "pipe:1",
+            ],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        if proc.returncode == 0 and len(proc.stdout) >= 1600:
+            return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+    # Fallback path 3: PyAV without deprecated metadata_errors kwarg
+    import av
+
+    with av.open(str(tmp_path), mode="r") as container:
+        resampler = av.audio.resampler.AudioResampler(format="fltp", layout="mono", rate=16000)
+        chunks: list[Any] = []
+        for frame in container.decode(audio=0):
+            for out_f in resampler.resample(frame):
+                chunks.append(out_f.to_ndarray().reshape(-1))
+        if chunks:
+            return np.concatenate(chunks).astype(np.float32)
+    raise RuntimeError("音频格式无法解码，请检查麦克风录音格式")
+
+
 def _transcribe_audio_offline(audio_b64: str, ext: str = "wav") -> tuple[bool, str]:
     """Transcribe voice recording offline via cached faster-whisper (+ cloud fallback)."""
     import base64
@@ -2204,10 +2323,11 @@ def _transcribe_audio_offline(audio_b64: str, ext: str = "wav") -> tuple[bool, s
         tmp_path = Path(tf.name)
 
     try:
-        # Tier 1: Local cached faster-whisper (local_files_only -> 0.8s offline, zero hang)
+        # Tier 1: Local cached faster-whisper with PyAV-free 16kHz float32 decode (~0.8s offline!)
         try:
             from faster_whisper import WhisperModel
 
+            audio_np = _decode_audio_to_f32_16k(raw, tmp_path)
             global _STT_MODEL
             with _STT_LOCK:
                 if _STT_MODEL is None:
@@ -2218,8 +2338,21 @@ def _transcribe_audio_offline(audio_b64: str, ext: str = "wav") -> tuple[bool, s
                     except Exception:  # noqa: BLE001
                         _STT_MODEL = WhisperModel("base", device="cpu", compute_type="int8")
                 model = _STT_MODEL
-            segs, _ = model.transcribe(str(tmp_path), language="zh", vad_filter=True)
+            segs, _ = model.transcribe(
+                audio_np,
+                language="zh",
+                vad_filter=True,
+                initial_prompt="以下是普通话简体中文语音指令，如打开软件、艾拉拉、切歌、查询。",
+            )
             text = "".join(s.text for s in segs).strip()
+            if not text:
+                segs2, _ = model.transcribe(
+                    audio_np,
+                    language="zh",
+                    vad_filter=False,
+                    initial_prompt="以下是普通话简体中文语音指令。",
+                )
+                text = "".join(s.text for s in segs2).strip()
             if text:
                 return True, text
             return False, "未识别到清晰语音，请靠近麦克风重试"

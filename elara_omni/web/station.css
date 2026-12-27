@@ -35,7 +35,7 @@ body[data-theme="midnight"] .st-sky {
   display:flex;align-items:center;padding:8px 10px 8px 14px;gap:10px;border-radius:18px;
   background:var(--glass-card);border:1px solid var(--rule-hair);
   box-shadow:0 6px 20px -10px rgba(24, 39, 75, 0.14);
-  width:min(68%,620px);transition:border-color 160ms, box-shadow 160ms;
+  width:100%;max-width:780px;transition:border-color 160ms, box-shadow 160ms;
 }
 .st-brief:focus-within {border-color:rgba(76, 99, 182, 0.45);box-shadow:0 8px 24px -10px rgba(76, 99, 182, 0.24)}
 .st-brief textarea {

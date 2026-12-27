@@ -61,6 +61,21 @@ CURATED_REPOS: list[dict[str, str]] = [
         "summary": "隔离工作区执行、沙箱边界与人工确认合并补丁工作流",
     },
     {
+        "repo": "Open-LLM-VTuber/Open-LLM-VTuber",
+        "category": "Live2D 伴侣",
+        "summary": "开源全离线 Live2D 实时语音交互伴侣，支持打断、表情动作与音频口型同步",
+    },
+    {
+        "repo": "moeru-ai/airi",
+        "category": "Live2D / VRM",
+        "summary": "自托管全能虚拟伴侣生态（Live2D + VRM + 语音 + 跨端桌面伴侣）",
+    },
+    {
+        "repo": "guansss/pixi-live2d-display",
+        "category": "Live2D 引擎",
+        "summary": "工业级 PixiJS Live2D Cubism WebGL 渲染引擎、眼动追踪与触摸命中系统",
+    },
+    {
         "repo": "pipecat-ai/pipecat",
         "category": "实时语音",
         "summary": "全双工流式语音管线、即时打断（barge-in）与低延迟播报",
