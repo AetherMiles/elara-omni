@@ -205,7 +205,7 @@ async function main() {
     assert.equal(hiveCheck.hasCleanup, true);
     assert.ok(hiveCheck.presets >= 1, "Expected at least 1 quick project preset");
 
-    // 3) Navigate to Agent Center -> Capability Lab & switch coding suites
+    // 3) Navigate to Agent Center -> Capability Lab, WorkBuddy & Qoder multi-mode auth sheet
     const labCheck = await client.eval(`(async () => {
       document.querySelector('[data-nav="agents"]').click();
       await new Promise(r => setTimeout(r, 550));
@@ -216,11 +216,29 @@ async function main() {
       await new Promise(r => setTimeout(r, 150));
       const meta = document.getElementById("lab-meta").textContent;
       const hasCompare = !!document.getElementById("lab-compare");
-      return { opts, meta, hasCompare };
+      const primaryTxt = document.getElementById("primary-agents-card")?.textContent || "";
+      const hasWorkBuddy = primaryTxt.includes("WorkBuddy");
+      const hasQoder = primaryTxt.includes("Qoder");
+      // Open Qoder config sheet and verify Region + PAT + ACP transport controls render cleanly
+      const qoderRow = [...document.querySelectorAll("#primary-agents-card .group-row")].find((r) => r.textContent.includes("Qoder"));
+      qoderRow?.querySelector('[data-act="auth"]')?.click();
+      await new Promise(r => setTimeout(r, 180));
+      const authOpen = !document.getElementById("agent-auth-sheet").classList.contains("hidden");
+      const hasPatRow = !document.getElementById("auth-opt-pat").classList.contains("hidden");
+      const hasRegionBar = !document.getElementById("auth-region-wrap").classList.contains("hidden");
+      const hasAcpBar = !document.getElementById("auth-transport-wrap").classList.contains("hidden");
+      document.getElementById("btn-auth-sheet-close")?.click();
+      return { opts, meta, hasCompare, hasWorkBuddy, hasQoder, authOpen, hasPatRow, hasRegionBar, hasAcpBar };
     })()`);
-    console.log("[3/5] Capability Lab:", JSON.stringify(labCheck));
+    console.log("[3/5] Capability Lab & Agents:", JSON.stringify(labCheck));
     assert.ok(labCheck.opts.includes("bugfix-v1") && labCheck.opts.includes("addtests-v1"));
     assert.equal(labCheck.hasCompare, true);
+    assert.equal(labCheck.hasWorkBuddy, true, "WorkBuddy must appear in Agent Center");
+    assert.equal(labCheck.hasQoder, true, "Qoder must appear in Agent Center");
+    assert.equal(labCheck.authOpen, true, "Qoder auth sheet must open");
+    assert.equal(labCheck.hasPatRow, true, "Qoder PAT option must be visible");
+    assert.equal(labCheck.hasRegionBar, true, "Qoder region toggle must be visible");
+    assert.equal(labCheck.hasAcpBar, true, "ACP vs CLI transport toggle must be visible");
     assert.ok(labCheck.meta.includes("Bug 修复"), `Unexpected lab meta: ${labCheck.meta}`);
 
     // 4) Switch across Chat, Companion Planner (NLP live test!), Avatars Hub, API Hub, Skydive, Self-Evolve, Settings

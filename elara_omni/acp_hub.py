@@ -1,8 +1,10 @@
-"""DSH-Go-Inspired Multi-Agent ACP Hub, 1-Click Installer, Hive Coordinator & Idle Governor.
+"""DSH-Go-Inspired Multi-Agent ACP Hub, 1-Click Installer, Credential Store & Stdio ACP Runner.
 
 Manages built-in ELARA Omni plus external Coding / ACP CLI Agents:
-- ELARA Omni (built-in general + visual CUA + self-evolving)
+- ELARA Omni (built-in general + visual CUA + MCP tools + self-evolving)
 - DSH (DeepSeek Harness: `@deepseek-ai/dsh`)
+- WorkBuddy (Tencent CodeBuddy / WorkBuddy CLI: `@tencent-ai/codebuddy-code`)
+- Qoder (Alibaba Qoder CLI: `@qoder-ai/qodercli` / `qoder` / `qodercn`)
 - Claude Agent (`@anthropic-ai/claude-code`)
 - Codex (`@openai/codex`)
 - OpenCode (`opencode-ai`, native ACP)
@@ -10,8 +12,11 @@ Manages built-in ELARA Omni plus external Coding / ACP CLI Agents:
 - Qwen Code (`@qwen-code/qwen-code`)
 - Custom ACP CLI Agents (`data/custom_agents.json`)
 
-Every external Agent automatically inherits the unified Model Channel API Key & Proxy
-("Key 只填一次，能用它的 Agent 共用").
+Every external Agent supports:
+1. Official Account Login (browser OAuth / WeChat / Tencent / Qoder SSO via host terminal)
+2. Official PAT / Dedicated API Key (`data/agent_credentials.json`, never logged or exposed)
+3. Unified Model Channel API Key & Proxy injection ("Key 只填一次，能用它的 Agent 共用")
+4. Selectable Transport: CLI Headless Print Mode (default) or Standard ACP JSON-RPC 2.0 over stdio
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import queue
 import shutil
 import subprocess
 import threading
@@ -33,6 +39,7 @@ from elara_omni import VERSION
 from elara_omni.config import DATA_DIR, ModelChannel, detect_windows_proxy
 
 CUSTOM_AGENTS_FILE = DATA_DIR / "custom_agents.json"
+AGENT_CREDENTIALS_FILE = DATA_DIR / "agent_credentials.json"
 _VERSION_CACHE_LOCK = threading.Lock()
 _VERSION_CACHE: dict[str, tuple[float, int, str]] = {}
 _VERSION_CACHE_TTL_S = 120.0
@@ -46,7 +53,111 @@ def invalidate_version_cache(bin_path: str = "") -> None:
             _VERSION_CACHE.clear()
 
 
-_AGENT_AUTH_META: dict[str, dict[str, str]] = {
+class AgentCredentialStore:
+    """Per-agent PAT / official token, region & transport settings under git-ignored `data/`."""
+
+    def __init__(self, path: Path = AGENT_CREDENTIALS_FILE) -> None:
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+
+    def _load(self) -> dict[str, dict[str, Any]]:
+        if not self.path.exists():
+            return {}
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)}
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _save(self, data: dict[str, dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def get(self, agent_id: str) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._load().get(agent_id) or {})
+
+    def public_get(self, agent_id: str) -> dict[str, Any]:
+        rec = self.get(agent_id)
+        tok = str(rec.get("pat_token") or "").strip()
+        default_region = "internal" if agent_id == "workbuddy" else "global"
+        region = str(rec.get("region") or default_region).strip() or default_region
+        transport = str(rec.get("transport") or "cli").strip()
+        if transport not in ("cli", "acp"):
+            transport = "cli"
+        return {
+            "has_pat": bool(tok),
+            "pat_masked": (
+                f"{tok[:4]}...{tok[-4:]}" if len(tok) > 10 else ("••••" if tok else "")
+            ),
+            "region": region,
+            "transport": transport,
+        }
+
+    def upsert(
+        self,
+        agent_id: str,
+        *,
+        pat_token: str | None = None,
+        clear_pat: bool = False,
+        region: str | None = None,
+        transport: str | None = None,
+    ) -> dict[str, Any]:
+        aid = agent_id.strip()
+        if not aid:
+            raise ValueError("缺少 agent_id")
+        with self._lock:
+            data = self._load()
+            rec = dict(data.get(aid) or {})
+            if clear_pat:
+                rec["pat_token"] = ""
+            elif pat_token is not None and pat_token.strip():
+                rec["pat_token"] = pat_token.strip()
+            if region is not None:
+                reg = region.strip().lower()
+                if reg in ("global", "cn", "internal", "external"):
+                    rec["region"] = reg
+            if transport is not None:
+                tr = transport.strip().lower()
+                if tr in ("cli", "acp"):
+                    rec["transport"] = tr
+            data[aid] = rec
+            self._save(data)
+        return self.public_get(aid)
+
+    def env_vars_for(self, agent_id: str) -> dict[str, str]:
+        """Return subprocess environment variables for the given agent (never logged)."""
+        rec = self.get(agent_id)
+        tok = str(rec.get("pat_token") or "").strip()
+        region = str(rec.get("region") or "").strip().lower()
+        env: dict[str, str] = {}
+        if agent_id == "qoder":
+            if tok:
+                env["QODER_PERSONAL_ACCESS_TOKEN"] = tok
+                if region == "cn":
+                    env["QODERCN_PERSONAL_ACCESS_TOKEN"] = tok
+        elif agent_id == "workbuddy":
+            if tok:
+                env["CODEBUDDY_API_KEY"] = tok
+            if region == "internal" or (not region):
+                env["CODEBUDDY_INTERNET_ENVIRONMENT"] = "internal"
+        elif agent_id == "claude" and tok:
+            env["ANTHROPIC_API_KEY"] = tok
+        elif agent_id == "codex" and tok:
+            env["OPENAI_API_KEY"] = tok
+        elif agent_id == "gemini" and tok:
+            env["GEMINI_API_KEY"] = tok
+        elif agent_id == "qwen" and tok:
+            env["DASHSCOPE_API_KEY"] = tok
+        return env
+
+
+_AGENT_AUTH_META: dict[str, dict[str, Any]] = {
     "elara": {
         "account_label": "用 DeepSeek 官方账号登录",
         "account_sub": "免 API Key 直连官方平台，优先消耗赠金",
@@ -54,6 +165,10 @@ _AGENT_AUTH_META: dict[str, dict[str, str]] = {
         "default_url": "https://api.deepseek.com/v1",
         "default_model": "deepseek-flash",
         "login_cmd": "",
+        "pat_label": "",
+        "pat_placeholder": "",
+        "pat_hint": "",
+        "regions": [],
     },
     "dsh": {
         "account_label": "用 DeepSeek 官方账号登录",
@@ -62,6 +177,40 @@ _AGENT_AUTH_META: dict[str, dict[str, str]] = {
         "default_url": "https://api.deepseek.com/v1",
         "default_model": "deepseek-flash",
         "login_cmd": "dsh",
+        "pat_label": "",
+        "pat_placeholder": "",
+        "pat_hint": "",
+        "regions": [],
+    },
+    "workbuddy": {
+        "account_label": "用 WorkBuddy / 腾讯官方账号登录",
+        "account_sub": "支持国内版微信 / 腾讯云 / 企业 SSO，或国际版 Google / GitHub 浏览器登录",
+        "key_kind": "openai_compat",
+        "default_url": "https://api.hunyuan.cloud.tencent.com/v1",
+        "default_model": "hunyuan-turbos-latest",
+        "login_cmd": "codebuddy",
+        "pat_label": "WorkBuddy / CodeBuddy 官方 API Key（CODEBUDDY_API_KEY）",
+        "pat_placeholder": "粘贴 CODEBUDDY_API_KEY（无需浏览器即可直连）",
+        "pat_hint": "可直接使用腾讯 WorkBuddy/CodeBuddy 控制台 Key，支持国内版与国际版环境切换。",
+        "regions": [
+            {"value": "internal", "label": "国内版（微信 / 腾讯云）"},
+            {"value": "global", "label": "国际版（Google / GitHub）"},
+        ],
+    },
+    "qoder": {
+        "account_label": "用 Qoder 官方账号登录",
+        "account_sub": "打开浏览器 SSO 授权（支持 Qoder 国际版与 Qoder CN 中国区）",
+        "key_kind": "openai_compat",
+        "default_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "default_model": "qwen3-coder-plus",
+        "login_cmd": "qodercli login",
+        "pat_label": "Qoder 个人访问令牌 PAT（QODER_PERSONAL_ACCESS_TOKEN）",
+        "pat_placeholder": "粘贴 Qoder 控制台 Integrations 生成的 PAT",
+        "pat_hint": "适合无浏览器或手机远程触发；国际版与 Qoder CN 中国区可随时切换。",
+        "regions": [
+            {"value": "global", "label": "国际版（qoder.com）"},
+            {"value": "cn", "label": "中国区（Qoder CN）"},
+        ],
     },
     "claude": {
         "account_label": "用 Claude 账号登录",
@@ -70,6 +219,10 @@ _AGENT_AUTH_META: dict[str, dict[str, str]] = {
         "default_url": "https://api.anthropic.com",
         "default_model": "claude-sonnet-4-20250514",
         "login_cmd": "claude",
+        "pat_label": "",
+        "pat_placeholder": "",
+        "pat_hint": "",
+        "regions": [],
     },
     "codex": {
         "account_label": "用 ChatGPT 账号登录",
@@ -78,6 +231,10 @@ _AGENT_AUTH_META: dict[str, dict[str, str]] = {
         "default_url": "https://api.openai.com/v1",
         "default_model": "gpt-4o",
         "login_cmd": "codex login",
+        "pat_label": "",
+        "pat_placeholder": "",
+        "pat_hint": "",
+        "regions": [],
     },
     "gemini": {
         "account_label": "用 Google 账号登录",
@@ -86,6 +243,10 @@ _AGENT_AUTH_META: dict[str, dict[str, str]] = {
         "default_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "default_model": "gemini-2.5-pro",
         "login_cmd": "gemini",
+        "pat_label": "",
+        "pat_placeholder": "",
+        "pat_hint": "",
+        "regions": [],
     },
     "opencode": {
         "account_label": "配置 OpenCode 账号",
@@ -94,6 +255,10 @@ _AGENT_AUTH_META: dict[str, dict[str, str]] = {
         "default_url": "https://api.deepseek.com/v1",
         "default_model": "deepseek-chat",
         "login_cmd": "opencode auth login",
+        "pat_label": "",
+        "pat_placeholder": "",
+        "pat_hint": "",
+        "regions": [],
     },
     "qwen": {
         "account_label": "用通义千问账号登录",
@@ -102,6 +267,10 @@ _AGENT_AUTH_META: dict[str, dict[str, str]] = {
         "default_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "default_model": "qwen3-coder-plus",
         "login_cmd": "qwen",
+        "pat_label": "",
+        "pat_placeholder": "",
+        "pat_hint": "",
+        "regions": [],
     },
 }
 
@@ -111,6 +280,12 @@ def _file_nonempty(p: Path) -> bool:
         return p.is_file() and p.stat().st_size > 2
     except OSError:
         return False
+
+
+def _dir_has_any_file(d: Path, names: tuple[str, ...]) -> bool:
+    if not d.is_dir():
+        return False
+    return any(_file_nonempty(d / name) for name in names)
 
 
 def _json_has_key(p: Path, keys: tuple[str, ...]) -> bool:
@@ -129,9 +304,11 @@ def probe_agent_auth(
     channels: list[ModelChannel] | None = None,
     deepseek_signed_in: bool = False,
     billing_route: str = "",
+    creds: AgentCredentialStore | None = None,
 ) -> dict[str, Any]:
     """Read-only check whether an agent has usable credentials (never returns secret values)."""
     home = Path.home()
+    local_app = Path(os.environ.get("LOCALAPPDATA", "")) if os.environ.get("LOCALAPPDATA") else None
     meta = _AGENT_AUTH_META.get(
         agent_id,
         {
@@ -141,9 +318,19 @@ def probe_agent_auth(
             "default_url": "https://api.openai.com/v1",
             "default_model": "gpt-4o",
             "login_cmd": agent_id,
+            "pat_label": "",
+            "pat_placeholder": "",
+            "pat_hint": "",
+            "regions": [],
         },
     )
     chs = channels or []
+    cred_pub = creds.public_get(agent_id) if creds is not None else {
+        "has_pat": False,
+        "pat_masked": "",
+        "region": "internal" if agent_id == "workbuddy" else "global",
+        "transport": "cli",
+    }
 
     def has_ch_key(predicate: Callable[[ModelChannel], bool]) -> bool:
         return any(bool(c.api_key.strip()) and predicate(c) for c in chs)
@@ -170,6 +357,71 @@ def probe_agent_auth(
             or _file_nonempty(home / ".dsh" / ".credentials.yaml")
         ):
             authenticated, method, label = True, "api_key", "已配置 DSH 凭据"
+    elif agent_id == "workbuddy":
+        if cred_pub["has_pat"] or bool(os.environ.get("CODEBUDDY_API_KEY", "").strip()):
+            reg_txt = "国内版" if cred_pub["region"] == "internal" else "国际版"
+            authenticated, method, label = True, "pat", f"已配官方 API Key（{reg_txt}）"
+        elif (
+            _dir_has_any_file(
+                home / ".codebuddy",
+                ("auth.json", "credentials.json", "session.json", "models.json", "config.json"),
+            )
+            or _dir_has_any_file(
+                home / ".workbuddy",
+                ("auth.json", "credentials.json", "session.json", "models.json", "config.json"),
+            )
+            or (
+                local_app is not None
+                and _dir_has_any_file(
+                    local_app / "CodeBuddyExtension",
+                    ("auth.json", "credentials.json", "session.json", "token.json"),
+                )
+            )
+        ):
+            authenticated, method, label = True, "local_cli", "已登录 WorkBuddy 官方账号"
+        elif has_ch_key(
+            lambda c: c.id == "agent_workbuddy" or "hunyuan" in (c.base_url + c.model).lower()
+        ):
+            authenticated, method, label = True, "api_key", "已配自定义模型渠道"
+    elif agent_id == "qoder":
+        if (
+            cred_pub["has_pat"]
+            or bool(os.environ.get("QODER_PERSONAL_ACCESS_TOKEN", "").strip())
+            or bool(os.environ.get("QODERCN_PERSONAL_ACCESS_TOKEN", "").strip())
+        ):
+            reg_txt = "中国区 CN" if cred_pub["region"] == "cn" else "国际版"
+            authenticated, method, label = True, "pat", f"已配 Qoder PAT 令牌（{reg_txt}）"
+        elif (
+            _dir_has_any_file(
+                home / ".qoder",
+                (
+                    "auth.json",
+                    "credentials.json",
+                    ".credentials.json",
+                    "token.json",
+                    "session.json",
+                    "user.json",
+                ),
+            )
+            or _dir_has_any_file(
+                home / ".qodercn",
+                (
+                    "auth.json",
+                    "credentials.json",
+                    ".credentials.json",
+                    "token.json",
+                    "session.json",
+                    "user.json",
+                ),
+            )
+            or _json_has_key(
+                home / ".qoder" / "settings.json",
+                ("accessToken", "token", "refreshToken", "user", "account"),
+            )
+        ):
+            authenticated, method, label = True, "local_cli", "已登录 Qoder 官方账号"
+        elif has_ch_key(lambda c: c.id == "agent_qoder"):
+            authenticated, method, label = True, "api_key", "已配自定义渠道 Key"
     elif agent_id == "claude":
         if has_ch_key(lambda c: c.kind == "anthropic" or "anthropic" in c.base_url.lower()) or bool(
             os.environ.get("ANTHROPIC_API_KEY", "").strip()
@@ -213,6 +465,7 @@ def probe_agent_auth(
         "authenticated": authenticated,
         "method": method,
         "label": label,
+        "credentials": cred_pub,
         **meta,
     }
 
@@ -228,6 +481,11 @@ class AgentDescriptor:
     supports_acp: bool = True
     builtin: bool = False
     exec_template: list[str] | None = None
+    binary_aliases: tuple[str, ...] = ()
+    transport: str = "cli_headless"  # "builtin_react_mcp" | "cli_headless" | "cli_headless+acp"
+    transport_label: str = "CLI 无头子进程"
+    acp_args: tuple[str, ...] = ()
+    install_hint: str = ""
 
 
 BUILTIN_AGENTS: list[AgentDescriptor] = [
@@ -240,6 +498,8 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         subtitle="自带全能大脑 · 视觉控电脑 · 联网搜索 · 技能进化",
         supports_acp=True,
         builtin=True,
+        transport="builtin_react_mcp",
+        transport_label="内置 ReAct + MCP 工具",
     ),
     AgentDescriptor(
         id="dsh",
@@ -250,6 +510,41 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         subtitle="DeepSeek Harness 开源插件化引擎",
         supports_acp=True,
         exec_template=["dsh", "--profile", "headless", "{prompt}"],
+        transport="cli_headless",
+        transport_label="CLI 无头 · 官方 OAuth + 桥接",
+    ),
+    AgentDescriptor(
+        id="workbuddy",
+        name="WorkBuddy",
+        group="primary",
+        binary="codebuddy",
+        binary_aliases=("codebuddy-code", "cbc", "workbuddy"),
+        npm_package="@tencent-ai/codebuddy-code",
+        subtitle="腾讯 WorkBuddy / CodeBuddy CLI（官方账号 · API Key · ACP/MCP）",
+        supports_acp=True,
+        exec_template=["codebuddy", "-p", "{prompt}"],
+        transport="cli_headless+acp",
+        transport_label="CLI 无头 · 支持 ACP & MCP",
+        acp_args=("--acp",),
+        install_hint=(
+            "npm i -g @tencent-ai/codebuddy-code 或 "
+            "irm https://copilot.tencent.com/cli/install.ps1 | iex"
+        ),
+    ),
+    AgentDescriptor(
+        id="qoder",
+        name="Qoder",
+        group="primary",
+        binary="qodercli",
+        binary_aliases=("qoder", "qodercn"),
+        npm_package="@qoder-ai/qodercli",
+        subtitle="阿里 Qoder CLI（官方账号 · PAT 令牌 · ACP/MCP）",
+        supports_acp=True,
+        exec_template=["qodercli", "-p", "{prompt}", "--output-format", "text"],
+        transport="cli_headless+acp",
+        transport_label="CLI 无头 · 支持 ACP & MCP",
+        acp_args=("--acp",),
+        install_hint="npm i -g @qoder-ai/qodercli 或 irm https://qoder.com/install.ps1 | iex",
     ),
     AgentDescriptor(
         id="claude",
@@ -260,6 +555,8 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         subtitle="Anthropic 官方 Claude Code CLI",
         supports_acp=True,
         exec_template=["claude", "-p", "{prompt}"],
+        transport="cli_headless",
+        transport_label="CLI 无头 · OAuth / API Key",
     ),
     AgentDescriptor(
         id="codex",
@@ -270,6 +567,8 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         subtitle="OpenAI 官方 Codex 编程与系统 Agent",
         supports_acp=True,
         exec_template=["codex", "exec", "{prompt}"],
+        transport="cli_headless",
+        transport_label="CLI 无头 · OAuth / API Key",
     ),
     AgentDescriptor(
         id="opencode",
@@ -280,6 +579,9 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         subtitle="开源多模型终端 Coding Agent（原生 ACP）",
         supports_acp=True,
         exec_template=["opencode", "run", "{prompt}"],
+        transport="cli_headless+acp",
+        transport_label="CLI 无头 · 支持 ACP & MCP",
+        acp_args=("acp",),
     ),
     AgentDescriptor(
         id="gemini",
@@ -290,6 +592,8 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         subtitle="Google Gemini 开源命令行 Agent",
         supports_acp=True,
         exec_template=["gemini", "-p", "{prompt}"],
+        transport="cli_headless",
+        transport_label="CLI 无头 · Google OAuth / Key",
     ),
     AgentDescriptor(
         id="qwen",
@@ -300,6 +604,8 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         subtitle="通义千问开源代码 Agent",
         supports_acp=True,
         exec_template=["qwen", "-p", "{prompt}"],
+        transport="cli_headless",
+        transport_label="CLI 无头 · 通义 OAuth / Key",
     ),
 ]
 
@@ -310,12 +616,30 @@ def _find_binary(name: str) -> str:
     hit = shutil.which(name) or shutil.which(f"{name}.cmd") or shutil.which(f"{name}.exe")
     if hit:
         return hit
-    # Check standard Windows npm global prefix even if current process PATH hasn't reloaded yet
-    npm_dir = Path(os.environ.get("APPDATA", "")) / "npm"
-    for ext in (".cmd", ".exe", ""):
-        cand = npm_dir / f"{name}{ext}"
-        if cand.exists():
-            return str(cand)
+    home = Path.home()
+    local_app = Path(os.environ.get("LOCALAPPDATA", "")) if os.environ.get("LOCALAPPDATA") else None
+    search_dirs: list[Path] = [
+        Path(os.environ.get("APPDATA", "")) / "npm",
+        home / ".local" / "bin",
+        home / ".qoder" / "bin",
+        home / ".codebuddy" / "bin",
+    ]
+    if local_app is not None:
+        search_dirs.extend(
+            [
+                local_app / "Programs" / "qoder",
+                local_app / "qoder",
+                local_app / "CodeBuddy",
+                local_app / "WorkBuddy" / "resources" / "cli",
+            ]
+        )
+    for directory in search_dirs:
+        if not directory.exists():
+            continue
+        for ext in (".cmd", ".exe", ""):
+            cand = directory / f"{name}{ext}"
+            if cand.is_file():
+                return str(cand)
     node_dir = Path(r"C:\Program Files\nodejs")
     if name in ("node", "npm", "npx"):
         cand = node_dir / (f"{name}.exe" if name == "node" else f"{name}.cmd")
@@ -324,12 +648,30 @@ def _find_binary(name: str) -> str:
     return ""
 
 
+def _find_binary_for_desc(desc: Any, *, region: str = "") -> str:
+    if getattr(desc, "builtin", False):
+        return "builtin"
+    aliases = tuple(getattr(desc, "binary_aliases", ()) or ())
+    names = [str(desc.binary), *aliases]
+    if getattr(desc, "id", "") == "qoder" and region == "cn" and "qodercn" in names:
+        names = ["qodercn", *[n for n in names if n != "qodercn"]]
+    for nm in names:
+        found = _find_binary(nm)
+        if found:
+            return found
+    return ""
+
+
 def _build_cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Build subprocess env with freshly-installed Node.js & npm global bin always in PATH."""
+    """Build subprocess env with freshly-installed Node.js, npm & native CLI bins in PATH."""
     env = os.environ.copy()
+    home = Path.home()
     prefix_dirs = [
         r"C:\Program Files\nodejs",
         str(Path(os.environ.get("APPDATA", "")) / "npm"),
+        str(home / ".local" / "bin"),
+        str(home / ".qoder" / "bin"),
+        str(home / ".codebuddy" / "bin"),
     ]
     cur_path = env.get("PATH", "")
     missing = [
@@ -389,11 +731,237 @@ def _read_version(bin_path: str, *, force: bool = False) -> str:
     return ver
 
 
-class AcpAgentHub:
-    """Unified Multi-Agent Hub, Custom ACP Registry, 1-Click Installer & Run Governor."""
+def _extract_acp_update_text(params: dict[str, Any]) -> str:
+    """Extract incremental assistant text from standard ACP `session/update` notifications."""
+    upd = params.get("update")
+    if isinstance(upd, dict):
+        kind = str(upd.get("sessionUpdate") or upd.get("type") or "")
+        if kind and "thought" in kind.lower():
+            return ""
+        content = upd.get("content")
+        if isinstance(content, dict) and content.get("type") == "text":
+            return str(content.get("text") or "")
+        if isinstance(content, list):
+            parts = [
+                str(b.get("text") or "")
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+            return "".join(parts)
+        if isinstance(upd.get("text"), str):
+            return str(upd["text"])
+        if isinstance(upd.get("delta"), str):
+            return str(upd["delta"])
+    if isinstance(params.get("delta"), str):
+        return str(params["delta"])
+    if isinstance(params.get("text"), str):
+        return str(params["text"])
+    return ""
 
-    def __init__(self) -> None:
+
+def _extract_acp_result_text(result: Any) -> str:
+    if isinstance(result, str):
+        return result
+    if not isinstance(result, dict):
+        return ""
+    for key in ("text", "output", "response", "message"):
+        val = result.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    content = result.get("content")
+    if isinstance(content, list):
+        parts = [
+            str(b.get("text") or "")
+            for b in content
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        return "".join(parts)
+    return ""
+
+
+def run_acp_stdio_command(
+    cmd: list[str],
+    prompt: str,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    on_chunk: Callable[[str], None],
+    abort_event: threading.Event,
+    handshake_timeout_s: float = 12.0,
+    prompt_timeout_s: float = 240.0,
+) -> tuple[bool, str, bool]:
+    """Run one turn over standard ACP (Agent Client Protocol) JSON-RPC 2.0 stdio.
+
+    Returns `(ok, text, handshake_ok)`:
+    - If `handshake_ok` is False, caller may cleanly fall back to CLI headless mode.
+    """
+    proc = subprocess.Popen(  # noqa: S603
+        cmd,
+        cwd=str(cwd if cwd.exists() else Path.home()),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    lines_q: queue.Queue[str | None] = queue.Queue()
+
+    def _reader() -> None:
+        try:
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                lines_q.put(_decode_output(raw))
+        finally:
+            lines_q.put(None)
+
+    reader_t = threading.Thread(target=_reader, daemon=True)
+    reader_t.start()
+
+    def _send(msg: dict[str, Any]) -> None:
+        assert proc.stdin is not None
+        payload = (json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8")
+        proc.stdin.write(payload)
+        proc.stdin.flush()
+
+    collected: list[str] = []
+    handshake_ok = False
+    session_id = ""
+
+    def _wait_response(target_id: int, timeout_s: float) -> tuple[bool, Any, str]:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if abort_event.is_set():
+                return False, None, "⏹ 已中止 ACP 会话。"
+            rem = min(0.25, max(0.05, deadline - time.monotonic()))
+            try:
+                line = lines_q.get(timeout=rem)
+            except queue.Empty:
+                if proc.poll() is not None:
+                    return False, None, f"ACP 进程提前退出 (code={proc.returncode})"
+                continue
+            if line is None:
+                return False, None, "ACP 标准输出已关闭"
+            txt = line.strip()
+            if not txt.startswith("{"):
+                continue
+            try:
+                obj = json.loads(txt)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("method") == "session/update":
+                delta = _extract_acp_update_text(obj.get("params") or {})
+                if delta:
+                    collected.append(delta)
+                    on_chunk(delta)
+                continue
+            if obj.get("id") == target_id:
+                if "error" in obj and obj["error"]:
+                    err_obj = obj["error"]
+                    msg = (
+                        str(err_obj.get("message") or err_obj)
+                        if isinstance(err_obj, dict)
+                        else str(err_obj)
+                    )
+                    return False, None, f"ACP 错误：{msg}"
+                return True, obj.get("result"), ""
+        return False, None, "ACP 响应超时"
+
+    try:
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": 1,
+                    "clientInfo": {"name": "elara-omni", "version": VERSION},
+                    "clientCapabilities": {},
+                },
+            }
+        )
+        ok_init, _, err_init = _wait_response(1, handshake_timeout_s)
+        if not ok_init:
+            return False, err_init, False
+
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/new",
+                "params": {"cwd": str(cwd), "mcpServers": []},
+            }
+        )
+        ok_sess, res_sess, err_sess = _wait_response(2, handshake_timeout_s)
+        if not ok_sess:
+            return False, err_sess, False
+        if isinstance(res_sess, dict):
+            session_id = str(res_sess.get("sessionId") or res_sess.get("session_id") or "")
+        handshake_ok = True
+
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {
+                    "sessionId": session_id,
+                    "prompt": [{"type": "text", "text": prompt}],
+                },
+            }
+        )
+        ok_prompt, res_prompt, err_prompt = _wait_response(3, prompt_timeout_s)
+        if abort_event.is_set() and session_id:
+            try:
+                _send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/cancel",
+                        "params": {"sessionId": session_id},
+                    }
+                )
+            except OSError:
+                pass
+            return False, "".join(collected) + "\n⏹ 已中止 ACP Agent。", True
+        if not ok_prompt:
+            return False, "".join(collected) or err_prompt, True
+        final_extra = _extract_acp_result_text(res_prompt)
+        if final_extra and not collected:
+            collected.append(final_extra)
+            on_chunk(final_extra)
+        return True, "".join(collected).strip(), True
+    except OSError as exc:
+        return False, f"ACP 管道通信失败：{exc}", handshake_ok
+    finally:
+        for stream in (proc.stdin, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+        reader_t.join(timeout=2)
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+
+class AcpAgentHub:
+    """Unified Multi-Agent Hub, Custom ACP Registry, Credential Store & 1-Click Installer."""
+
+    def __init__(self, creds_path: Path = AGENT_CREDENTIALS_FILE) -> None:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self.creds = AgentCredentialStore(creds_path)
         self._lock = threading.Lock()
         self._active_runs: dict[str, dict[str, Any]] = {}
         self._install_jobs: dict[str, dict[str, Any]] = {}
@@ -406,6 +974,12 @@ class AcpAgentHub:
             out: list[AgentDescriptor] = []
             for item in raw if isinstance(raw, list) else []:
                 if isinstance(item, dict) and item.get("id") and item.get("binary"):
+                    acp_raw = item.get("acp_args")
+                    acp_tuple = (
+                        tuple(str(x) for x in acp_raw)
+                        if isinstance(acp_raw, list) and acp_raw
+                        else ()
+                    )
                     out.append(
                         AgentDescriptor(
                             id=str(item["id"]),
@@ -419,6 +993,11 @@ class AcpAgentHub:
                             exec_template=list(
                                 item.get("exec_template") or [str(item["binary"]), "{prompt}"]
                             ),
+                            transport="cli_headless+acp" if acp_tuple else "cli_headless",
+                            transport_label=(
+                                "CLI 无头 · 支持 ACP" if acp_tuple else "自定义 CLI 子进程"
+                            ),
+                            acp_args=acp_tuple,
                         )
                     )
             return out
@@ -426,11 +1005,17 @@ class AcpAgentHub:
             return []
 
     def add_custom_agent(
-        self, name: str, binary: str, args_template: str = "{prompt}", subtitle: str = ""
+        self,
+        name: str,
+        binary: str,
+        args_template: str = "{prompt}",
+        subtitle: str = "",
+        acp_flag: str = "",
     ) -> AgentDescriptor:
         items = self._load_custom()
         aid = f"custom_{uuid.uuid4().hex[:6]}"
         tpl = [binary, *[a for a in args_template.split() if a]]
+        acp_tuple = tuple(a for a in acp_flag.split() if a)
         desc = AgentDescriptor(
             id=aid,
             name=name.strip() or binary,
@@ -441,6 +1026,9 @@ class AcpAgentHub:
             supports_acp=True,
             builtin=False,
             exec_template=tpl,
+            transport="cli_headless+acp" if acp_tuple else "cli_headless",
+            transport_label="CLI 无头 · 支持 ACP" if acp_tuple else "自定义 CLI 子进程",
+            acp_args=acp_tuple,
         )
         items.append(desc)
         CUSTOM_AGENTS_FILE.write_text(
@@ -468,12 +1056,11 @@ class AcpAgentHub:
             active_copy = dict(self._active_runs)
             inst_copy = dict(self._install_jobs)
 
-        paths = {d.id: _find_binary(d.binary) for d in descs}
-        to_probe = [
-            (d.id, paths[d.id])
+        paths = {
+            d.id: _find_binary_for_desc(d, region=self.creds.public_get(d.id)["region"])
             for d in descs
-            if not d.builtin and paths[d.id]
-        ]
+        }
+        to_probe = [(d.id, paths[d.id]) for d in descs if not d.builtin and paths[d.id]]
         versions: dict[str, str] = {}
         if to_probe:
             if len(to_probe) == 1:
@@ -497,6 +1084,12 @@ class AcpAgentHub:
             ver = VERSION if desc.builtin else versions.get(desc.id, "")
             running = [r for r in active_copy.values() if r.get("agent_id") == desc.id]
             inst = inst_copy.get(desc.id)
+            cred_pub = self.creds.public_get(desc.id)
+            active_transport = (
+                "acp_stdio"
+                if (desc.acp_args and cred_pub["transport"] == "acp")
+                else desc.transport
+            )
             out.append(
                 {
                     "id": desc.id,
@@ -506,6 +1099,14 @@ class AcpAgentHub:
                     "npm_package": desc.npm_package,
                     "subtitle": desc.subtitle,
                     "supports_acp": desc.supports_acp,
+                    "acp_capable": bool(desc.acp_args),
+                    "transport": active_transport,
+                    "transport_label": (
+                        "标准 ACP (JSON-RPC)"
+                        if active_transport == "acp_stdio"
+                        else desc.transport_label
+                    ),
+                    "install_hint": desc.install_hint,
                     "builtin": desc.builtin,
                     "installed": installed,
                     "binary_path": path,
@@ -518,6 +1119,7 @@ class AcpAgentHub:
                         channels=channels,
                         deepseek_signed_in=deepseek_signed_in,
                         billing_route=billing_route,
+                        creds=self.creds,
                     ),
                 }
             )
@@ -528,7 +1130,8 @@ class AcpAgentHub:
         desc = self.get_descriptor(agent_id)
         if desc is None or desc.builtin:
             return False, "该引擎无需终端登录，请使用 DeepSeek 账号或 API 中心。"
-        bin_path = _find_binary(desc.binary)
+        cred_pub = self.creds.public_get(agent_id)
+        bin_path = _find_binary_for_desc(desc, region=cred_pub["region"])
         if not bin_path:
             return False, f"{desc.name} 尚未安装，请先安装后再登录。"
         login_cmds: dict[str, list[str]] = {
@@ -538,12 +1141,13 @@ class AcpAgentHub:
             "dsh": [bin_path],
             "opencode": [bin_path, "auth", "login"],
             "qwen": [bin_path],
+            "workbuddy": [bin_path],
+            "qoder": [bin_path, "login"],
         }
         argv = login_cmds.get(agent_id, [bin_path])
-        env = _build_cli_env()
+        env = _build_cli_env(self.creds.env_vars_for(agent_id))
         try:
             if os.name == "nt":
-                # Open a visible interactive cmd/PowerShell window on host desktop
                 cmdline = subprocess.list2cmdline(argv)
                 subprocess.Popen(  # noqa: S603
                     ["cmd.exe", "/k", cmdline],
@@ -682,13 +1286,40 @@ class AcpAgentHub:
         abort_event: threading.Event,
         extra_args: list[str] | None = None,
     ) -> tuple[bool, str]:
-        """Execute an installed external CLI/ACP agent with shared Model Channel env injection."""
+        """Execute an external CLI/ACP agent with shared channel & per-agent credential env."""
         desc = self.get_descriptor(agent_id)
         if desc is None or desc.builtin:
             return False, f"无效的外部 Agent：{agent_id}"
-        bin_path = _find_binary(desc.binary)
+        cred_pub = self.creds.public_get(agent_id)
+        bin_path = _find_binary_for_desc(desc, region=cred_pub["region"])
         if not bin_path:
             return False, f"{desc.name} 尚未安装，请先在「Agent 中心」点击一键安装。"
+
+        merged_extra = dict(channel.shared_env_vars())
+        merged_extra.update(self.creds.env_vars_for(agent_id))
+        env = _build_cli_env(merged_extra)
+        for key in (
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+        ):
+            env.pop(key, None)
+
+        # Optional Standard ACP (Agent Client Protocol) JSON-RPC 2.0 over stdio transport
+        acp_args = tuple(getattr(desc, "acp_args", ()) or ())
+        if acp_args and cred_pub["transport"] == "acp" and not extra_args:
+            ok_acp, text_acp, handshake_ok = run_acp_stdio_command(
+                [bin_path, *acp_args],
+                prompt,
+                cwd,
+                env,
+                on_chunk=on_chunk,
+                abort_event=abort_event,
+            )
+            if handshake_ok:
+                return ok_acp, text_acp
 
         tpl = list(desc.exec_template or [desc.binary, "{prompt}"])
         cmd: list[str] = []
@@ -701,15 +1332,6 @@ class AcpAgentHub:
                 cmd.append(prompt)
             else:
                 cmd.append(part.replace("{prompt}", prompt))
-        env = _build_cli_env(channel.shared_env_vars())
-        for key in (
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_COMMON_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_OBJECT_DIRECTORY",
-        ):
-            env.pop(key, None)
 
         collected: list[str] = []
         try:

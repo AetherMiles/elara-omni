@@ -140,6 +140,12 @@ CHANNEL_PRESETS: dict[str, dict[str, str]] = {
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "model": "glm-4-plus",
     },
+    "tencent_hunyuan": {
+        "name": "腾讯混元 Hunyuan（OpenAI 兼容）",
+        "kind": "openai_compat",
+        "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+        "model": "hunyuan-turbos-latest",
+    },
     "claude": {
         "name": "Anthropic Claude 原生",
         "kind": "anthropic",

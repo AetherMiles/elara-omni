@@ -55,8 +55,8 @@
 
   const EFFORT_LABELS = { off: "关", low: "低", medium: "中", high: "高" };
   const AGENT_COLOR = {
-    elara: "ico-indigo", dsh: "ico-blue", claude: "ico-amber", codex: "ico-purple",
-    opencode: "ico-slate", gemini: "ico-blue", qwen: "ico-indigo",
+    elara: "ico-indigo", dsh: "ico-blue", workbuddy: "ico-green", qoder: "ico-purple",
+    claude: "ico-amber", codex: "ico-purple", opencode: "ico-slate", gemini: "ico-blue", qwen: "ico-indigo",
   };
 
   const {
@@ -96,6 +96,8 @@
 
   const AGENT_SVG = {
     dsh: '<svg viewBox="0 0 24 24"><path d="M3 14c2-5 6-8 11-7 3 .6 5 2.7 7 5-2 4-6 6-11 6-3 0-5.5-1.3-7-4z"/><circle cx="15" cy="11.5" r="1.2" fill="currentColor"/></svg>',
+    workbuddy: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 10l2.5 2L8 14M13 14h3"/><path d="M9 21h6"/></svg>',
+    qoder: '<svg viewBox="0 0 24 24"><circle cx="11.5" cy="11.5" r="7.5"/><path d="M16.5 16.5L21 21"/><path d="M9 11.5l2 2 3.5-4"/></svg>',
     claude: '<svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>',
     codex: '<svg viewBox="0 0 24 24"><polygon points="12 2 20.5 7 20.5 17 12 22 3.5 17 3.5 7 12 2"/><circle cx="12" cy="12" r="3"/></svg>',
     gemini: '<svg viewBox="0 0 24 24"><path d="M12 2c1 5.5 4.5 9 10 10-5.5 1-9 4.5-10 10-1-5.5-4.5-9-10-10 5.5-1 9-4.5 10-10z"/></svg>',
@@ -1360,10 +1362,76 @@
     authSheetAgent = agent;
     authSheetProceed = onProceed;
     const auth = agent.auth || {};
+    const creds = auth.credentials || {};
     $("auth-sheet-title").textContent = `登录 ${agent.name}`;
     $("auth-sheet-status").textContent = auth.authenticated ? `已认证 · ${auth.label}` : (auth.label || "还没登录");
+    if ($("auth-sheet-proto")) {
+      const pTxt = agent.transport_label || (agent.builtin ? "内置 ReAct + MCP" : "CLI 无头子进程");
+      $("auth-sheet-proto").textContent = pTxt;
+      $("auth-sheet-proto").className = `tag-pill ${agent.transport === "acp_stdio" ? "ok" : "active"}`;
+    }
     $("auth-opt-acc-title").textContent = auth.account_label || `用 ${agent.name} 账号登录`;
     $("auth-opt-acc-sub").textContent = auth.account_sub || "在浏览器或主机终端中完成官方授权";
+
+    // Optional region selector (WorkBuddy CN/Global, Qoder Global/CN)
+    const regions = Array.isArray(auth.regions) ? auth.regions : [];
+    const regWrap = $("auth-region-wrap");
+    const regBar = $("auth-region-bar");
+    if (regWrap && regBar) {
+      regWrap.classList.toggle("hidden", !regions.length);
+      if (regions.length) {
+        const curReg = creds.region || regions[0].value;
+        regBar.innerHTML = regions.map((r) =>
+          `<button type="button" class="effort-btn ${r.value === curReg ? "active" : ""}" data-auth-reg="${esc(r.value)}">${esc(r.label)}</button>`
+        ).join("");
+        regBar.querySelectorAll("[data-auth-reg]").forEach((btn) => {
+          btn.onclick = async () => {
+            const val = btn.dataset.authReg;
+            const res = await api("/api/agents/credentials", {
+              method: "POST",
+              body: JSON.stringify({ agent_id: agent.id, region: val }),
+            });
+            if (res.ok && res.agents) {
+              state.boot.agents = res.agents;
+              const fresh = res.agents.find((x) => x.id === agent.id) || agent;
+              openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
+              if (state.view === "agents") renderAgentsPage();
+              toast(`已切换服务区：${btn.textContent}`, "ok");
+            }
+          };
+        });
+      }
+    }
+
+    // Optional Official PAT / Dedicated Token (WorkBuddy CODEBUDDY_API_KEY / Qoder PAT)
+    const hasPatSupport = Boolean(auth.pat_label);
+    const patRow = $("auth-opt-pat");
+    if (patRow) patRow.classList.toggle("hidden", !hasPatSupport);
+    if ($("auth-pat-drawer")) $("auth-pat-drawer").classList.add("hidden");
+    if (hasPatSupport) {
+      $("auth-opt-pat-title").textContent = auth.pat_label;
+      $("auth-opt-pat-sub").textContent = creds.has_pat
+        ? `已保存令牌 ${creds.pat_masked || "••••"}（点击更新或清除）`
+        : (auth.pat_hint || "免浏览器直连，自动注入环境变量");
+      $("auth-pat-hint").textContent = auth.pat_hint || "";
+      $("auth-pat-secret").placeholder = auth.pat_placeholder || "粘贴官方令牌";
+      $("auth-pat-secret").value = "";
+      $("auth-pat-badge")?.classList.toggle("hidden", !creds.has_pat);
+      $("btn-auth-pat-clear")?.classList.toggle("hidden", !creds.has_pat);
+    }
+
+    // Optional ACP vs CLI transport toggle
+    const trWrap = $("auth-transport-wrap");
+    if (trWrap) {
+      trWrap.classList.toggle("hidden", !agent.acp_capable);
+      if (agent.acp_capable) {
+        const curTr = creds.transport || "cli";
+        trWrap.querySelectorAll("[data-transport]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.transport === curTr);
+        });
+      }
+    }
+
     $("auth-opt-term").classList.toggle("hidden", Boolean(agent.builtin));
     $("auth-opt-term-sub").textContent = auth.login_cmd
       ? `在主机运行 ${auth.login_cmd} 登录一次，之后的对话都能用`
@@ -1380,6 +1448,62 @@
   $("agent-auth-sheet").onclick = (e) => {
     if (e.target === $("agent-auth-sheet")) $("agent-auth-sheet").classList.add("hidden");
   };
+  $("auth-opt-pat")?.addEventListener("click", () => {
+    $("auth-pat-drawer").classList.toggle("hidden");
+    if (!$("auth-pat-drawer").classList.contains("hidden")) $("auth-pat-secret").focus();
+  });
+  $("btn-auth-pat-cancel")?.addEventListener("click", () => $("auth-pat-drawer").classList.add("hidden"));
+  $("btn-auth-pat-save")?.addEventListener("click", async () => {
+    if (!authSheetAgent) return;
+    const tok = $("auth-pat-secret").value.trim();
+    if (!tok) { toast("请粘贴官方 PAT / API Key", "err"); return; }
+    const r = await api("/api/agents/credentials", {
+      method: "POST",
+      body: JSON.stringify({ agent_id: authSheetAgent.id, pat_token: tok }),
+    });
+    if (!r.ok) { toast(r.error || "保存失败", "err"); return; }
+    if (r.agents) state.boot.agents = r.agents;
+    const fresh = (r.agents || []).find((x) => x.id === authSheetAgent.id) || authSheetAgent;
+    toast(`已保存 ${authSheetAgent.name} 官方令牌`, "ok");
+    if (state.view === "agents") renderAgentsPage();
+    if (authSheetProceed) {
+      $("agent-auth-sheet").classList.add("hidden");
+      authSheetProceed();
+    } else {
+      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
+    }
+  });
+  $("btn-auth-pat-clear")?.addEventListener("click", async () => {
+    if (!authSheetAgent) return;
+    const r = await api("/api/agents/credentials", {
+      method: "POST",
+      body: JSON.stringify({ agent_id: authSheetAgent.id, clear_pat: true }),
+    });
+    if (r.ok && r.agents) {
+      state.boot.agents = r.agents;
+      const fresh = r.agents.find((x) => x.id === authSheetAgent.id) || authSheetAgent;
+      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
+      if (state.view === "agents") renderAgentsPage();
+      toast(`已清除 ${authSheetAgent.name} 官方令牌`);
+    }
+  });
+  document.querySelectorAll("#auth-transport-bar [data-transport]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!authSheetAgent) return;
+      const tr = btn.dataset.transport;
+      const r = await api("/api/agents/credentials", {
+        method: "POST",
+        body: JSON.stringify({ agent_id: authSheetAgent.id, transport: tr }),
+      });
+      if (r.ok && r.agents) {
+        state.boot.agents = r.agents;
+        const fresh = r.agents.find((x) => x.id === authSheetAgent.id) || authSheetAgent;
+        openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
+        if (state.view === "agents") renderAgentsPage();
+        toast(tr === "acp" ? "已切换为标准 ACP (JSON-RPC) 接入" : "已切换为 CLI 无头模式（稳健默认）", "ok");
+      }
+    });
+  });
   $("auth-opt-key").onclick = () => {
     $("auth-key-drawer").classList.toggle("hidden");
     if (!$("auth-key-drawer").classList.contains("hidden")) $("auth-key-secret").focus();
@@ -1722,14 +1846,18 @@
           ? `ELARA Omni 自带 · v${a.version} · ${a.auth?.label || ""}`
           : a.installing ? "后台安装中…"
             : broken ? "安装不完整 · 建议重装"
-              : a.installed ? `${a.version} · ${a.auth?.label || "已安装"}` : "未安装";
-        const authBtnHtml = (a.installed && !broken && !a.installing && !a.builtin)
-          ? `<button class="act-pill ${authed ? "neutral" : "primary"}" data-act="auth">${authed ? "认证" : "去登录"}</button>`
+              : a.installed ? `${a.version} · ${a.auth?.label || "已安装"}`
+                : (a.auth?.authenticated ? `未安装 CLI · ${a.auth.label}` : "未安装 · 点安装即可接入");
+        const protoTag = a.transport_label
+          ? `<span class="tag-pill agent-proto-tag ${a.transport === "acp_stdio" ? "ok" : ""}">${esc(a.transport_label)}</span>`
+          : "";
+        const authBtnHtml = (!a.installing && !a.builtin && (a.installed || a.auth?.pat_label))
+          ? `<button class="act-pill ${authed ? "neutral" : (a.installed ? "primary" : "neutral")}" data-act="auth">${authed ? "认证" : (a.installed ? "去登录" : "配置")}</button>`
           : "";
         const tailHtml = a.builtin
           ? (isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>')
           : a.installing ? '<span class="tag-pill warn">安装中</span>'
-            : (!a.installed || broken) ? `<button class="act-pill soft" data-act="install">${broken ? "重装" : "安装"}</button>`
+            : (!a.installed || broken) ? `${authBtnHtml}<button class="act-pill soft" data-act="install">${broken ? "重装" : "安装"}</button>`
               : `${authBtnHtml}${isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>'}`;
 
         const row = document.createElement("div");
@@ -1737,7 +1865,7 @@
         row.innerHTML = `
           ${agentAvatarHtml(a)}
           <div class="row-body">
-            <div class="row-title">${esc(a.name)}</div>
+            <div class="row-title">${esc(a.name)} ${protoTag}</div>
             <div class="row-sub">${esc(subTxt)}</div>
             ${a.install_log ? `<pre class="term-box" style="max-height:84px;margin-top:6px;">${esc(a.install_log)}</pre>` : ""}
           </div>
@@ -1745,13 +1873,15 @@
         `;
         row.querySelector('[data-act="auth"]')?.addEventListener("click", () => {
           openAgentAuthSheet(a, {
-            onProceed: async () => {
-              await api("/api/settings", { method: "POST", body: JSON.stringify({ default_agent: a.id }) });
-              state.selectedAgentId = a.id;
-              await bootstrap();
-              renderAgentsPage();
-              toast(`已切换至 ${a.name}`, "ok");
-            },
+            onProceed: a.installed
+              ? async () => {
+                  await api("/api/settings", { method: "POST", body: JSON.stringify({ default_agent: a.id }) });
+                  state.selectedAgentId = a.id;
+                  await bootstrap();
+                  renderAgentsPage();
+                  toast(`已切换至 ${a.name}`, "ok");
+                }
+              : null,
           });
         });
         row.querySelector('[data-act="use"]')?.addEventListener("click", async () => {
@@ -2402,8 +2532,17 @@
   $("btn-add-custom-agent").onclick = async () => {
     const name = $("ca-name").value.trim(); const binary = $("ca-bin").value.trim();
     if (!name || !binary) return;
-    await api("/api/agents/custom", { method: "POST", body: JSON.stringify({ name, binary, args_template: $("ca-args").value.trim() }) });
-    $("ca-name").value = ""; $("ca-bin").value = ""; renderAgentsPage();
+    await api("/api/agents/custom", {
+      method: "POST",
+      body: JSON.stringify({
+        name, binary,
+        args_template: $("ca-args").value.trim(),
+        acp_flag: $("ca-acp")?.value?.trim() || "",
+      }),
+    });
+    $("ca-name").value = ""; $("ca-bin").value = "";
+    if ($("ca-acp")) $("ca-acp").value = "";
+    renderAgentsPage();
     toast(`已添加自定义 Agent：${name}`, "ok");
   };
 

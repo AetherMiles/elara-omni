@@ -156,6 +156,28 @@ class OmniEngine:
             )
             if oai is not None:
                 return oai
+        elif agent_id == "workbuddy":
+            hy = next(
+                (
+                    c
+                    for c in chs
+                    if c.api_key.strip() and "hunyuan" in (c.base_url + c.model).lower()
+                ),
+                None,
+            )
+            if hy is not None:
+                return hy
+        elif agent_id == "qoder":
+            ds = next(
+                (
+                    c
+                    for c in chs
+                    if c.api_key.strip() and "dashscope" in (c.base_url + c.model).lower()
+                ),
+                None,
+            )
+            if ds is not None:
+                return ds
         return fallback
 
     def account_snapshot(

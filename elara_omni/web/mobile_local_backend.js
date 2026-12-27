@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.24.0";
+  const APP_VER = "0.25.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const DS_PLATFORM = "https://platform.deepseek.com";
@@ -287,6 +287,7 @@
     dashscope_qwen: { name: "阿里百炼 · 通义千问", kind: "openai_compat", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-max" },
     moonshot_kimi: { name: "月之暗面 · Kimi", kind: "openai_compat", base_url: "https://api.moonshot.cn/v1", model: "moonshot-v1-auto" },
     zhipu_glm: { name: "智谱清言 · GLM-4", kind: "openai_compat", base_url: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-plus" },
+    tencent_hunyuan: { name: "腾讯混元 · Hunyuan", kind: "openai_compat", base_url: "https://api.hunyuan.cloud.tencent.com/v1", model: "hunyuan-turbos-latest" },
     anthropic_claude: { name: "Claude 官方 API", kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-20250514" },
   };
 
@@ -1123,8 +1124,21 @@
       },
       {
         id: "dsh", name: "DSH", group: "primary", builtin: false, installed: false,
-        version: "", subtitle: "电脑端 CLI 引擎（扫码联动电脑主机后可用）",
+        version: "", transport: "cli_headless", transport_label: "CLI 无头 · 联动电脑",
+        subtitle: "电脑端 CLI 引擎（扫码联动电脑主机后可用）",
         auth: { authenticated: false, method: "none", label: "可选联动电脑" },
+      },
+      {
+        id: "workbuddy", name: "WorkBuddy", group: "primary", builtin: false, installed: false,
+        version: "", transport: "cli_headless+acp", transport_label: "CLI 无头 · 支持 ACP",
+        subtitle: "腾讯 WorkBuddy / CodeBuddy CLI（联动电脑后支持官方账号 / API Key / ACP）",
+        auth: { authenticated: false, method: "none", label: "联动电脑后可用" },
+      },
+      {
+        id: "qoder", name: "Qoder", group: "primary", builtin: false, installed: false,
+        version: "", transport: "cli_headless+acp", transport_label: "CLI 无头 · 支持 ACP",
+        subtitle: "阿里 Qoder CLI（联动电脑后支持官方账号 / PAT / ACP）",
+        auth: { authenticated: false, method: "none", label: "联动电脑后可用" },
       },
     ];
   }

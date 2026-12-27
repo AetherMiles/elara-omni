@@ -1189,6 +1189,15 @@
               </div>
             </div>
 
+            <details class="proto-info-bar">
+              <summary>🔌 接入协议说明 · MCP vs CLI 无头 vs 标准 ACP（点击展开）</summary>
+              <div class="proto-info-body">
+                <div><b>MCP（工具协议）</b>：给 Agent 挂载外部工具（如 Playwright、数据库、本地插件），不是 Agent 之间的接入协议；ELARA、WorkBuddy、Qoder 均支持作为 MCP 客户端。</div>
+                <div><b>CLI 无头模式（默认）</b>：DSH / WorkBuddy / Qoder / Claude / Codex / OpenCode / Gemini / Qwen 通过官方 CLI 无头打印模式流式调用，自动复用本机官方登录态或共享 Key。</div>
+                <div><b>标准 ACP（JSON-RPC 2.0）</b>：WorkBuddy、Qoder、OpenCode 支持在「去登录 / 认证」弹窗切为 <code>--acp</code> 协议通信，不兼容时自动回退 CLI 模式。</div>
+              </div>
+            </details>
+
             <div id="primary-agents-card" class="group-card"></div>
 
             <div class="section-eyebrow">更多 Agent</div>
@@ -1208,6 +1217,7 @@
                 <input id="ca-name" class="clean-input" placeholder="显示名称（如 MyAgent）" />
                 <input id="ca-bin" class="clean-input" placeholder="可执行文件名或完整路径" />
                 <input id="ca-args" class="clean-input" value="{prompt}" placeholder="参数模板（含 {prompt}）" />
+                <input id="ca-acp" class="clean-input" placeholder="可选 ACP 参数（如 --acp 或 acp，留空仅走 CLI 无头）" />
                 <div style="display:flex;justify-content:flex-end;">
                   <button id="btn-add-custom-agent" class="act-pill primary">添加自定义 Agent</button>
                 </div>
@@ -1945,7 +1955,15 @@
         <button id="btn-auth-sheet-refresh" class="act-pill soft" style="height:30px;font-size:12px;">↻ 刷新认证状态</button>
       </div>
       <h2 id="auth-sheet-title" class="auth-sheet-title">登录 Claude Agent</h2>
-      <div id="auth-sheet-status" class="auth-sheet-sub">还没登录</div>
+      <div class="auth-sheet-meta-line">
+        <span id="auth-sheet-status" class="auth-sheet-sub" style="margin:0;">还没登录</span>
+        <span id="auth-sheet-proto" class="tag-pill"></span>
+      </div>
+
+      <div id="auth-region-wrap" class="hidden" style="margin-bottom:10px;">
+        <div class="section-eyebrow" style="padding-left:2px;margin-top:4px;">服务区 / 登录环境</div>
+        <div id="auth-region-bar" class="effort-row"></div>
+      </div>
 
       <div class="section-eyebrow" style="padding-left:2px;">登录方式</div>
       <div class="group-card">
@@ -1958,6 +1976,29 @@
             <div id="auth-opt-acc-sub" class="row-sub">在浏览器或终端里完成授权登录</div>
           </div>
           <button id="btn-auth-opt-acc" class="act-pill neutral">登录</button>
+        </div>
+
+        <div class="group-row clickable hidden" id="auth-opt-pat">
+          <span class="ico-badge round ico-green">
+            <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </span>
+          <div class="row-body">
+            <div id="auth-opt-pat-title" class="row-title">官方 PAT / 专属令牌</div>
+            <div id="auth-opt-pat-sub" class="row-sub">免浏览器直连，自动注入环境变量</div>
+          </div>
+          <span id="auth-pat-badge" class="tag-pill hidden">已配置</span>
+          <span class="chev">›</span>
+        </div>
+        <div id="auth-pat-drawer" class="hidden" style="padding:12px 15px 14px;border-top:0.5px solid var(--rule-inset);display:flex;flex-direction:column;gap:8px;">
+          <div id="auth-pat-hint" class="row-sub"></div>
+          <input id="auth-pat-secret" type="password" class="clean-input" placeholder="粘贴官方 PAT / API Key" />
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <button id="btn-auth-pat-clear" class="act-pill danger hidden">清除令牌</button>
+            <div style="display:flex;gap:8px;margin-left:auto;">
+              <button id="btn-auth-pat-cancel" class="act-pill neutral">取消</button>
+              <button id="btn-auth-pat-save" class="act-pill primary">保存令牌</button>
+            </div>
+          </div>
         </div>
 
         <div class="group-row clickable" id="auth-opt-key">
@@ -1990,6 +2031,15 @@
           </div>
           <button id="btn-auth-opt-term" class="act-pill soft">打开终端</button>
         </div>
+      </div>
+
+      <div id="auth-transport-wrap" class="hidden" style="margin-bottom:12px;">
+        <div class="section-eyebrow" style="padding-left:2px;margin-top:4px;">底层接入协议</div>
+        <div id="auth-transport-bar" class="effort-row">
+          <button type="button" class="effort-btn active" data-transport="cli">CLI 无头（稳健默认）</button>
+          <button type="button" class="effort-btn" data-transport="acp">标准 ACP (JSON-RPC)</button>
+        </div>
+        <p class="row-sub" style="margin:6px 4px 0;">ACP 握手若被旧版 CLI 拒绝会自动回退 CLI 无头模式。</p>
       </div>
 
       <p class="row-sub" style="margin:0 4px 16px;">换了以后，新开的对话才会用；已经开着的对话不变。</p>
@@ -2201,19 +2251,19 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=28"></script>
-  <script src="/ui_popovers.js?v=28"></script>
-  <script src="/stage3d.js?v=28"></script>
-  <script src="/stage_live2d.js?v=28"></script>
-  <script src="/call_stage.js?v=28"></script>
-  <script src="/avatars_ui.js?v=28"></script>
-  <script src="/command.js?v=28"></script>
+  <script src="/mobile_local_backend.js?v=29"></script>
+  <script src="/ui_popovers.js?v=29"></script>
+  <script src="/stage3d.js?v=29"></script>
+  <script src="/stage_live2d.js?v=29"></script>
+  <script src="/call_stage.js?v=29"></script>
+  <script src="/avatars_ui.js?v=29"></script>
+  <script src="/command.js?v=29"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=28"></script>
-  <script src="/skydive.js?v=28"></script>
-  <script src="/features.js?v=28"></script>
-  <script src="/evolve.js?v=28"></script>
-  <script src="/app.js?v=28"></script>
+  <script src="/planner.js?v=29"></script>
+  <script src="/skydive.js?v=29"></script>
+  <script src="/features.js?v=29"></script>
+  <script src="/evolve.js?v=29"></script>
+  <script src="/app.js?v=29"></script>
 </body>
 </html>

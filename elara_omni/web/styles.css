@@ -1503,6 +1503,56 @@ body[data-theme="midnight"] .ico-purple { background: rgba(190, 174, 222, 0.16);
 .tag-pill.ok { background: var(--ok-soft); color: var(--ok); }
 .tag-pill.warn { background: var(--warn-soft); color: var(--warn); }
 
+.proto-info-bar {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--glass-card);
+  border: 0.5px solid var(--rule-hair);
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+.proto-info-bar > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.proto-info-bar > summary::-webkit-details-marker { display: none; }
+.proto-info-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--rule-inset);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.55;
+}
+.proto-info-body code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--input-fill);
+  font-size: 11.5px;
+}
+.agent-proto-tag {
+  font-size: 10.5px;
+  height: 19px;
+  padding: 0 6px;
+  font-weight: 500;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.auth-sheet-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
 /* Native iOS Toggle Switch (zero HTML blue checkboxes!) */
 .ios-switch {
   position: relative;

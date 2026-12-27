@@ -1748,6 +1748,42 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
+            if path == "/api/agents/credentials":
+                aid = str(body.get("agent_id") or "").strip()
+                if not aid:
+                    self._send_json({"ok": False, "error": "缺少 agent_id"}, status=400)
+                    return
+                try:
+                    pub = engine.hub.creds.upsert(
+                        aid,
+                        pat_token=(
+                            str(body["pat_token"])
+                            if "pat_token" in body and body["pat_token"] is not None
+                            else None
+                        ),
+                        clear_pat=bool(body.get("clear_pat", False)),
+                        region=(
+                            str(body["region"])
+                            if "region" in body and body["region"] is not None
+                            else None
+                        ),
+                        transport=(
+                            str(body["transport"])
+                            if "transport" in body and body["transport"] is not None
+                            else None
+                        ),
+                    )
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "credentials": pub,
+                            "agents": engine.list_agents_status(),
+                        }
+                    )
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
             if path == "/api/agents/auth-key":
                 aid = str(body.get("agent_id") or "").strip()
                 api_key = str(body.get("api_key") or "").strip()
@@ -1790,8 +1826,11 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     binary=str(body.get("binary") or ""),
                     args_template=str(body.get("args_template") or "{prompt}"),
                     subtitle=str(body.get("subtitle") or ""),
+                    acp_flag=str(body.get("acp_flag") or ""),
                 )
-                self._send_json({"agent": asdict(desc), "agents": engine.hub.list_agents_status()})
+                self._send_json(
+                    {"agent": asdict(desc), "agents": engine.list_agents_status()}
+                )
                 return
 
             if path == "/api/hive/recipes":
