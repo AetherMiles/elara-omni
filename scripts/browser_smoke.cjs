@@ -234,12 +234,15 @@ async function main() {
       document.querySelector('[data-nav="avatars"]').click();
       await new Promise(r => setTimeout(r, 250));
       const avCards = document.querySelectorAll("#av-grid .av-card").length;
+      const hasFullBodyStage = !!document.getElementById("av-stage-wrap");
       const hasCallStage = !!document.getElementById("call-stage");
+      const hasCall3d = !!document.getElementById("call-3d-canvas");
       const hasVoiceCallBtn = !!document.getElementById("btn-chat-voice-call");
       const hasVideoCallBtn = !!document.getElementById("btn-chat-video-call");
       const fileAccept = document.getElementById("chat-img-file")?.getAttribute("accept") || "";
       document.querySelector('[data-nav="companion"]').click();
       await new Promise(r => setTimeout(r, 200));
+      const hasCortexBtn = !!document.getElementById("btn-cortex-compress");
       const inp = document.getElementById("pln-quick-input");
       inp.value = "今天晚上张老师的现代分析技术上课时间提前20分钟，晚上18：40上课 记得带笔和纸";
       inp.dispatchEvent(new Event("input", { bubbles: true }));
@@ -250,7 +253,8 @@ async function main() {
       const evoCards = document.querySelectorAll("#evo-repo-grid .evo-repo-card").length;
       const hasAuthSheet = !!document.getElementById("agent-auth-sheet");
       const hasOtaSheet = !!document.getElementById("ota-update-sheet");
-      const hasVoiceOrb = !!document.getElementById("voice-sky-orb");
+      const hasMinimalVoiceDock = !!document.getElementById("voice-overlay") && !document.getElementById("voice-sky-orb");
+      const hasFetchModelsBtn = !!document.getElementById("btn-hub-fetch-models");
       document.querySelector('[data-nav="skydive"]').click();
       await new Promise(r => setTimeout(r, 200));
       document.querySelector('#sky-target-seg [data-sky-target="phone"]').click();
@@ -260,9 +264,10 @@ async function main() {
       await new Promise(r => setTimeout(r, 250));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
       return {
-        seen, evoCards, avCards, hasCallStage, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, hasFullBodyStage, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
-        hasAuthSheet, hasOtaSheet, hasVoiceOrb,
+        hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
         nlpOk: nlpPreview.includes("18:40") && nlpPreview.includes("今晚"), phonePaneVisible,
       };
     })()`);
@@ -270,13 +275,17 @@ async function main() {
     assert.deepEqual(navCheck.seen, { chat: true, companion: true, avatars: true, apihub: true, skydive: true, evolve: true, settings: true });
     assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.ok(navCheck.avCards >= 3, `Expected built-in Digital Humans, got ${navCheck.avCards}`);
+    assert.equal(navCheck.hasFullBodyStage, true, "Dual-mode full-body 3D / 9:16 avatar stage must exist");
     assert.equal(navCheck.hasCallStage, true, "Fullscreen Live Voice/Video Call stage must exist");
+    assert.equal(navCheck.hasCall3d, true, "Call stage 3D full-body canvas must exist");
+    assert.equal(navCheck.hasCortexBtn, true, "ELARA Cortex global memory compress button must exist");
+    assert.equal(navCheck.hasFetchModelsBtn, true, "Universal API Hub auto-fetch models button must exist");
     assert.equal(navCheck.hasVoiceCallBtn, true, "Chat voice call trigger must exist");
     assert.equal(navCheck.hasVideoCallBtn, true, "Chat video call trigger must exist");
     assert.equal(navCheck.universalAcceptOk, true, "Chat uploader must accept docs, video & audio");
     assert.equal(navCheck.hasAuthSheet, true, "DSH-Go agent auth sheet must exist");
     assert.equal(navCheck.hasOtaSheet, true, "DSH-Go OTA update sheet must exist");
-    assert.equal(navCheck.hasVoiceOrb, true, "ChatGPT-style sky voice orb must exist");
+    assert.equal(navCheck.hasMinimalVoiceDock, true, "Minimalist voice dock must exist without legacy blocking orb");
     assert.equal(navCheck.nlpOk, true, "Chinese NLP planner must parse 18:40 & 今晚 live");
     assert.equal(navCheck.phonePaneVisible, true, "Skydive phone self-control pane must open");
 

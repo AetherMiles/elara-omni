@@ -25,10 +25,12 @@ window.createFeatures = function ({
           </div>
           <div class="row-tail">
             ${!active ? '<button class="act-pill soft" data-hub-use="1">设为默认</button>' : ""}
+            <button class="act-pill neutral" data-hub-models="1">拉取模型</button>
             <button class="act-pill neutral" data-hub-test="1">测速</button>
             <button class="act-pill neutral" data-hub-edit="1">编辑</button>
           </div>
         </div>
+        <div class="pill-wrap-row hidden" data-hub-model-chips="1" style="margin-top:8px;"></div>
         ${isOllama ? "" : `
           <div class="api-key-row">
             <input type="password" class="clean-input" data-hub-key-in="1" placeholder="直接粘贴新的 API Key（回车或点保存即同步全项目）" />
@@ -41,6 +43,42 @@ window.createFeatures = function ({
         await bootstrap();
         renderApiHubPage();
         toast(`默认模型已切换并同步：${c.name}`, "ok");
+      });
+      card.querySelector("[data-hub-models]")?.addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
+        const box = card.querySelector("[data-hub-model-chips]");
+        btn.textContent = "拉取中…";
+        try {
+          const r = await api("/api/channels/fetch-models", {
+            method: "POST",
+            body: JSON.stringify({ id: c.id }),
+          });
+          if (!r.ok || !Array.isArray(r.models) || !r.models.length) {
+            toast(r.message || "未拉取到模型列表", "err");
+            btn.textContent = "拉取模型";
+            return;
+          }
+          box.classList.remove("hidden");
+          box.innerHTML = r.models.slice(0, 24).map((m) =>
+            `<button type="button" class="eng-pill ${m === c.model ? "active" : ""}" data-pick-m="${esc(m)}">${esc(m)}</button>`
+          ).join("");
+          box.querySelectorAll("[data-pick-m]").forEach((mb) => {
+            mb.onclick = async () => {
+              await api("/api/models/select", {
+                method: "POST",
+                body: JSON.stringify({ channel_id: c.id, model: mb.dataset.pickM }),
+              });
+              await bootstrap();
+              renderApiHubPage();
+              toast(`已切换至 ${c.name} · ${mb.dataset.pickM}`, "ok");
+            };
+          });
+          toast(r.message || `已发现 ${r.models.length} 个模型`, "ok");
+        } catch {
+          toast("拉取模型列表失败", "err");
+        } finally {
+          btn.textContent = "拉取模型";
+        }
       });
       card.querySelector("[data-hub-test]")?.addEventListener("click", async (ev) => {
         ev.target.textContent = "测速中…";

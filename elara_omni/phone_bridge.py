@@ -50,6 +50,7 @@ class PhoneControlBridge:
         self._screen_h: int = 0
         self._android_sdk: int = 0
         self._foreground_package: str = ""
+        self._background_service: bool = False
         self._last_seen: float = 0.0
         self._last_screen_bytes: bytes = b""
         self._last_nodes: list[dict[str, Any]] = []
@@ -88,7 +89,7 @@ class PhoneControlBridge:
 
     def is_connected(self) -> bool:
         with self._lock:
-            return (time.time() - self._last_seen) < 18.0
+            return (time.time() - self._last_seen) < 32.0
 
     def heartbeat(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -97,6 +98,8 @@ class PhoneControlBridge:
                 self._device_name = str(payload.get("device_name") or "")[:80]
             if "accessibility_enabled" in payload:
                 self._accessibility_enabled = bool(payload.get("accessibility_enabled"))
+            if "background_service" in payload:
+                self._background_service = bool(payload.get("background_service"))
             if "screen_w" in payload:
                 self._screen_w = int(payload.get("screen_w") or 0)
             if "screen_h" in payload:
@@ -122,11 +125,12 @@ class PhoneControlBridge:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            connected = (time.time() - self._last_seen) < 18.0
+            connected = (time.time() - self._last_seen) < 32.0
             return {
                 "connected": connected,
                 "enabled": self._enabled,
                 "accessibility_enabled": self._accessibility_enabled if connected else False,
+                "background_service": self._background_service if connected else False,
                 "device_name": self._device_name if connected else "",
                 "screen_w": self._screen_w,
                 "screen_h": self._screen_h,
@@ -182,7 +186,7 @@ class PhoneControlBridge:
         return {"ok": True, "message": "已紧急中止全部手机操控指令"}
 
     def _permission_for_action(self, action: str, params: dict[str, Any]) -> str:
-        if action in ("tap", "long_press", "global_key"):
+        if action in ("tap", "long_press", "global_key", "media_control"):
             return "tap"
         if action == "swipe":
             return "swipe"
@@ -203,7 +207,7 @@ class PhoneControlBridge:
         with self._lock:
             if time.time() < self._stop_until:
                 return {"ok": False, "message": "刚刚触发了手机操控急停，请确认后再继续。"}
-            connected = (time.time() - self._last_seen) < 18.0
+            connected = (time.time() - self._last_seen) < 32.0
             enabled = self._enabled
             a11y = self._accessibility_enabled
             perms = dict(self._permissions)
@@ -212,7 +216,8 @@ class PhoneControlBridge:
             return {
                 "ok": False,
                 "message": "当前没有在线的 Android 手机端。"
-                "请用新版 ELARA Omni App 连接本机后再操控手机。",
+                "请确认手机与电脑同 Wi-Fi，并在手机端完成一次配对且开启无障碍服务"
+                "（开启后即使 App 退到后台也能自动保持连接）。",
             }
         if not enabled and action not in ("list_apps",):
             return {

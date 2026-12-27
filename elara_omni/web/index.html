@@ -11,12 +11,12 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.22.0" />
-  <link rel="stylesheet" href="/voice.css?v=26" />
-  <link rel="stylesheet" href="/call.css?v=26" />
-  <link rel="stylesheet" href="/planner.css?v=26" />
+  <link rel="stylesheet" href="/styles.css?v=0.23.0" />
+  <link rel="stylesheet" href="/voice.css?v=27" />
+  <link rel="stylesheet" href="/call.css?v=27" />
+  <link rel="stylesheet" href="/planner.css?v=27" />
   <link rel="stylesheet" href="/hive.css?v=12" />
-  <link rel="stylesheet" href="/station.css?v=26" />
+  <link rel="stylesheet" href="/station.css?v=27" />
   <link rel="stylesheet" href="/lab.css?v=12" />
 </head>
 <body data-theme="mist_blue">
@@ -153,7 +153,7 @@
           <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
           <div class="st-sky">
             <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
-            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.22.0</small>
+            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.23.0</small>
             <h2>今天想和团队做什么？</h2>
             <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
             <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
@@ -472,6 +472,40 @@
                     </div>
                     <button type="button" id="btn-cmp-save-persona" class="act-pill soft">保存伴侣个性设置</button>
                   </div>
+
+                  <!-- ELARA Cortex 4-Layer Global Memory Compression & Hub Federation -->
+                  <div class="section-eyebrow" style="display:flex;justify-content:space-between;align-items:center;">
+                    <span>ELARA Cortex · 全局深度理解与记忆压缩</span>
+                    <span id="cortex-stats-badge" class="tag-pill">就绪</span>
+                  </div>
+                  <div id="cortex-panel" class="group-card pad">
+                    <div id="cortex-profile-box" class="cortex-kv-grid"></div>
+                    <div class="cortex-actions-row">
+                      <button type="button" id="btn-cortex-compress" class="act-pill primary" style="height:33px;font-size:12.5px;">✦ 一键全局压缩提取</button>
+                      <button type="button" id="btn-cortex-to-devhub" class="act-pill soft" style="height:33px;font-size:12.5px;">同步画像到 DevHub 审批</button>
+                      <label class="cortex-auto-lbl">
+                        <input id="chk-cortex-auto" type="checkbox" checked />
+                        <span>每 12 轮自动静默提取</span>
+                      </label>
+                    </div>
+                    <div class="cortex-sub-head">结构化偏好与时序记忆（自动去重与冲突替换）</div>
+                    <div style="display:flex;gap:6px;margin-bottom:8px;">
+                      <select id="cortex-fact-cat" class="clean-select" style="width:94px;">
+                        <option value="preference">偏好</option>
+                        <option value="project">项目</option>
+                        <option value="identity">身份</option>
+                        <option value="routine">习惯</option>
+                        <option value="boundary">忌讳</option>
+                      </select>
+                      <input id="cortex-fact-in" class="clean-input" style="height:34px;font-size:13px;" placeholder="手动补充一条让 ELARA 长期牢记的偏好或结论…" />
+                      <button type="button" id="btn-cortex-fact-add" class="act-pill soft" style="height:34px;white-space:nowrap;">添加</button>
+                    </div>
+                    <div id="cortex-facts-list" class="cortex-facts-list"></div>
+                    <div id="cortex-devhub-wrap" class="hidden" style="margin-top:10px;padding-top:10px;border-top:0.5px solid var(--rule-inset);">
+                      <div class="cortex-sub-head">Developer Hub 已审批正式记忆（实时联邦注入）</div>
+                      <div id="cortex-devhub-list" class="cortex-facts-list"></div>
+                    </div>
+                  </div>
                 </div>
 
                 <!-- Structured Long-Term Memory Cards (Graphiti / Mem0 Inspired) -->
@@ -587,8 +621,12 @@
                 <img id="av-create-preview" src="/elara-icon.png" class="av-create-preview" alt="形象预览" />
                 <div style="flex:1;min-width:180px;">
                   <input id="av-photo-file" type="file" accept="image/*" class="hidden" />
-                  <button type="button" id="btn-av-pick-photo" class="act-pill soft" style="height:33px;font-size:12.5px;">🖼 上传形象照片 / 头像</button>
-                  <div class="row-sub" style="margin-top:5px;">也可在 Developer Hub「AI 快速生图」出图后一键点「设为数字人资产」，此处自动同步。</div>
+                  <input id="av-glb-file" type="file" accept=".glb,.vrm" class="hidden" />
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" id="btn-av-pick-photo" class="act-pill soft" style="height:33px;font-size:12.5px;">🖼 上传全身立绘 / 照片</button>
+                    <button type="button" id="btn-av-pick-glb" class="act-pill neutral" style="height:33px;font-size:12.5px;">🧍 上传 3D 全身模型 (.glb / .vrm)</button>
+                  </div>
+                  <div class="row-sub" style="margin-top:5px;">支持双模式展示：WebGL2 41 骨骼全身 3D 舞台 + 9:16 拟人全身立绘，与 Developer Hub 自动双向同步。</div>
                 </div>
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px;">
@@ -882,9 +920,13 @@
                   <option value="anthropic">Anthropic Claude 原生接口</option>
                   <option value="ollama">本地 Ollama（离线免费）</option>
                 </select>
-                <input id="hub-ch-url" class="clean-input" placeholder="Base URL（如 https://api.deepseek.com/v1）" />
-                <input id="hub-ch-model" class="clean-input" placeholder="模型名（如 deepseek-flash）" />
-                <input id="hub-ch-key" type="password" class="clean-input" placeholder="API Key（留空保留已保存密钥）" />
+                <input id="hub-ch-url" class="clean-input" placeholder="Base URL（支持任意 OpenAI 兼容 / 中转站，如 https://api.deepseek.com/v1）" />
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input id="hub-ch-model" class="clean-input" style="flex:1;" placeholder="模型名（如 deepseek-chat / gpt-4o / qwen-max）" />
+                  <button type="button" id="btn-hub-fetch-models" class="act-pill soft" style="height:38px;white-space:nowrap;">自动拉取模型</button>
+                </div>
+                <div id="hub-fetched-models" class="pill-wrap-row hidden"></div>
+                <input id="hub-ch-key" type="password" class="clean-input" placeholder="API Key（留空保留已保存密钥；填完可直接点「自动拉取模型」）" />
                 <input id="hub-ch-proxy" class="clean-input" placeholder="代理地址（留空自动读取系统代理）" />
                 <div style="display:flex;align-items:center;justify-content:space-between;">
                   <span class="row-sub">支持视觉识图（看屏操控）</span>
@@ -1497,7 +1539,7 @@
                 <span class="ico-badge round ico-indigo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
                 <div class="row-body">
                   <div class="row-title">关于 ELARA Omni</div>
-                  <div id="about-ver" class="row-sub">v0.22.0</div>
+                  <div id="about-ver" class="row-sub">v0.23.0</div>
                 </div>
               </div>
             </div>
@@ -1593,7 +1635,7 @@
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">版本</div></div>
-            <div id="insp-ver-val" class="row-tail">ELARA v0.22.0</div>
+            <div id="insp-ver-val" class="row-tail">ELARA v0.23.0</div>
           </div>
         </div>
       </div>
@@ -1954,22 +1996,22 @@
     </div>
   </div>
 
-  <!-- ── ChatGPT Sky-Orb + Doubao Luminous Floating Voice Overlay ── -->
+  <!-- ── Minimalist Bottom Glass Voice Dock (Zero Screen Blocking) ── -->
   <div id="voice-overlay" class="voice-overlay hidden" role="dialog" aria-label="语音输入">
-    <div id="voice-top-pill" class="voice-top-pill">
-      <span class="voice-pill-wave"><i></i><i></i><i></i><i></i><i></i></span>
-      <span id="voice-pill-lbl">我在听</span>
-    </div>
-    <div class="chatgpt-voice-orb-wrap">
-      <div id="voice-sky-orb" class="chatgpt-voice-orb"></div>
-    </div>
     <div class="voice-aura-sheet">
+      <div class="voice-dock-head">
+        <div class="voice-dock-status">
+          <span class="voice-rec-dot"></span>
+          <span id="voice-pill-lbl">我在听</span>
+        </div>
+        <div id="voice-eq" class="voice-eq" aria-hidden="true"></div>
+      </div>
       <div id="voice-live-card" class="voice-live-card placeholder">请直接说话，支持实时转写…</div>
-      <div id="voice-hint" class="voice-hint">点击「说完发送」，或松手发送 · 上移取消</div>
-      <div id="voice-eq" class="voice-eq" aria-hidden="true"></div>
+      <div id="voice-hint" class="voice-hint">说完点「发送」，或直接停顿自动发送</div>
       <div id="voice-actions" class="voice-actions">
         <button type="button" id="btn-voice-cancel" class="voice-act-btn">取消</button>
-        <button type="button" id="btn-voice-handsfree" class="voice-act-btn" title="连续语音对话：播报完毕自动继续听你说话">🎙 连续对话</button>
+        <button type="button" id="btn-voice-sys" class="voice-act-btn hidden" title="调用 Android 系统语音识别">系统语音</button>
+        <button type="button" id="btn-voice-handsfree" class="voice-act-btn" title="连续语音对话：播报完毕自动继续听你说话">连续对话</button>
         <button type="button" id="btn-voice-send" class="voice-act-btn primary">说完发送</button>
       </div>
     </div>
@@ -2009,6 +2051,7 @@
     <div class="call-center">
       <div id="call-avatar-orb" class="call-avatar-orb" title="播报中点击头像可立即打断">
         <div class="call-aura"></div>
+        <canvas id="call-3d-canvas" class="call-3d-canvas hidden"></canvas>
         <img id="call-avatar-img" src="/elara-icon.png" class="call-avatar-img" alt="数字人" />
       </div>
       <div class="call-status-chip">
@@ -2056,17 +2099,18 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=26"></script>
-  <script src="/ui_popovers.js?v=26"></script>
-  <script src="/call_stage.js?v=26"></script>
-  <script src="/avatars_ui.js?v=26"></script>
-  <script src="/command.js?v=26"></script>
+  <script src="/mobile_local_backend.js?v=27"></script>
+  <script src="/ui_popovers.js?v=27"></script>
+  <script src="/stage3d.js?v=27"></script>
+  <script src="/call_stage.js?v=27"></script>
+  <script src="/avatars_ui.js?v=27"></script>
+  <script src="/command.js?v=27"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=26"></script>
-  <script src="/skydive.js?v=26"></script>
-  <script src="/features.js?v=26"></script>
-  <script src="/evolve.js?v=26"></script>
-  <script src="/app.js?v=26"></script>
+  <script src="/planner.js?v=27"></script>
+  <script src="/skydive.js?v=27"></script>
+  <script src="/features.js?v=27"></script>
+  <script src="/evolve.js?v=27"></script>
+  <script src="/app.js?v=27"></script>
 </body>
 </html>

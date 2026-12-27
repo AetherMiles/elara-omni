@@ -983,6 +983,10 @@ class OmniCoreTests(unittest.TestCase):
         self.assertIn("ElaraReminder", mod.MAIN_ACTIVITY_JAVA)
         self.assertIn("ACTION_TOGGLE_TASK", mod.PLAN_WIDGET_PROVIDER_JAVA)
         self.assertIn("setAndAllowWhileIdle", mod.REMINDER_RECEIVER_JAVA)
+        self.assertIn("configurePcBridge", mod.ACCESSIBILITY_SERVICE_JAVA)
+        self.assertIn("runNativeBridgeLoop", mod.ACCESSIBILITY_SERVICE_JAVA)
+        self.assertIn("mediaControl", mod.ACCESSIBILITY_SERVICE_JAVA)
+        self.assertIn("launchSystemVoiceIntent", mod.MAIN_ACTIVITY_JAVA)
 
     def test_telemetry_cache_hit_never_exceeds_100_and_planner_tools(self) -> None:
         from elara_omni.tools import ToolContext, build_omni_registry
@@ -1162,7 +1166,27 @@ class OmniCoreTests(unittest.TestCase):
                     make_active=True,
                 )
                 self.assertEqual(hub.get_active()["id"], created["id"])
+                # .glb 3D model magic check (valid passes, corrupt rejected)
+                glb_b64 = base64.b64encode(b"glTF\x02\x00\x00\x00" + b"\x00" * 32).decode()
+                created_3d = hub.create_avatar(
+                    name="全身3D数字人",
+                    role="全能伴侣",
+                    voice_id="xiaoyi",
+                    driver_mode="vrm_3d",
+                    model_3d_b64=glb_b64,
+                    model_3d_ref="hero.glb",
+                    make_active=False,
+                )
+                self.assertTrue(created_3d["has_model_3d"])
+                raw_3d = hub.read_model_3d(created_3d["id"])
+                self.assertTrue(raw_3d.startswith(b"glTF"))
+                with self.assertRaises(ValueError):
+                    hub.create_avatar(
+                        name="坏模型",
+                        model_3d_b64=base64.b64encode(b"NOT_GLB_DATA").decode(),
+                    )
                 hub.delete_avatar(created["id"])
+                hub.delete_avatar(created_3d["id"])
                 self.assertNotEqual(hub.get_active()["id"], created["id"])
             finally:
                 av_mod.ACTIVE_FILE = old_act
@@ -1170,6 +1194,78 @@ class OmniCoreTests(unittest.TestCase):
                     os.environ.pop("HUB_DATA_DIR", None)
                 else:
                     os.environ["HUB_DATA_DIR"] = old_env
+
+    def test_v023_api_key_heal_cortex_memory_and_media_tool(self) -> None:
+        from elara_omni.config import ModelChannel
+        from elara_omni.cortex_memory import CortexMemory
+        from elara_omni.providers import normalize_channel_for_auth
+        from elara_omni.tools import build_omni_registry
+
+        # 1. DeepSeek OAuth-only flash model automatically heals to deepseek-chat on API Key
+        flash_ch = ModelChannel(
+            id="deepseek_flash",
+            name="DeepSeek",
+            kind="openai_compat",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-flash",
+            api_key="sk-test-dummy-key",
+            supports_vision=True,
+        )
+        healed = normalize_channel_for_auth(flash_ch, has_oauth=False)
+        self.assertEqual(healed.model, "deepseek-chat")
+        self.assertFalse(healed.supports_vision)
+        kept_oauth = normalize_channel_for_auth(flash_ch, has_oauth=True)
+        self.assertEqual(kept_oauth.model, "deepseek-flash")
+        self.assertEqual(flash_ch.shared_env_vars()["DEEPSEEK_MODEL"], "deepseek-chat")
+
+        # 2. phone_media_control tool registered for direct QQ Music / media control
+        reg = build_omni_registry()
+        self.assertIsNotNone(reg.get("phone_media_control"))
+
+        # 3. Cortex 4-layer memory: secret guard, dedupe, conflict supersede & offline compress
+        with tempfile.TemporaryDirectory() as td:
+            cx = CortexMemory(data_dir=Path(td))
+            rec_sec, st_sec = cx.upsert_fact("请记住密码 sk-1234567890", category="preference")
+            self.assertIsNone(rec_sec)
+            self.assertEqual(st_sec, "skipped")
+
+            rec1, st1 = cx.upsert_fact("我偏好极简克制高质感的界面设计风格", category="preference")
+            self.assertIsNotNone(rec1)
+            self.assertEqual(st1, "added")
+            _, st_dup = cx.upsert_fact("我偏好极简克制高质感的界面设计风格", category="preference")
+            self.assertEqual(st_dup, "duplicate")
+
+            rec2, st2 = cx.upsert_fact(
+                "我偏好极简克制高质感的深色界面设计风格", category="preference"
+            )
+            self.assertIsNotNone(rec2)
+            self.assertEqual(st2, "superseded")
+            self.assertEqual(len(cx.list_facts()), 1)
+
+            cx.save_profile({"active_projects": "Developer Hub + ELARA Omni"})
+            prompt_ctx = cx.build_prompt_context(
+                devhub_memories=[
+                    {"scope": "global", "key": "编码规范", "content": "遵守 Ruff 100 字符行宽"}
+                ]
+            )
+            self.assertIn("Developer Hub + ELARA Omni", prompt_ctx)
+            self.assertIn("编码规范", prompt_ctx)
+
+            # Offline heuristic global compression (isolated temp store & memory file)
+            eng = OmniEngine()
+            eng.store = OmniStore(Path(td) / "cx_test.sqlite3")
+            orig_mem = eng.evolution.get_memory()
+            try:
+                c = eng.store.create_conversation(title="偏好沟通")
+                eng.store.add_message(
+                    c["id"], "user", "我喜欢全身拟人化 3D 数字人，不要浮夸遮屏特效"
+                )
+                eng.store.add_message(c["id"], "assistant", "好的，已记下你的偏好。")
+                res = cx.compress_global_memory(eng, conv_limit=5, trigger="test")
+                self.assertTrue(res["ok"])
+                self.assertGreaterEqual(res["snapshot"]["active_count"], 1)
+            finally:
+                eng.evolution.save_memory(orig_mem)
 
 
 if __name__ == "__main__":

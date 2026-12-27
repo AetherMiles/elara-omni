@@ -1,8 +1,23 @@
-# ELARA Omni (v0.22.0)
+# ELARA Omni (v0.23.0)
 
 独立跨端、可不断进化的全能 AI 助手、多 Agent ACP 枢纽、Skydive 实时语音看屏操控与 Android 移动伴侣（与 [Developer Hub](https://github.com/AetherMiles/developer-hub) 双向联动）。
 
 进入 [蜂巢总部](docs/HIVE_HANDOFF.md) 查看派活流程、子任务、故障恢复和维护说明。
+
+## v0.23.0 手机后台常驻保活控机 + 极简高质感语音栏与离线秒转写 + 通用 API 中心（根治 404）+ 双模式拟人全身 3D/9:16 数字人舞台 + ELARA Cortex 4 层全局记忆压缩
+
+- **Android 无障碍后台常驻桥接（App 切后台/锁屏仍可控手机 & 原生切歌）**：
+  - `ElaraAccessibilityService.java` 持久化保存已配对电脑地址与配对码并内置 Java 后台常驻守护线程（`runNativeBridgeLoop`），即便 ELARA Omni 切到后台或锁屏仍持续向电脑发心跳与轮询执行点击/滑动/应用启动/媒体键切歌（`AudioManager.dispatchMediaKeyEvent`）；新增 `phone_media_control` 工具与 Skydive `后台保活在线 ✓` 状态标识。
+- **离线秒开语音识别 + 极简克制底部语音栏（去浮夸遮屏大球）**：
+  - `server.py` 优先加载本地缓存的 `faster-whisper-base`（`local_files_only=True`，实测离线 **0.85 秒** 秒开无网络阻塞），并自动回退云端 SenseVoice / Whisper；Android 补齐 `ElaraVoice.launchSystemVoiceIntent()` 兼容国产 ROM；
+  - `voice.css` / `index.html` / `station.css` 彻底移除屏幕中央遮挡消息的巨大蓝球与喧宾夺主的双层渐变横幅，重塑为轻量底部毛玻璃语音条（消息区全程清晰可见）。
+- **根治 `dsh / deepseek-flash HTTP_404` + 通用 API 中心一键拉取模型**：
+  - `providers.py` / `config.py` / `engine.py` / `mobile_local_backend.js` 走 API Key 时自动将 OAuth 专属 `deepseek-flash` 纠正为 `deepseek-chat` 并关闭不兼容视觉位，同时将明确的手机操控请求自动路由给拥有手机工具的 `ELARA Omni`；
+  - 扩充 11 套通用预设（任意 OpenAI 兼容中转站 / DeepSeek / 硅基流动 / OpenRouter / 通义千问 / Kimi / 智谱 / Claude / Ollama），新增 `POST /api/channels/fetch-models` 与渠道卡片/编辑框 **「自动拉取模型」** 按钮一键拉取全部可用模型并共享给所有引擎。
+- **双模式拟人全身数字人舞台（WebGL2 41 骨骼全身 3D + 9:16 全身立绘）**：
+  - 复用零依赖严格 CSP WebGL2 骨骼引擎 `stage3d.js`（与 Developer Hub `/studio/avatars/` 同源），在数字人页与语音通话中提供 **全身 / 半身 / 特写** 机位、`挥手 / 开心 / 思考 / 旋转` 动作、360° 拖拽预览与自定义 `.glb` / `.vrm` 3D 模型上传（48 MB 限额 + `glTF` 魔数校验），并支持 9:16 拟人全身立绘双模式自由切换。
+- **ELARA Cortex 4 层全局记忆压缩与 Developer Hub 联邦记忆（融合 Letta / Mem0 / Graphiti）**：
+  - 新增 `cortex_memory.py` 与 `/api/cortex/*`（PC 与手机独立端同步支持）：L1 核心个人理解画像 + L2 结构化时序事实（中文 2-gram 重合冲突替代 + 密钥/密码红线拦截）+ L3 每 12 轮自动静默提取压缩 & 手动 **「✦ 一键全局压缩提取」** + L4 实时读取 Developer Hub 已审批正式记忆并支持将画像一键推送到 DevHub 审批队列。
 
 ## v0.22.0 类 ChatGPT 全模态上传 + 全屏实时语音与视频通话 + 双端数字人资产库与 Developer Hub 联动
 

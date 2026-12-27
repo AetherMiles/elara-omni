@@ -15,6 +15,8 @@ window.createCallStage = function ({
   let timerHandle = null;
   let callState = "idle"; // "listening" | "thinking" | "speaking" | "muted"
   let awaitingReply = false;
+  let fullBodyMode = true; // Anthropomorphic full-body standing / 3D presentation by default in voice call!
+  let call3dInst = null;
 
   // Dedicated in-call speech recognizer + MediaRecorder fallback
   let recObj = null;
@@ -45,12 +47,55 @@ window.createCallStage = function ({
     });
   }
 
+  function disposeCall3d() {
+    if (call3dInst) {
+      try { call3dInst.dispose(); } catch {}
+      call3dInst = null;
+    }
+  }
+
+  function applyCallPresentation(av) {
+    const orb = $("call-avatar-orb");
+    const cv = $("call-3d-canvas");
+    const img = $("call-avatar-img");
+    if (!orb) return;
+    const useFull = mode === "voice" && fullBodyMode;
+    orb.classList.toggle("fullbody", useFull);
+    const can3d = useFull && !window.__ELARA_STANDALONE__ && typeof window.mountElara3DStage === "function" && (av?.driver_mode === "vrm_3d" || av?.has_model_3d);
+    if (can3d && cv) {
+      cv.classList.remove("hidden");
+      img?.classList.add("hidden");
+      const rawUrl = av?.model_3d_url || `/api/avatars/${encodeURIComponent(av?.id || "builtin_elara")}/model3d`;
+      const mUrl = state.token && rawUrl.startsWith("/api/")
+        ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}token=${encodeURIComponent(state.token)}`
+        : rawUrl;
+      disposeCall3d();
+      call3dInst = window.mountElara3DStage(cv, orb, {
+        modelUrl: mUrl,
+        cameraPreset: "full",
+        lightPreset: "mist",
+        showRing: true,
+        onState: (st) => {
+          if (st === "fallback") {
+            cv.classList.add("hidden");
+            img?.classList.remove("hidden");
+          }
+        },
+      });
+    } else {
+      disposeCall3d();
+      cv?.classList.add("hidden");
+      img?.classList.remove("hidden");
+    }
+  }
+
   function syncActiveAvatar(av) {
     const cur = av || getActiveAvatar?.() || { name: "艾拉拉", role: "全能个人伴侣", portrait_url: "/elara-icon.png", voice_id: "xiaoyi" };
     const src = avatarImgUrl(cur);
     if ($("call-id-thumb")) $("call-id-thumb").src = src;
     if ($("call-avatar-img")) $("call-avatar-img").src = src;
     if ($("call-id-name")) $("call-id-name").textContent = cur.name || "艾拉拉";
+    if (active) applyCallPresentation(cur);
   }
 
   function updateStatusUI(nextState, label) {
@@ -59,6 +104,11 @@ window.createCallStage = function ({
     if (orb) {
       orb.classList.toggle("speaking", nextState === "speaking");
       orb.classList.toggle("thinking", nextState === "thinking");
+    }
+    if (call3dInst) {
+      if (nextState === "thinking") call3dInst.setMood("thinking");
+      else if (nextState === "speaking") call3dInst.setMood("happy");
+      else call3dInst.setMood("idle");
     }
     if ($("call-status-text")) {
       $("call-status-text").textContent = label || (
@@ -430,6 +480,7 @@ window.createCallStage = function ({
     stopMicCapture();
     stopSpeakPulse();
     stopVideoTracks();
+    disposeCall3d();
     skydive?.stopTtsAudio?.();
     $("call-stage")?.classList.add("hidden");
     window.__elaraPlaySound?.("cancel");

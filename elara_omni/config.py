@@ -86,38 +86,68 @@ DESKTOP_PROVIDERS_FILE = (
 )
 
 CHANNEL_PRESETS: dict[str, dict[str, str]] = {
-    "deepseek_flash": {
-        "name": "DeepSeek Flash（视觉 + 极速全能）",
+    "universal_relay": {
+        "name": "通用 OpenAI 兼容 / 中转站（全引擎共享）",
         "kind": "openai_compat",
-        "base_url": "https://api.deepseek.com/v1",
-        "model": "deepseek-flash",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
     },
     "deepseek_chat": {
-        "name": "DeepSeek V3 / Chat",
+        "name": "DeepSeek 官方 API Key（V3 Chat）",
         "kind": "openai_compat",
         "base_url": "https://api.deepseek.com/v1",
         "model": "deepseek-chat",
     },
     "deepseek_reasoner": {
-        "name": "DeepSeek R1（深度推理）",
+        "name": "DeepSeek 官方 API Key（R1 推理）",
         "kind": "openai_compat",
         "base_url": "https://api.deepseek.com/v1",
         "model": "deepseek-reasoner",
     },
+    "deepseek_flash": {
+        "name": "DeepSeek 官方账号额度（V4.1 Flash）",
+        "kind": "openai_compat",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-flash",
+    },
+    "siliconflow": {
+        "name": "硅基流动 SiliconFlow（国内直连）",
+        "kind": "openai_compat",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "model": "deepseek-ai/DeepSeek-V3",
+    },
+    "openrouter": {
+        "name": "OpenRouter（全模型聚合通用）",
+        "kind": "openai_compat",
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "anthropic/claude-sonnet-4",
+    },
+    "dashscope_qwen": {
+        "name": "通义千问 DashScope（阿里云）",
+        "kind": "openai_compat",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "model": "qwen-max",
+    },
+    "moonshot_kimi": {
+        "name": "月之暗面 Kimi（Moonshot）",
+        "kind": "openai_compat",
+        "base_url": "https://api.moonshot.cn/v1",
+        "model": "moonshot-v1-auto",
+    },
+    "zhipu_glm": {
+        "name": "智谱 GLM（BigModel）",
+        "kind": "openai_compat",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "model": "glm-4-plus",
+    },
     "claude": {
-        "name": "Anthropic Claude",
+        "name": "Anthropic Claude 原生",
         "kind": "anthropic",
         "base_url": "https://api.anthropic.com",
         "model": "claude-sonnet-4-20250514",
     },
-    "openai": {
-        "name": "OpenAI / 通用兼容中转",
-        "kind": "openai_compat",
-        "base_url": "https://api.openai.com/v1",
-        "model": "gpt-4o",
-    },
     "ollama": {
-        "name": "本地 Ollama（离线免费）",
+        "name": "本地 Ollama（离线免费 ¥0）",
         "kind": "ollama",
         "base_url": "http://127.0.0.1:11434",
         "model": "qwen2.5:14b",
@@ -226,24 +256,33 @@ class ModelChannel:
         return d
 
     def shared_env_vars(self) -> dict[str, str]:
-        """Export env vars so DSH, Claude Code, Codex, OpenCode, Gemini CLI share ONE Key."""
+        """Export env vars so DSH, Claude, Codex, OpenCode & Gemini share ONE Universal Key."""
         env: dict[str, str] = {}
         key = self.api_key.strip()
         base = self.base_url.rstrip("/")
+        eff_model = self.model.strip()
+        if "api.deepseek.com" in base.lower() and eff_model.lower() == "deepseek-flash" and key:
+            # DeepSeek API Key exposes deepseek-chat / deepseek-reasoner (flash is OAuth-only)
+            eff_model = "deepseek-chat"
         if self.kind == "anthropic" and key:
             env["ANTHROPIC_API_KEY"] = key
             if base and "api.anthropic.com" not in base:
                 env["ANTHROPIC_BASE_URL"] = base
+            if eff_model:
+                env["ANTHROPIC_MODEL"] = eff_model
         elif self.kind == "openai_compat" and key:
             env["OPENAI_API_KEY"] = key
             env["OPENAI_BASE_URL"] = base
-            if "deepseek" in base.lower() or "deepseek" in self.model.lower():
+            if eff_model:
+                env["OPENAI_MODEL"] = eff_model
+            if "deepseek" in base.lower() or "deepseek" in eff_model.lower():
                 env["DEEPSEEK_API_KEY"] = key
                 env["DEEPSEEK_BASE_URL"] = base
+                env["DEEPSEEK_MODEL"] = eff_model
                 # DeepSeek also exposes Anthropic-compatible endpoint for Claude Code / DSH!
                 env["ANTHROPIC_API_KEY"] = key
                 env["ANTHROPIC_BASE_URL"] = "https://api.deepseek.com/anthropic"
-                env["ANTHROPIC_MODEL"] = self.model
+                env["ANTHROPIC_MODEL"] = eff_model
         proxy = self.proxy_url.strip() or detect_windows_proxy()
         if proxy:
             env["HTTP_PROXY"] = proxy

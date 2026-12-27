@@ -247,6 +247,9 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
       card.textContent = "请直接说话，支持实时转写…";
       card.classList.add("placeholder");
     }
+    if ($("btn-voice-sys")) {
+      $("btn-voice-sys").classList.toggle("hidden", !window.ElaraVoice?.launchSystemVoiceIntent);
+    }
     if ($("voice-hint")) {
       $("voice-hint").textContent = holdMode ? "松手发送，上移取消" : "说完点击「发送」，或直接停顿自动发送";
     }
@@ -431,6 +434,12 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     finishOrCancelVoice(true);
   });
   $("btn-voice-send")?.addEventListener("click", () => finishOrCancelVoice(false));
+  $("btn-voice-sys")?.addEventListener("click", () => {
+    if (!window.ElaraVoice?.launchSystemVoiceIntent) return;
+    finishOrCancelVoice(true);
+    const ok = window.ElaraVoice.launchSystemVoiceIntent();
+    if (!ok) toast("当前设备未安装系统语音识别组件", "err");
+  });
   $("btn-voice-handsfree")?.addEventListener("click", () => {
     state.voiceHandsFree = !state.voiceHandsFree;
     syncHandsFreeBtn();
@@ -695,14 +704,17 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
     const sub = $("ph-conn-sub");
     if (tag) {
       if (!st.connected) { tag.textContent = "未连接手机"; tag.className = "tag-pill"; }
-      else if (st.accessibility_enabled && st.enabled) { tag.textContent = "已就绪 ✓"; tag.className = "tag-pill ok"; }
+      else if (st.accessibility_enabled && st.enabled) {
+        tag.textContent = st.background_service ? "后台保活在线 ✓" : "已就绪 ✓";
+        tag.className = "tag-pill ok";
+      }
       else if (st.accessibility_enabled) { tag.textContent = "已授权 · 待开启"; tag.className = "tag-pill active"; }
       else { tag.textContent = "待授权无障碍"; tag.className = "tag-pill warn"; }
     }
     if (sub) {
       sub.textContent = st.connected
-        ? `${st.device_name || "Android 手机"} (${st.screen_w || 0}×${st.screen_h || 0}) · 无障碍${st.accessibility_enabled ? "已开启" : "未开启"}${st.foreground_package ? ` · 前台 ${st.foreground_package}` : ""}`
-        : "用新版 ELARA Omni Android App（v0.13.0+）连接后即可直接操控手机本身";
+        ? `${st.device_name || "Android 手机"} (${st.screen_w || 0}×${st.screen_h || 0}) · 无障碍${st.accessibility_enabled ? "已开启" : "未开启"}${st.background_service ? " · 后台切出仍可控" : ""}${st.foreground_package ? ` · 前台 ${st.foreground_package}` : ""}`
+        : "用新版 ELARA Omni Android App（v0.23.0+）开启无障碍即可后台持续在线操控手机";
     }
     if ($("chk-ph-enabled")) $("chk-ph-enabled").checked = Boolean(st.enabled);
     if ($("set-phone-status")) {

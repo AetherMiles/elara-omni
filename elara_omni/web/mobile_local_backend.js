@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.22.0";
+  const APP_VER = "0.23.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
   const DS_PLATFORM = "https://platform.deepseek.com";
@@ -278,12 +278,26 @@
 
   // ── Persistent On-Phone State ──
   const CHANNEL_PRESETS = {
-    deepseek_flash: { name: "DeepSeek 官方 API", kind: "openai_compat", base_url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-    deepseek_reasoner: { name: "DeepSeek Reasoner", kind: "openai_compat", base_url: "https://api.deepseek.com/v1", model: "deepseek-reasoner" },
+    universal_openai: { name: "通用 OpenAI 兼容 / 中转站", kind: "openai_compat", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+    deepseek_api_chat: { name: "DeepSeek 官方 API · V3 Chat", kind: "openai_compat", base_url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+    deepseek_reasoner: { name: "DeepSeek 官方 API · R1 Reasoner", kind: "openai_compat", base_url: "https://api.deepseek.com/v1", model: "deepseek-reasoner" },
+    deepseek_flash: { name: "DeepSeek 官方账号 · Flash 视觉", kind: "openai_compat", base_url: "https://api.deepseek.com/v1", model: "deepseek-flash" },
     siliconflow: { name: "硅基流动（国内直连）", kind: "openai_compat", base_url: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-72B-Instruct" },
+    openrouter: { name: "OpenRouter 聚合 API", kind: "openai_compat", base_url: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-4" },
+    dashscope_qwen: { name: "阿里百炼 · 通义千问", kind: "openai_compat", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-max" },
+    moonshot_kimi: { name: "月之暗面 · Kimi", kind: "openai_compat", base_url: "https://api.moonshot.cn/v1", model: "moonshot-v1-auto" },
+    zhipu_glm: { name: "智谱清言 · GLM-4", kind: "openai_compat", base_url: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-plus" },
     anthropic_claude: { name: "Claude 官方 API", kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-20250514" },
-    openai_gpt4o: { name: "OpenAI / 中转站", kind: "openai_compat", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
   };
+
+  function normalizeModelForApiKey(baseUrl, model) {
+    const bu = String(baseUrl || "").toLowerCase();
+    const md = String(model || "").trim();
+    if (bu.includes("deepseek.com") && md.toLowerCase() === "deepseek-flash") {
+      return "deepseek-chat";
+    }
+    return md || "deepseek-chat";
+  }
 
   let channels = load("channels", [
     {
@@ -851,6 +865,120 @@
   let lessons = load("lessons", []);
   let memoryText = load("memory", "");
   let evoXp = load("xp", 20);
+  // ── ELARA Cortex 4-Layer Global Memory (Standalone On-Phone Engine) ──
+  const SECRET_GUARD = ["sk-", "password", "密码", "token", "secret", "密钥", "验证码", "银行卡"];
+  let cortexProfile = Object.assign({
+    identity: "",
+    preferences: "",
+    active_projects: "",
+    tech_stack: "",
+    communication_style: "简洁直接、先给结论、审美克制高级",
+    boundaries: "不泄露密钥或隐私、重要改动先确认",
+    summary: "",
+    auto_compress: true,
+    compress_every_turns: 12,
+    turns_since_compress: 0,
+    version: 1,
+    last_compressed_at: "",
+    last_stats: { before_chars: 0, after_chars: 0, ratio_pct: 0, added: 0, superseded: 0, source_convs: 0 },
+  }, load("cortex_profile", {}));
+  let cortexFacts = load("cortex_facts", []);
+
+  function cortexHasSecret(txt) {
+    const low = String(txt || "").toLowerCase();
+    return SECRET_GUARD.some((w) => low.includes(w));
+  }
+  function cortexUpsertFact(content, category = "preference", source = "manual") {
+    const clean = String(content || "").trim().replace(/^[-•*\s]+/, "").slice(0, 220);
+    if (clean.length < 4 || cortexHasSecret(clean)) return { fact: null, status: "skipped" };
+    const low = clean.toLowerCase();
+    const dup = cortexFacts.find((f) => f.status !== "superseded" && (
+      f.content.toLowerCase() === low || (f.content.length >= 8 && (low.includes(f.content.toLowerCase()) || f.content.toLowerCase().includes(low)))
+    ));
+    if (dup) { dup.updated_at = nowIso(); save("cortex_facts", cortexFacts); return { fact: dup, status: "duplicate" }; }
+    const kws = new Set(extractMemKeywords(clean));
+    let supersededId = "";
+    for (const f of cortexFacts) {
+      if (f.status === "superseded" || f.category !== category) continue;
+      const ov = extractMemKeywords(f.content).filter((k) => kws.has(k)).length;
+      if (ov >= 3) { f.status = "superseded"; f.updated_at = nowIso(); supersededId = f.id; break; }
+    }
+    const rec = {
+      id: uid("cf"), category, content: clean, status: "active", supersedes: supersededId,
+      source, confidence: 0.9, created_at: nowIso(), updated_at: nowIso(),
+    };
+    cortexFacts.unshift(rec);
+    cortexFacts = cortexFacts.slice(0, 120);
+    save("cortex_facts", cortexFacts);
+    return { fact: rec, status: supersededId ? "superseded" : "added" };
+  }
+  function cortexBuildPromptContext() {
+    const lines = [];
+    const map = [
+      ["identity", "身份背景"], ["active_projects", "当前重点项目"], ["tech_stack", "技术栈与设备"],
+      ["preferences", "偏好与审美"], ["communication_style", "沟通风格"], ["boundaries", "明确忌讳"], ["summary", "综合理解"],
+    ];
+    for (const [k, lbl] of map) {
+      const v = String(cortexProfile[k] || "").trim();
+      if (v) lines.push(`- ${lbl}：${v}`);
+    }
+    const act = cortexFacts.filter((f) => f.status !== "superseded").slice(0, 8);
+    if (act.length) {
+      lines.push("已沉淀结构化记忆：");
+      act.forEach((f) => lines.push(`  · [${f.category}] ${f.content}`));
+    }
+    return lines.length ? `\n[ELARA Cortex 全局深度理解画像]\n${lines.join("\n").slice(0, 1400)}` : "";
+  }
+  function cortexSnapshot() {
+    const act = cortexFacts.filter((f) => f.status !== "superseded");
+    const sup = cortexFacts.filter((f) => f.status === "superseded");
+    return {
+      profile: cortexProfile,
+      facts: act,
+      active_count: act.length,
+      superseded_count: sup.length,
+      devhub_memories: [],
+      prompt_preview: cortexBuildPromptContext(),
+    };
+  }
+  async function cortexCompressLocal(trigger = "manual") {
+    let beforeChars = memoryText.length;
+    const rawUserLines = [];
+    let srcConvs = 0;
+    for (const c of conversations.slice(0, 10)) {
+      const msgs = await ensureConvMessages(c.id);
+      if (!msgs.length) continue;
+      srcConvs++;
+      for (const m of msgs.slice(-12)) {
+        const txt = String(m.content || "").trim();
+        beforeChars += txt.length;
+        if (m.role === "user" && txt.length >= 6) rawUserLines.push(txt.slice(0, 160));
+      }
+    }
+    const memLines = memoryText.split(/\r?\n/).map((l) => l.replace(/^[-•*\s]+/, "").trim()).filter((l) => l && !l.startsWith("#"));
+    let added = 0; let superseded = 0;
+    const candidates = [...memLines, ...rawUserLines].filter((l) => l.length >= 6 && l.length <= 140 && !cortexHasSecret(l));
+    for (const ln of candidates) {
+      let cat = "";
+      if (/(喜欢|偏好|习惯|风格|简洁|极简)/.test(ln)) cat = "preference";
+      else if (/(不要|禁止|别再)/.test(ln)) cat = "boundary";
+      else if (/(项目|仓库|Developer Hub|ELARA|Android|数字人)/.test(ln)) cat = "project";
+      else if (/(每天|每周|晚上|提醒|上课)/.test(ln)) cat = "routine";
+      else if (memLines.includes(ln)) cat = "preference";
+      if (!cat) continue;
+      const r = cortexUpsertFact(ln, cat, `compress:${trigger}`);
+      if (r.status === "added") added++;
+      else if (r.status === "superseded") { added++; superseded++; }
+      if (added >= 12) break;
+    }
+    const afterChars = cortexBuildPromptContext().length;
+    const ratio = beforeChars > 0 ? Math.max(0, Math.min(99, Math.round((1 - afterChars / beforeChars) * 100))) : 0;
+    cortexProfile.turns_since_compress = 0;
+    cortexProfile.last_compressed_at = nowIso();
+    cortexProfile.last_stats = { before_chars: beforeChars, after_chars: afterChars, ratio_pct: ratio, added, superseded, source_convs: srcConvs };
+    save("cortex_profile", cortexProfile);
+    return { ok: true, used_llm: false, stats: cortexProfile.last_stats, snapshot: cortexSnapshot() };
+  }
   let hiveMissions = load("hives", []);
   let hiveRecipes = load("hive_recipes", []);
   let evoProposals = load("evo_props", []);
@@ -1503,7 +1631,8 @@
     }
     const url = `${(ch.base_url || "https://api.deepseek.com/v1").replace(/\/+$/, "")}/chat/completions`;
     const wireMsgs = buildWireWithImages(msgs, false);
-    const body = { model: ch.model || "deepseek-chat", messages: wireMsgs, temperature: 0.45, stream: Boolean(onText) };
+    const effModel = normalizeModelForApiKey(ch.base_url, ch.model);
+    const body = { model: effModel, messages: wireMsgs, temperature: 0.45, stream: Boolean(onText) };
     if (tools && tools.length) body.tools = tools;
     try {
       const resp = await realFetch(url, {
@@ -1609,6 +1738,7 @@
     const activeAv = getActiveAvatarLocal();
     const lessonNote = lessons.length ? `\n历史避坑经验：\n${lessons.slice(0, 8).map((l) => `- ${l.lesson}`).join("\n")}` : "";
     const memNote = memoryText ? `\n用户长期记忆：\n${memoryText}` : "";
+    const cortexNote = cortexBuildPromptContext();
     const planNote = settings.plan_mode ? "\n当前为计划模式：先输出结构化分步方案再执行。" : "";
     const cname = activeAv?.name || settings.companion_name || "艾拉拉";
     const avPersona = activeAv?.persona_prompt ? `\n[当前数字人人设 · ${activeAv.role || ""}]\n${activeAv.persona_prompt}` : "";
@@ -1627,7 +1757,7 @@
     const wire = [
       {
         role: "system",
-        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 个人智能体（专属名字「${cname}」${ucall}，不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：多模态文档/图片/视频关键帧/语音理解、实时语音与视频通话、联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅温暖简洁作答。${avPersona}${callNote}${planNote}${planCtx}${lessonNote}${memNote}`,
+        content: `你是运行在 Android 手机上的完整独立版 ELARA Omni 个人智能体（专属名字「${cname}」${ucall}，不依赖任何电脑）。当前本地时间：${new Date().toLocaleString("zh-CN")}。\n可用原生能力：多模态文档/图片/视频关键帧/语音理解、实时语音与视频通话、联网搜索(web_search/fetch_url)、手机工作区文件(list_dir/read_file/write_file)、本地 JS 计算沙箱(run_js_sandbox)、直接设系统闹钟与倒计时(phone_alarm_timer)、直接控制音乐切歌/暂停/音量(phone_media_control)、查询手机电量存储状态(phone_device_status)、剪贴板(phone_clipboard)、发系统通知(phone_notify)、打开快捷控制中心/录屏/设置面板(phone_system_panel)、无障碍操控任意 App(phone_apps/phone_screen/phone_tap_swipe/phone_input_key)、维护长期记忆(memory_remember)。\n如果用户问在哪设置执行步数/轮次上限，直接告知可在「设置 → AI → 最大执行步数」或「顶栏模型胶囊弹窗」调整（默认 24 步，最高 200 步）。日常问答流畅温暖简洁作答。${avPersona}${callNote}${planNote}${planCtx}${cortexNote}${lessonNote}${memNote}`,
       },
       ...historySlice,
     ];
@@ -1677,6 +1807,13 @@
         finalContent = `❌ 已达当前执行步数上限（${maxTurns} 步），请核对已完成步骤；可在「设置 → 最大执行步数」或点击下方「⚡ 调高步数并继续」。`;
       }
       evoXp += 10; save("xp", evoXp);
+      if (!finalContent.startsWith("❌")) {
+        cortexProfile.turns_since_compress = Number(cortexProfile.turns_since_compress || 0) + 1;
+        save("cortex_profile", cortexProfile);
+        if (cortexProfile.auto_compress && cortexProfile.turns_since_compress >= Number(cortexProfile.compress_every_turns || 12)) {
+          cortexCompressLocal("auto").catch(() => {});
+        }
+      }
       const memCands = !finalContent.startsWith("❌") ? extractMemoryCandidates(effectiveText, memoryText) : [];
       const msg = {
         id: uid("m"), role: "assistant", content: finalContent, steps,
@@ -1936,7 +2073,35 @@
         schedules, tool_count: FULL_MOBILE_TOOLS.length, mcp_servers: [], pending_approvals: [],
         avatars: listAvatarsLocal(),
         active_avatar: getActiveAvatarLocal(),
+        cortex: cortexSnapshot(),
       });
+    }
+    if (path === "/api/cortex/memory" && method === "GET") {
+      return jsonResp(cortexSnapshot());
+    }
+    if (path === "/api/cortex/compress" && method === "POST") {
+      return jsonResp(await cortexCompressLocal("manual"));
+    }
+    if (path === "/api/cortex/profile" && method === "POST") {
+      for (const k of ["identity", "preferences", "active_projects", "tech_stack", "communication_style", "boundaries", "summary"]) {
+        if (k in body && !cortexHasSecret(body[k])) cortexProfile[k] = String(body[k] || "").trim().slice(0, 400);
+      }
+      if ("auto_compress" in body) cortexProfile.auto_compress = Boolean(body.auto_compress);
+      if ("compress_every_turns" in body) cortexProfile.compress_every_turns = Math.max(4, Math.min(60, Number(body.compress_every_turns || 12)));
+      cortexProfile.version = Number(cortexProfile.version || 1) + 1;
+      save("cortex_profile", cortexProfile);
+      return jsonResp({ ok: true, profile: cortexProfile });
+    }
+    if (path === "/api/cortex/facts" && method === "POST") {
+      const r = cortexUpsertFact(body.content, body.category || "preference", "manual");
+      if (!r.fact) return jsonResp({ ok: false, error: "内容过短或包含敏感密钥，已拦截" }, 400);
+      return jsonResp({ ok: true, status: r.status, fact: r.fact, facts: cortexFacts.filter((f) => f.status !== "superseded") });
+    }
+    if (path.startsWith("/api/cortex/facts/") && method === "DELETE") {
+      const fid = path.split("/")[4];
+      cortexFacts = cortexFacts.filter((f) => f.id !== fid);
+      save("cortex_facts", cortexFacts);
+      return jsonResp({ ok: true, facts: cortexFacts.filter((f) => f.status !== "superseded") });
     }
     if (path === "/api/attachments/ingest" && method === "POST") {
       try { return jsonResp(await ingestAttachmentLocal(body)); }
@@ -2080,6 +2245,27 @@
     if (path === "/api/channels/activate" && method === "POST") {
       activeChId = body.id || activeChId; save("active_ch", activeChId);
       return jsonResp({ ok: true, active_channel_id: activeChId });
+    }
+    if (path === "/api/channels/fetch-models" && method === "POST") {
+      const ch = (body.id ? channels.find((c) => c.id === body.id) : null) || {};
+      const bu = String(body.base_url || ch.base_url || "").trim().replace(/\/+$/, "");
+      const k = String(body.api_key || ch.api_key || "").trim();
+      const kind = String(body.kind || ch.kind || "openai_compat");
+      if (kind === "anthropic") {
+        return jsonResp({ ok: true, models: ["claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-3-7-sonnet-latest"], message: "已列出 3 个 Claude 模型" });
+      }
+      if (!bu) return jsonResp({ ok: false, models: [], message: "请先填写 Base URL" }, 400);
+      const url = bu.endsWith("/models") ? bu : `${bu}/models`;
+      const hdrs = k ? { Authorization: `Bearer ${k}` } : {};
+      const res = await universalGetText(url, hdrs);
+      if (!res.ok) return jsonResp({ ok: false, models: [], message: `拉取失败 (HTTP ${res.status})` }, 400);
+      try {
+        const d = JSON.parse(res.body || "{}");
+        const ids = (Array.isArray(d.data) ? d.data : []).map((it) => String(it.id || "").trim()).filter(Boolean).slice(0, 60);
+        return jsonResp({ ok: Boolean(ids.length), models: ids, message: ids.length ? `已自动发现 ${ids.length} 个模型` : "未返回模型列表" });
+      } catch {
+        return jsonResp({ ok: false, models: [], message: "返回格式非 JSON" }, 400);
+      }
     }
     if (path === "/api/channels/test" && method === "POST") {
       const ch = channels.find((c) => c.id === body.id) || activeChannel();
@@ -2431,6 +2617,10 @@
     setActiveAvatarLocal,
     deleteAvatarLocal,
     ingestAttachmentLocal,
-    getState: () => ({ conversations, messagesByConv, plans, memoryText, settings, evoXp, customAvatars, activeAvatarId }),
+    cortexCompressLocal,
+    cortexUpsertFact,
+    cortexSnapshot,
+    normalizeModelForApiKey,
+    getState: () => ({ conversations, messagesByConv, plans, memoryText, settings, evoXp, customAvatars, activeAvatarId, cortexProfile, cortexFacts }),
   };
 })();

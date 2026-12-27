@@ -37,11 +37,13 @@ BUILTIN_AVATARS: list[dict[str, Any]] = [
         "voice_id": "xiaoyi",
         "voice_label": "晓伊 · 灵动女声",
         "voice_rate": "+0%",
-        "driver_mode": "live_2d",
-        "model_3d_ref": "elara_default.vrm",
+        "driver_mode": "vrm_3d",
+        "model_3d_ref": "elara.glb",
+        "has_model_3d": True,
+        "model_3d_url": "/api/avatars/builtin_elara/model3d",
         "live_endpoint": "",
         "source": "builtin",
-        "tags": ["默认", "伴侣", "3D"],
+        "tags": ["默认", "全身3D", "伴侣"],
         "portrait_url": "/elara-icon.png",
     },
     {
@@ -157,6 +159,7 @@ class AvatarHub:
                 has_img = (self.avatars_dir / f"{aid}.png").is_file() or (
                     self.avatars_dir / f"{aid}.jpg"
                 ).is_file()
+                has_glb = (self.avatars_dir / f"{aid}.glb").is_file()
                 out.append(
                     {
                         "id": aid,
@@ -168,6 +171,8 @@ class AvatarHub:
                         "voice_rate": str(raw.get("voice_rate") or "+0%"),
                         "driver_mode": str(raw.get("driver_mode") or "live_2d"),
                         "model_3d_ref": str(raw.get("model_3d_ref") or ""),
+                        "has_model_3d": has_glb,
+                        "model_3d_url": f"/api/avatars/{aid}/model3d",
                         "live_endpoint": str(raw.get("live_endpoint") or ""),
                         "source": "omni",
                         "tags": list(raw.get("tags") or []),
@@ -202,6 +207,8 @@ class AvatarHub:
                             "voice_rate": str(raw.get("voice_rate") or "+0%"),
                             "driver_mode": str(raw.get("driver_mode") or "live_2d"),
                             "model_3d_ref": str(raw.get("model_3d_ref") or ""),
+                            "has_model_3d": (owner_dir / f"{hid}.glb").is_file(),
+                            "model_3d_url": f"/api/avatars/{aid}/model3d",
                             "live_endpoint": str(raw.get("live_endpoint") or ""),
                             "source": "devhub",
                             "tags": ["DevHub", *list(raw.get("tags") or [])][:6],
@@ -260,6 +267,7 @@ class AvatarHub:
         model_3d_ref: str = "",
         live_endpoint: str = "",
         portrait_b64: str = "",
+        model_3d_b64: str = "",
         tags: list[str] | None = None,
         make_active: bool = True,
     ) -> dict[str, Any]:
@@ -276,8 +284,24 @@ class AvatarHub:
             if len(raw_bytes) > 12 * 1024 * 1024:
                 raise ValueError("数字人形象图片不能超过 12 MB。")
             (self.avatars_dir / f"{aid}{ext}").write_bytes(raw_bytes)
+        has_glb = False
+        if model_3d_b64.strip():
+            mb64 = model_3d_b64.strip()
+            if mb64.startswith("data:") and "," in mb64:
+                mb64 = mb64.split(",", 1)[1].strip()
+            mbytes = base64.b64decode(mb64, validate=False)
+            if len(mbytes) > 48 * 1024 * 1024:
+                raise ValueError("3D 全身模型不能超过 48 MB。")
+            if len(mbytes) < 12 or mbytes[:4] != b"glTF":
+                raise ValueError("仅支持标准二进制 .glb / .vrm 3D 模型文件。")
+            (self.avatars_dir / f"{aid}.glb").write_bytes(mbytes)
+            has_glb = True
         v_id = voice_id if voice_id in VOICE_LABELS else "xiaoyi"
-        d_mode = driver_mode if driver_mode in ("live_2d", "vrm_3d", "livetalking") else "live_2d"
+        d_mode = (
+            "vrm_3d"
+            if has_glb and driver_mode == "live_2d"
+            else (driver_mode if driver_mode in ("live_2d", "vrm_3d", "livetalking") else "live_2d")
+        )
         rec = {
             "id": aid,
             "name": clean_name,
@@ -286,7 +310,10 @@ class AvatarHub:
             "voice_id": v_id,
             "voice_rate": "+0%",
             "driver_mode": d_mode,
-            "model_3d_ref": model_3d_ref.strip()[:120],
+            "model_3d_ref": (
+                model_3d_ref.strip()[:120] or ("custom_fullbody.glb" if has_glb else "")
+            ),
+            "has_model_3d": has_glb,
             "live_endpoint": live_endpoint.strip()[:240],
             "tags": [str(t).strip()[:20] for t in (tags or []) if str(t).strip()][:6],
             "created_at": _now_iso(),
@@ -302,12 +329,29 @@ class AvatarHub:
     def delete_avatar(self, avatar_id: str) -> None:
         if not re.fullmatch(r"av_[0-9a-f]{10}", avatar_id):
             raise ValueError("内置与 Developer Hub 托管数字人请在对应来源页管理。")
-        for ext in (".json", ".png", ".jpg"):
+        for ext in (".json", ".png", ".jpg", ".glb"):
             p = self.avatars_dir / f"{avatar_id}{ext}"
             if p.is_file():
                 p.unlink()
         if _read_active_id() == avatar_id:
             _write_active_id("builtin_elara")
+
+    def read_model_3d(self, avatar_id: str) -> bytes:
+        if avatar_id.startswith("hub_"):
+            hid = avatar_id[4:]
+            for d in _hub_avatars_dirs():
+                fp = d / f"{hid}.glb"
+                if fp.is_file():
+                    return fp.read_bytes()
+        own = self.avatars_dir / f"{avatar_id}.glb"
+        if own.is_file():
+            return own.read_bytes()
+        hub_root = resolve_devhub_root()
+        if hub_root is not None:
+            default_glb = hub_root / "apps" / "web" / "static" / "elara.glb"
+            if default_glb.is_file():
+                return default_glb.read_bytes()
+        return b""
 
     def read_portrait(self, avatar_id: str) -> tuple[bytes, str]:
         if avatar_id.startswith("hub_"):

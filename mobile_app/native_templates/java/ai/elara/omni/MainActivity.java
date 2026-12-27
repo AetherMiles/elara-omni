@@ -1247,6 +1247,31 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean launchSystemVoiceIntent() {
+            try {
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                );
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+                intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "请说话…");
+                if (intent.resolveActivity(getPackageManager()) == null) {
+                    return false;
+                }
+                runOnUiThread(() -> {
+                    try {
+                        startActivityForResult(intent, REQ_SPEECH);
+                    } catch (Exception ignored) {
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public boolean startWavRecord() {
             if (!hasAudioPermission()) {
                 requestAudioPermission();
@@ -2126,6 +2151,11 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void configurePcBridge(String origin, String token) {
+            ElaraAccessibilityService.configurePcBridge(MainActivity.this, origin, token);
+        }
+
+        @JavascriptInterface
         public void openAccessibilitySettings() {
             runOnUiThread(() -> {
                 Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
@@ -2226,6 +2256,27 @@ public class MainActivity extends BridgeActivity {
                 }
                 if ("launch_app".equals(action)) {
                     return launchAppJson(req.optString("target", ""));
+                }
+                if ("media_control".equals(action)) {
+                    ElaraAccessibilityService svcMedia = ElaraAccessibilityService.getInstance();
+                    if (svcMedia != null) {
+                        return svcMedia.mediaControl(req.optString("command", "play_pause"))
+                                .toString();
+                    }
+                    AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        String cmd = req.optString("command", "play_pause")
+                                .trim().toLowerCase(Locale.ROOT);
+                        int kc = "next".equals(cmd) ? KeyEvent.KEYCODE_MEDIA_NEXT
+                                : ("prev".equals(cmd) ? KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                                : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                        long now = SystemClock.uptimeMillis();
+                        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, kc, 0));
+                        am.dispatchMediaKeyEvent(new KeyEvent(now, now + 25L, KeyEvent.ACTION_UP, kc, 0));
+                        res.put("ok", true);
+                        res.put("message", "已触发手机媒体键：" + cmd);
+                        return res.toString();
+                    }
                 }
                 ElaraAccessibilityService svc = ElaraAccessibilityService.getInstance();
                 if (svc == null) {

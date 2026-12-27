@@ -622,13 +622,78 @@ def _call_channel_once(
     )
 
 
+def normalize_channel_for_auth(
+    ch: ModelChannel, *, has_oauth: bool
+) -> ModelChannel:
+    """Prevent HTTP 404 when API Key route targets OAuth-only `deepseek-flash`."""
+    import dataclasses
+
+    base = (ch.base_url or "").lower()
+    mdl = (ch.model or "").strip().lower()
+    if not has_oauth and "api.deepseek.com" in base and mdl == "deepseek-flash":
+        return dataclasses.replace(ch, model="deepseek-chat", supports_vision=False)
+    return ch
+
+
+def fetch_channel_models(
+    ch: ModelChannel, *, extra_headers: dict[str, str] | None = None
+) -> tuple[bool, list[str], str]:
+    """Auto-discover available model IDs from OpenAI-compat, Anthropic, or Ollama endpoints."""
+    base = (ch.base_url or "").strip().rstrip("/")
+    if not base:
+        return False, [], "请先填写 Base URL。"
+    opener = build_opener(base, ch.proxy_url)
+    try:
+        if ch.kind == "ollama":
+            req = urllib.request.Request(f"{base}/api/tags", method="GET")
+            with opener.open(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8", "ignore"))
+            models = [str(m.get("name") or "") for m in (data.get("models") or []) if m.get("name")]
+            return True, models[:60], f"已拉取 {len(models)} 个本地 Ollama 模型"
+
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if extra_headers:
+            headers.update(extra_headers)
+        elif ch.kind == "anthropic" and ch.api_key.strip():
+            headers["x-api-key"] = ch.api_key.strip()
+            headers["anthropic-version"] = "2023-06-01"
+        elif ch.api_key.strip():
+            headers["Authorization"] = f"Bearer {ch.api_key.strip()}"
+
+        url = f"{base}/models" if base.endswith(("/v1", "/v4")) else f"{base}/v1/models"
+        if "api.deepseek.com" in base and not base.endswith("/v1"):
+            url = f"{base}/models"
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with opener.open(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", "ignore"))
+        raw_list = (
+            data.get("data")
+            if isinstance(data, dict)
+            else (data if isinstance(data, list) else [])
+        )
+        models = sorted(
+            {
+                str(item.get("id") or "")
+                for item in (raw_list or [])
+                if isinstance(item, dict) and item.get("id")
+            }
+        )
+        return True, models[:80], f"已发现 {len(models)} 个可用模型"
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "ignore")[:180]
+        return False, [], f"拉取失败 HTTP {exc.code}: {body or exc.reason}"
+    except Exception as exc:  # noqa: BLE001
+        return False, [], f"无法拉取模型列表：{exc}"
+
+
 def test_channel(
     ch: ModelChannel, *, extra_headers: dict[str, str] | None = None
 ) -> tuple[bool, str]:
-    if ch.kind != "ollama" and not ch.api_key.strip() and not (extra_headers or {}):
+    eff_ch = normalize_channel_for_auth(ch, has_oauth=bool(extra_headers))
+    if eff_ch.kind != "ollama" and not eff_ch.api_key.strip() and not (extra_headers or {}):
         return False, "请先登录 DeepSeek 账号或填入 API Key 再测试连接。"
     res = call_channel(
-        ch,
+        eff_ch,
         "Reply OK only.",
         [{"role": "user", "content": "ping"}],
         [],
@@ -637,4 +702,7 @@ def test_channel(
     )
     if res.error:
         return False, res.error
-    return True, f"连接成功 · {res.elapsed_ms} ms（{(res.text or 'OK').strip()[:24]}）"
+    mapped = (
+        f"（已自动映射 {ch.model} → {eff_ch.model}）" if eff_ch.model != ch.model else ""
+    )
+    return True, f"连接成功 · {res.elapsed_ms} ms{mapped}（{(res.text or 'OK').strip()[:24]}）"

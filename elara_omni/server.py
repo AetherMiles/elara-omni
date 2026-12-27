@@ -34,7 +34,7 @@ from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
 from elara_omni.media_ingest import ingest_chat_attachment
 from elara_omni.phone_bridge import PHONE_BRIDGE
-from elara_omni.providers import test_channel
+from elara_omni.providers import fetch_channel_models, test_channel
 from elara_omni.qr_svg import qr_svg_bytes
 from elara_omni.skydive import synthesize_tts_mp3
 from elara_omni.tools import classify_shell_risk, run_platform_shell
@@ -319,6 +319,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/app.js",
                 "/ui_popovers.js",
                 "/call_stage.js",
+                "/stage3d.js",
                 "/avatars_ui.js",
                 "/hive.js",
                 "/command.js",
@@ -591,11 +592,16 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 lan = get_lan_ip()
                 pair_url = f"http://{lan}:{port}/?token={s.pairing_token}"
                 try:
-                    from plugins.devhub_bridge import query_workspace_snapshot
+                    from plugins.devhub_bridge import (
+                        fetch_active_memory_items,
+                        query_workspace_snapshot,
+                    )
 
                     devhub_snap = query_workspace_snapshot()
+                    devhub_mems = fetch_active_memory_items(limit=10)
                 except Exception:  # noqa: BLE001
                     devhub_snap = {"available": False}
+                    devhub_mems = []
                 binfo = get_build_info()
                 pin_code, pin_ttl = get_short_pin()
                 self._send_json(
@@ -647,8 +653,19 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "pending_approvals": engine.list_pending_approvals(),
                         "avatars": engine.avatars.list_avatars(),
                         "active_avatar": engine.avatars.get_active(),
+                        "cortex": engine.cortex.snapshot(devhub_memories=devhub_mems),
                     }
                 )
+                return
+
+            if path == "/api/cortex/memory":
+                try:
+                    from plugins.devhub_bridge import fetch_active_memory_items
+
+                    dm = fetch_active_memory_items(limit=12)
+                except Exception:  # noqa: BLE001
+                    dm = []
+                self._send_json(engine.cortex.snapshot(devhub_memories=dm))
                 return
 
             if path == "/api/avatars":
@@ -657,6 +674,22 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "avatars": engine.avatars.list_avatars(),
                         "active_avatar": engine.avatars.get_active(),
                     }
+                )
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/model3d"):
+                aid = path.split("/")[3]
+                raw_glb = engine.avatars.read_model_3d(aid)
+                if not raw_glb:
+                    self._send_json({"error": "3D 全身模型暂不可用"}, status=404)
+                    return
+                self._send_bytes(
+                    raw_glb,
+                    "model/gltf-binary",
+                    extra_headers={
+                        "Cache-Control": "private, max-age=600",
+                        "X-Content-Type-Options": "nosniff",
+                    },
                 )
                 return
 
@@ -1087,7 +1120,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 return
 
             if path == "/api/avatars":
-                body_av = self._read_json(max_bytes=16_000_000)
+                body_av = self._read_json(max_bytes=56_000_000)
                 try:
                     av = engine.avatars.create_avatar(
                         name=str(body_av.get("name") or ""),
@@ -1098,6 +1131,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         model_3d_ref=str(body_av.get("model_3d_ref") or ""),
                         live_endpoint=str(body_av.get("live_endpoint") or ""),
                         portrait_b64=str(body_av.get("portrait_b64") or ""),
+                        model_3d_b64=str(body_av.get("model_3d_b64") or ""),
                         tags=list(body_av.get("tags") or [])
                         if isinstance(body_av.get("tags"), list)
                         else [],
@@ -1536,6 +1570,48 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json({"memory": saved})
                 return
 
+            if path == "/api/cortex/compress":
+                try:
+                    from plugins.devhub_bridge import fetch_active_memory_items
+
+                    dm = fetch_active_memory_items(limit=12)
+                except Exception:  # noqa: BLE001
+                    dm = []
+                res_cx = engine.cortex.compress_global_memory(
+                    engine,
+                    conv_limit=max(2, min(25, int(body.get("conv_limit") or 10))),
+                    trigger="manual",
+                    devhub_memories=dm,
+                )
+                self._send_json(res_cx, status=200 if res_cx.get("ok") else 409)
+                return
+
+            if path == "/api/cortex/profile":
+                prof = engine.cortex.save_profile(body)
+                self._send_json({"ok": True, "profile": prof})
+                return
+
+            if path == "/api/cortex/facts":
+                rec, status_f = engine.cortex.upsert_fact(
+                    str(body.get("content") or ""),
+                    category=str(body.get("category") or "preference"),
+                    source="manual",
+                )
+                if rec is None:
+                    self._send_json(
+                        {"ok": False, "error": "内容过短或包含敏感密钥，已拦截"}, status=400
+                    )
+                    return
+                self._send_json(
+                    {
+                        "ok": True,
+                        "status": status_f,
+                        "fact": rec,
+                        "facts": engine.cortex.list_facts(),
+                    }
+                )
+                return
+
             if path.startswith("/api/conversations/") and path.endswith("/stop"):
                 cid = path.split("/")[3]
                 engine.stop_conversation(cid)
@@ -1564,6 +1640,44 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 cid = str(body.get("id") or "")
                 engine.channels.set_active(cid)
                 self._send_json({"active_channel_id": engine.channels.get_active().id})
+                return
+
+            if path == "/api/channels/fetch-models":
+                cid = str(body.get("id") or "").strip()
+                existing = (
+                    next((c for c in engine.channels.list_channels() if c.id == cid), None)
+                    if cid
+                    else None
+                )
+                from elara_omni.config import ModelChannel
+
+                probe_ch = ModelChannel(
+                    id=cid or "probe",
+                    name=str(body.get("name") or (existing.name if existing else "probe")),
+                    kind=str(body.get("kind") or (existing.kind if existing else "openai_compat")),
+                    base_url=str(
+                        body.get("base_url") or (existing.base_url if existing else "")
+                    ).strip(),
+                    model=str(body.get("model") or (existing.model if existing else "")),
+                    api_key=str(
+                        body.get("api_key") or (existing.api_key if existing else "")
+                    ).strip(),
+                    proxy_url=str(
+                        body.get("proxy_url") or (existing.proxy_url if existing else "")
+                    ).strip(),
+                )
+                extra_h = (
+                    engine.extra_headers_for_channel(probe_ch)
+                    if (not probe_ch.api_key and existing is not None)
+                    else {}
+                )
+                ok_m, models_list, msg_m = fetch_channel_models(
+                    probe_ch, extra_headers=extra_h
+                )
+                self._send_json(
+                    {"ok": ok_m, "models": models_list, "message": msg_m},
+                    status=200 if ok_m else 400,
+                )
                 return
 
             if path == "/api/channels/test":
@@ -2050,6 +2164,11 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 except ValueError as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
+            if path.startswith("/api/cortex/facts/"):
+                fid = path.split("/")[4]
+                ok_d = engine.cortex.delete_fact(fid)
+                self._send_json({"ok": ok_d, "facts": engine.cortex.list_facts()})
+                return
             if path.startswith("/api/lessons/"):
                 engine.evolution.delete_lesson(path.split("/")[3])
                 self._send_json(
@@ -2069,7 +2188,7 @@ _STT_MODEL: Any = None
 
 
 def _transcribe_audio_offline(audio_b64: str, ext: str = "wav") -> tuple[bool, str]:
-    """Transcribe WAV/WebM/M4A voice recording offline via local faster-whisper."""
+    """Transcribe voice recording offline via cached faster-whisper (+ cloud fallback)."""
     import base64
     import tempfile
 
@@ -2078,29 +2197,91 @@ def _transcribe_audio_offline(audio_b64: str, ext: str = "wav") -> tuple[bool, s
     except ValueError:
         return False, "音频解码失败"
     if len(raw) < 400:
-        return False, "录音太短，请按住说话后再松开"
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError:
-        return False, "本机未安装 faster-whisper，请在手机开启系统语音或安装 faster-whisper"
-
-    global _STT_MODEL
-    with _STT_LOCK:
-        if _STT_MODEL is None:
-            _STT_MODEL = WhisperModel("base", device="cpu", compute_type="int8")
-        model = _STT_MODEL
+        return False, "录音太短，请说话后再发送"
 
     with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tf:
         tf.write(raw)
         tmp_path = Path(tf.name)
+
     try:
-        segs, _ = model.transcribe(str(tmp_path), language="zh", vad_filter=True)
-        text = "".join(s.text for s in segs).strip()
-        if not text:
+        # Tier 1: Local cached faster-whisper (local_files_only -> 0.8s offline, zero hang)
+        try:
+            from faster_whisper import WhisperModel
+
+            global _STT_MODEL
+            with _STT_LOCK:
+                if _STT_MODEL is None:
+                    try:
+                        _STT_MODEL = WhisperModel(
+                            "base", device="cpu", compute_type="int8", local_files_only=True
+                        )
+                    except Exception:  # noqa: BLE001
+                        _STT_MODEL = WhisperModel("base", device="cpu", compute_type="int8")
+                model = _STT_MODEL
+            segs, _ = model.transcribe(str(tmp_path), language="zh", vad_filter=True)
+            text = "".join(s.text for s in segs).strip()
+            if text:
+                return True, text
             return False, "未识别到清晰语音，请靠近麦克风重试"
-        return True, text
-    except Exception as exc:  # noqa: BLE001
-        return False, f"语音转文字失败：{type(exc).__name__} · {exc}"
+        except Exception as local_exc:  # noqa: BLE001
+            last_err = f"{type(local_exc).__name__}: {local_exc}"
+
+        # Tier 2: Cloud Whisper/SenseVoice fallback via any configured SiliconFlow/OpenAI/Groq key
+        try:
+            from elara_omni.config import ChannelStore
+
+            chs = ChannelStore().list_channels()
+            stt_ch = next(
+                (
+                    c
+                    for c in chs
+                    if c.api_key.strip()
+                    and any(
+                        h in (c.base_url or "").lower()
+                        for h in ("siliconflow", "openai.com", "groq.com")
+                    )
+                ),
+                None,
+            )
+            if stt_ch is not None:
+                boundary = f"----ElaraStt{secrets.token_hex(6)}"
+                base_low = stt_ch.base_url.lower()
+                mdl = (
+                    "FunAudioLLM/SenseVoiceSmall"
+                    if "siliconflow" in base_low
+                    else ("whisper-large-v3-turbo" if "groq" in base_low else "whisper-1")
+                )
+                parts = [
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="model"\r\n\r\n{mdl}\r\n',
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="language"\r\n\r\nzh\r\n',
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="file"; filename="voice.{ext}"\r\n'
+                    f"Content-Type: audio/{ext}\r\n\r\n",
+                ]
+                payload = (
+                    "".join(parts).encode()
+                    + raw
+                    + f"\r\n--{boundary}--\r\n".encode()
+                )
+                req = urllib.request.Request(
+                    f"{stt_ch.base_url.rstrip('/')}/audio/transcriptions",
+                    data=payload,
+                    headers={
+                        "Authorization": f"Bearer {stt_ch.api_key.strip()}",
+                        "Content-Type": f"multipart/form-data; boundary={boundary}",
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310
+                    out_j = json.loads(resp.read().decode("utf-8", "ignore"))
+                if out_j.get("text"):
+                    return True, str(out_j["text"]).strip()
+        except Exception:  # noqa: BLE001
+            pass
+
+        return False, f"离线语音转文字暂不可用（{last_err}）"
     finally:
         tmp_path.unlink(missing_ok=True)
 

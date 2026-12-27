@@ -255,6 +255,37 @@ def query_workspace_summary(db_path: Path | None = None) -> tuple[bool, str]:
         return False, f"只读查询 Developer Hub 失败：{exc}"
 
 
+def fetch_active_memory_items(
+    limit: int = 10, db_path: Path | None = None
+) -> list[dict[str, Any]]:
+    """Return structured read-only active Developer Hub memories for Cortex L4 federation."""
+    target = db_path or resolve_devhub_db_path()
+    if target is None or not target.is_file():
+        return []
+    lim = max(1, min(20, int(limit or 10)))
+    try:
+        with _connect_readonly(target) as conn:
+            if not _table_exists(conn, "projects_memoryentry"):
+                return []
+            rows = conn.execute(
+                "SELECT number, scope, key, content, updated_at FROM projects_memoryentry "
+                "WHERE status='active' ORDER BY updated_at DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
+            return [
+                {
+                    "number": str(r["number"] or ""),
+                    "scope": str(r["scope"] or "global"),
+                    "key": str(r["key"] or ""),
+                    "content": str(r["content"] or "").strip()[:260],
+                    "updated_at": str(r["updated_at"] or ""),
+                }
+                for r in rows
+            ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def query_active_memories(
     keyword: str = "", limit: int = 8, db_path: Path | None = None
 ) -> tuple[bool, str]:

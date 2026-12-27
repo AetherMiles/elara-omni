@@ -16,10 +16,11 @@ from elara_omni.acp_hub import AcpAgentHub
 from elara_omni.avatars import AvatarHub
 from elara_omni.capabilities import CapabilityLab, profile
 from elara_omni.config import ChannelStore, ModelChannel, SettingsStore
+from elara_omni.cortex_memory import CortexMemory
 from elara_omni.deepseek_account import DeepSeekAccountManager
 from elara_omni.dsh_bridge import DshDeepBridge
 from elara_omni.evolution import EvolutionEngine
-from elara_omni.providers import call_channel
+from elara_omni.providers import call_channel, normalize_channel_for_auth
 from elara_omni.self_evolve import SelfEvolutionLab
 from elara_omni.skydive import SkydiveController
 from elara_omni.store import OmniStore
@@ -72,6 +73,7 @@ class OmniEngine:
         self.store = OmniStore()
         self.account = DeepSeekAccountManager()
         self.avatars = AvatarHub()
+        self.cortex = CortexMemory()
         self.evolution = EvolutionEngine()
         self.registry = build_omni_registry()
         self.mcp = McpManager()
@@ -211,8 +213,8 @@ class OmniEngine:
             if self.account.is_signed_in() and "deepseek.com" in (ds_ch.base_url or "").lower():
                 oauth_ch = dataclasses.replace(ds_ch, api_key="")
                 return oauth_ch, self.account.inference_headers(), "deepseek_account"
-            # Not signed in yet: fall back cleanly to API key if present so user is warned nicely
-            return ds_ch, {}, "deepseek_account"
+            # Not signed in yet: normalize OAuth-only flash -> deepseek-chat on API Key
+            return normalize_channel_for_auth(ds_ch, has_oauth=False), {}, "deepseek_account"
 
         # route == "api_key": strictly use API Key channel, never OAuth token
         key_ch = ch
@@ -220,7 +222,7 @@ class OmniEngine:
             alt = next((c for c in channels if c.kind != "ollama" and c.api_key.strip()), None)
             if alt is not None:
                 key_ch = alt
-        return key_ch, {}, "api_key"
+        return normalize_channel_for_auth(key_ch, has_oauth=False), {}, "api_key"
 
     def extra_headers_for_channel(self, ch: ModelChannel) -> dict[str, str]:
         _, hdrs, _ = self.resolve_effective_channel(ch)
@@ -378,6 +380,14 @@ class OmniEngine:
                     break
         mem_txt = self.evolution.get_memory().strip()
         mem_note = f"\n[用户长期记忆]\n{mem_txt[:800]}" if mem_txt else ""
+        devhub_mems: list[dict[str, Any]] = []
+        try:
+            from plugins.devhub_bridge import fetch_active_memory_items
+
+            devhub_mems = fetch_active_memory_items(limit=6)
+        except Exception:  # noqa: BLE001
+            devhub_mems = []
+        cortex_note = self.cortex.build_prompt_context(devhub_memories=devhub_mems)
         lessons = self.evolution.relevant_lessons(user_goal or "全局", limit=5)
         lesson_note = (
             "\n[过往纠偏避坑经验（务必遵守）]\n" + "\n".join(f"- {ls}" for ls in lessons)
@@ -460,7 +470,7 @@ class OmniEngine:
             "7. 如果用户询问在哪设置执行步数/工具轮次上限，直接回答可在「设置 → AI → 最大执行步数」"
             "「顶栏模型胶囊弹窗 → 最大执行步数」或「右侧会话面板」随时调整（支持 8–200 步），"
             "不要调用工具去搜索源码。"
-            f"{persona_note}{call_note}{plan_note}{preset_note}{plan_ctx}{lesson_note}{mem_note}{ws_note}"
+            f"{persona_note}{call_note}{plan_note}{preset_note}{plan_ctx}{cortex_note}{lesson_note}{mem_note}{ws_note}"
         )
 
     def list_pending_approvals(self, conv_id: str = "") -> list[dict[str, Any]]:
@@ -579,6 +589,19 @@ class OmniEngine:
             self._aborts[conv_id] = abort_ev
         try:
             chosen_agent = agent_id or conv.get("agent_id") or s.default_agent or "elara"
+            # Auto-route explicit phone control requests to ELARA Omni (owns phone CUA tools)
+            phone_kws = (
+                "打开手机",
+                "操控手机",
+                "控制手机",
+                "手机切歌",
+                "手机音乐",
+                "手机qq",
+                "手机QQ",
+                "手机微信",
+            )
+            if chosen_agent != "elara" and any(kw in final_user_text for kw in phone_kws):
+                chosen_agent = "elara"
             if conv.get("title") in ("新对话", "") and final_user_text:
                 self.store.update_conversation(
                     conv_id, title=final_user_text[:32], agent_id=chosen_agent
@@ -746,15 +769,19 @@ class OmniEngine:
             )
             if conv_id in self._telemetry:
                 self._telemetry[conv_id]["reasoning"] = ""
+            turn_ok = not abort_ev.is_set() and (
+                ok if agent_id != "elara" else not final_text.startswith("❌")
+            )
             self.evolution.record_trace(
                 conv_id=conv_id,
                 agent_id=agent_id,
                 goal=user_text,
                 steps=steps_log,
-                ok=not abort_ev.is_set()
-                and (ok if agent_id != "elara" else not final_text.startswith("❌")),
+                ok=turn_ok,
                 elapsed_ms=int((time.monotonic() - t_start) * 1000),
             )
+            if turn_ok:
+                self.cortex.note_completed_turn(self)
             self.store.update_conversation(conv_id, status="idle", unread=1)
             t_state = self._tool_states.get(conv_id) or {}
             if t_state.pop("plans_dirty", False):

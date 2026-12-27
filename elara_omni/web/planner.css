@@ -562,3 +562,89 @@
   .pln-day-pill { padding: 7px 2px; border-radius: 12px; }
   .pln-brief-strip { padding: 12px; gap: 10px; }
 }
+
+/* ── ELARA Cortex 4-Layer Global Memory Compression Panel ── */
+.cortex-kv-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-bottom: 11px;
+}
+.cortex-kv {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: var(--input-fill);
+  font-size: 12.6px;
+  line-height: 1.48;
+}
+.cortex-k {
+  color: var(--ink-faint);
+  font-weight: 600;
+}
+.cortex-v {
+  color: var(--ink);
+  word-break: break-word;
+}
+.cortex-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.cortex-auto-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.cortex-sub-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-faint);
+  margin: 0 0 7px;
+}
+.cortex-facts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.cortex-fact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: var(--input-fill);
+  font-size: 12.6px;
+  line-height: 1.45;
+}
+.cortex-fact-txt {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  word-break: break-word;
+}
+.cortex-del-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.cortex-del-btn:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}

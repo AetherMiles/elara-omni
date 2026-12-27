@@ -405,3 +405,48 @@ test("Standalone universal attachment ingest & Digital Human Asset Hub CRUD", as
   assert.equal(delRes.ok, true);
   assert.ok(!delRes.avatars.some((a) => a.id === created.avatar.id));
 });
+
+test("Standalone v0.23.0 Cortex 4-layer memory compression & API Key model auto-heal", async () => {
+  const { ctx, helpers } = loadStandaloneBackend();
+
+  // 1. DeepSeek OAuth-only flash model automatically heals to deepseek-chat on API Key
+  assert.equal(helpers.normalizeModelForApiKey("https://api.deepseek.com/v1", "deepseek-flash"), "deepseek-chat");
+  assert.equal(helpers.normalizeModelForApiKey("https://api.deepseek.com/v1", "deepseek-reasoner"), "deepseek-reasoner");
+  assert.equal(helpers.normalizeModelForApiKey("https://api.openai.com/v1", "gpt-4o-mini"), "gpt-4o-mini");
+
+  // 2. Cortex facts upsert, secret guard & conflict supersede
+  const secRes = await ctx.fetch("/api/cortex/facts", {
+    method: "POST",
+    body: JSON.stringify({ content: "我的 API 密钥 sk-secret123456", category: "preference" }),
+  });
+  assert.equal(secRes.status, 400);
+
+  const f1 = await (await ctx.fetch("/api/cortex/facts", {
+    method: "POST",
+    body: JSON.stringify({ content: "我偏好极简克制的界面风格，不喜欢浮夸特效", category: "preference" }),
+  })).json();
+  assert.equal(f1.ok, true);
+  assert.equal(f1.status, "added");
+
+  // 3. Profile update & global compression endpoint
+  const pr = await (await ctx.fetch("/api/cortex/profile", {
+    method: "POST",
+    body: JSON.stringify({ active_projects: "Developer Hub & ELARA Omni", auto_compress: true }),
+  })).json();
+  assert.equal(pr.ok, true);
+  assert.equal(pr.profile.active_projects, "Developer Hub & ELARA Omni");
+
+  const comp = await (await ctx.fetch("/api/cortex/compress", {
+    method: "POST",
+    body: JSON.stringify({}),
+  })).json();
+  assert.equal(comp.ok, true);
+  assert.ok(comp.snapshot.prompt_preview.includes("Developer Hub & ELARA Omni"));
+  assert.ok(comp.snapshot.active_count >= 1);
+
+  const del = await (await ctx.fetch(`/api/cortex/facts/${f1.fact.id}`, {
+    method: "DELETE",
+  })).json();
+  assert.equal(del.ok, true);
+  assert.ok(!del.facts.some((f) => f.id === f1.fact.id));
+});

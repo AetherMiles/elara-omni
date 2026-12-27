@@ -1,6 +1,14 @@
 # ELARA Omni 主机与蜂巢交接说明
 
-2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.22.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.22.0)
+2026-12-26 · [本机工作台](http://127.0.0.1:8765) · [Android 发布页 v0.23.0](https://github.com/AetherMiles/elara-omni/releases/tag/v0.23.0)
+
+## v0.23.0 手机后台常驻保活控机 + 极简语音栏与离线秒转写 + 通用 API 一键拉模 + 全身 3D/9:16 数字人舞台 + ELARA Cortex 4 层全局记忆压缩 · 2026-12-26
+
+- **Android 无障碍后台常驻桥接与原生媒体切歌（`ElaraAccessibilityService.java` / `MainActivity.java` / `phone_bridge.py` / `tools.py`）**：无障碍服务持久化电脑配对地址与 Token 并运行 Java 后台守护循环（`runNativeBridgeLoop`），ELARA App 切后台或锁屏期间仍保持心跳与指令执行；新增 `phone_media_control` 工具与 Skydive `后台保活在线 ✓` 状态。
+- **离线秒开语音识别 + 极简克制底部语音条（`server.py` / `voice.css` / `station.css` / `skydive.js`）**：`_transcribe_audio_offline` 优先离线加载本地缓存 `faster-whisper-base`（`local_files_only=True`，约 `0.85s` 无网络阻塞），自动回退云端 Whisper/SenseVoice，Android 增加「系统语音」兜底；移除遮挡屏幕的巨型蓝球与浮夸渐变，改为紧凑底部毛玻璃语音条。
+- **根治 `dsh / deepseek-flash HTTP_404` + 通用 API 中心（`providers.py` / `config.py` / `engine.py` / `features.js` / `mobile_local_backend.js`）**：API Key 路由自动将 `deepseek-flash` 纠正为 `deepseek-chat`（并关闭不兼容视觉位），手机操控指令自动路由至 `elara`；支持 11 套通用预设与 `POST /api/channels/fetch-models` 一键拉取任意厂商/中转站模型列表并全局共用。
+- **双模式拟人全身 3D & 9:16 数字人舞台（`stage3d.js` / `avatars.py` / `avatars_ui.js` / `call_stage.js` / `call.css`）**：接入零依赖 WebGL2 41 骨骼全身 3D 渲染舞台（支持上传 `.glb`/`.vrm`、`全身/半身/特写` 机位、`挥手/开心/思考/旋转` 动作、360° 拖拽与语音通话全身 3D 伴随）及 9:16 全身立绘模式，双向同步 Developer Hub `/studio/avatars/`。
+- **ELARA Cortex 4 层全局记忆压缩与 Hub 联邦记忆（`cortex_memory.py` / `plugins/devhub_bridge.py` / `server.py` / `app.js` / `mobile_local_backend.js`）**：L1 核心个人理解画像 + L2 结构化时序事实（中文 2-gram 重合冲突替代 + 敏感密钥拦截）+ L3 每 12 轮自动静默提取压缩 & 手动一键全局压缩 + L4 实时注入 Developer Hub 已审批正式记忆并支持将画像回推 DevHub 审批。
 
 ## v0.22.0 全模态上传 + 全屏实时语音/视频通话 + 双端数字人资产库与 Developer Hub 同步 · 2026-12-26
 

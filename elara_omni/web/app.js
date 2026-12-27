@@ -162,8 +162,8 @@
     }
     closeOverlays();
     if (name === "home") station.home();
-    if (name === "companion") companionPlanner?.show?.();
-    if (name === "avatars") avatarsHub?.show?.();
+    if (name === "companion") { companionPlanner?.show?.(); renderCortexPanel(); }
+    if (name === "avatars") avatarsHub?.show?.(); else avatarsHub?.pause?.();
     if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
     if (name === "apihub") renderApiHubPage();
@@ -2120,8 +2120,39 @@
     if (state.boot?.account?.signed_in) $("btn-acc-refresh").click();
     else $("btn-acc-action").click();
   };
-  $("btn-hub-add-ch").onclick = () => openHubEditor(null);
+  $("btn-hub-add-ch").onclick = () => { $("hub-fetched-models")?.classList.add("hidden"); openHubEditor(null); };
   $("btn-hub-cancel-ch").onclick = () => $("hub-custom-card").classList.add("hidden");
+  $("btn-hub-fetch-models")?.addEventListener("click", async () => {
+    const btn = $("btn-hub-fetch-models");
+    const box = $("hub-fetched-models");
+    const baseUrl = $("hub-ch-url")?.value.trim() || "";
+    const apiKey = $("hub-ch-key")?.value.trim() || "";
+    const kind = $("hub-ch-kind")?.value || "openai_compat";
+    btn.disabled = true; btn.textContent = "拉取中…";
+    try {
+      const r = await api("/api/channels/fetch-models", {
+        method: "POST",
+        body: JSON.stringify({ id: state.editingChannelId, base_url: baseUrl, api_key: apiKey, kind }),
+      });
+      if (!r.ok || !Array.isArray(r.models) || !r.models.length) {
+        toast(r.message || "未能拉取到模型列表，请检查 Base URL 和 Key", "err");
+        return;
+      }
+      box.classList.remove("hidden");
+      box.innerHTML = r.models.slice(0, 20).map((m) =>
+        `<button type="button" class="eng-pill" data-pick-m="${esc(m)}">${esc(m)}</button>`
+      ).join("");
+      box.querySelectorAll("[data-pick-m]").forEach((chip) => {
+        chip.onclick = () => {
+          $("hub-ch-model").value = chip.dataset.pickM;
+          toast(`已选用模型：${chip.dataset.pickM}`, "ok");
+        };
+      });
+      toast(r.message || `已发现 ${r.models.length} 个模型`, "ok");
+    } finally {
+      btn.disabled = false; btn.textContent = "自动拉取模型";
+    }
+  });
   $("btn-hub-save-ch").onclick = async () => {
     await api("/api/channels", {
       method: "POST",
@@ -2277,7 +2308,20 @@
     $("sky-voice-status").textContent = "已紧急中止全部桌面操作";
   };
   let phoneBridgeStarted = false;
+  function syncNativePhoneBridge() {
+    if (!window.ElaraPhone?.configurePcBridge) return;
+    try {
+      if (!window.__ELARA_STANDALONE__ && /^https?:\/\//i.test(location.origin) && !/^(http:\/\/localhost|http:\/\/127\.0\.0\.1)$/i.test(location.origin)) {
+        window.ElaraPhone.configurePcBridge(location.origin, state.token || "");
+      } else {
+        const saved = loadSavedHosts()[0];
+        if (saved?.origin) window.ElaraPhone.configurePcBridge(saved.origin, saved.token || "");
+      }
+    } catch {}
+  }
+
   function startPhoneNativeBridge() {
+    syncNativePhoneBridge();
     if (phoneBridgeStarted || !window.ElaraPhone?.getStatusJson) return;
     phoneBridgeStarted = true;
     const sendHb = async () => {
@@ -2291,7 +2335,7 @@
       }
     };
     sendHb();
-    // In standalone phone mode, skip remote PC polling loop to keep CPU & UI 100% idle/smooth!
+    // Native ElaraAccessibilityService keeps background PC bridge alive even when app is closed!
     if (window.__ELARA_STANDALONE__) return;
     setInterval(sendHb, 6000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) sendHb(); });
@@ -2596,6 +2640,7 @@
       const list = loadSavedHosts().filter((h) => h.origin !== u.origin);
       list.unshift({ name: label, origin: u.origin, token: tok, fullUrl, version: d.version || "" });
       saveSavedHosts(list.slice(0, 6));
+      try { window.ElaraPhone?.configurePcBridge?.(u.origin, tok); } catch {}
       stopHostQr();
       toast(`已连接电脑主机 v${d.version || ""}，正在切换…`, "ok");
       location.href = fullUrl;
@@ -3056,6 +3101,133 @@
       if (state.view === "companion") companionPlanner?.show?.();
     }
   };
+
+  // ── ELARA Cortex 4-Layer Global Memory Compression & Hub Federation UI ──
+  const CORTEX_CAT_LABELS = {
+    identity: "身份", preference: "偏好", project: "项目", routine: "习惯", boundary: "忌讳", skill: "技能",
+  };
+
+  async function renderCortexPanel(explicitData = null) {
+    const profBox = $("cortex-profile-box");
+    const factsBox = $("cortex-facts-list");
+    if (!profBox || !factsBox) return;
+    let cx = explicitData || state.boot?.cortex || null;
+    if (!cx) {
+      try { cx = await api("/api/cortex/memory"); } catch { return; }
+    }
+    if (state.boot) state.boot.cortex = cx;
+    const prof = cx.profile || {};
+    const stats = prof.last_stats || {};
+    const badge = $("cortex-stats-badge");
+    if (badge) {
+      badge.textContent = stats.ratio_pct > 0
+        ? `已压缩 ${stats.ratio_pct}% · ${cx.active_count || 0} 条核心记忆`
+        : `${cx.active_count || 0} 条结构化记忆 · v${prof.version || 1}`;
+      badge.className = `tag-pill ${stats.ratio_pct > 0 ? "ok" : "active"}`;
+    }
+    if ($("chk-cortex-auto")) $("chk-cortex-auto").checked = prof.auto_compress !== false;
+
+    const rows = [
+      ["综合理解", prof.summary || "尚未执行全局提炼，点下方「一键全局压缩提取」从历史对话沉淀个人画像。"],
+      ["重点项目", prof.active_projects || "—"],
+      ["技术与设备", prof.tech_stack || "—"],
+      ["偏好与风格", [prof.preferences, prof.communication_style].filter(Boolean).join(" · ") || "—"],
+      ["明确忌讳", prof.boundaries || "—"],
+    ];
+    profBox.innerHTML = rows.map(([k, v]) => `
+      <div class="cortex-kv">
+        <span class="cortex-k">${esc(k)}</span>
+        <span class="cortex-v">${esc(v)}</span>
+      </div>
+    `).join("");
+
+    const facts = Array.isArray(cx.facts) ? cx.facts : [];
+    factsBox.innerHTML = facts.length
+      ? facts.slice(0, 18).map((f) => `
+          <div class="cortex-fact-row">
+            <span class="tag-pill">${esc(CORTEX_CAT_LABELS[f.category] || f.category || "记忆")}</span>
+            <span class="cortex-fact-txt">${esc(f.content)}</span>
+            <button type="button" class="cortex-del-btn" data-cf-del="${esc(f.id)}" title="删除">✕</button>
+          </div>
+        `).join("")
+      : '<div class="row-sub" style="padding:4px 0;">暂无结构化偏好，对话满 12 轮将自动静默提炼，也可随时一键提取。</div>';
+    factsBox.querySelectorAll("[data-cf-del]").forEach((btn) => {
+      btn.onclick = async () => {
+        const r = await api(`/api/cortex/facts/${encodeURIComponent(btn.dataset.cfDel)}`, { method: "DELETE" });
+        if (r.ok) {
+          const fresh = await api("/api/cortex/memory");
+          renderCortexPanel(fresh);
+          toast("已移除该条结构化记忆");
+        }
+      };
+    });
+
+    const dhWrap = $("cortex-devhub-wrap");
+    const dhList = $("cortex-devhub-list");
+    const dhMems = Array.isArray(cx.devhub_memories) ? cx.devhub_memories : [];
+    if (dhWrap && dhList) {
+      dhWrap.classList.toggle("hidden", !dhMems.length);
+      if (dhMems.length) {
+        dhList.innerHTML = dhMems.slice(0, 8).map((m) => `
+          <div class="cortex-fact-row">
+            <span class="tag-pill ok">${esc(m.code || m.scope || "Hub")}</span>
+            <span class="cortex-fact-txt"><b>${esc(m.key)}</b>：${esc(String(m.content || "").replace(/\s+/g, " ").slice(0, 90))}</span>
+          </div>
+        `).join("");
+      }
+    }
+  }
+
+  $("btn-cortex-compress")?.addEventListener("click", async () => {
+    const btn = $("btn-cortex-compress");
+    btn.disabled = true; btn.textContent = "全局提炼压缩中…";
+    try {
+      const r = await api("/api/cortex/compress", { method: "POST", body: JSON.stringify({ conv_limit: 12 }) });
+      if (!r.ok) { toast(r.error || "压缩失败", "err"); return; }
+      renderCortexPanel(r.snapshot);
+      const st = r.stats || {};
+      toast(`✓ 全局记忆压缩完成：新增 ${st.added || 0} 条、冲突替代 ${st.superseded || 0} 条，体积压缩 ${st.ratio_pct || 0}%`, "ok");
+    } finally {
+      btn.disabled = false; btn.textContent = "✦ 一键全局压缩提取";
+    }
+  });
+
+  $("chk-cortex-auto")?.addEventListener("change", async (e) => {
+    const r = await api("/api/cortex/profile", {
+      method: "POST",
+      body: JSON.stringify({ auto_compress: e.target.checked }),
+    });
+    if (r.ok && state.boot?.cortex) state.boot.cortex.profile = r.profile;
+    toast(e.target.checked ? "已开启每 12 轮自动静默提取压缩" : "已关闭自动提取（可随时手动一键压缩）");
+  });
+
+  $("btn-cortex-fact-add")?.addEventListener("click", async () => {
+    const inp = $("cortex-fact-in");
+    const txt = inp?.value.trim() || "";
+    if (!txt) return;
+    const cat = $("cortex-fact-cat")?.value || "preference";
+    const r = await api("/api/cortex/facts", {
+      method: "POST",
+      body: JSON.stringify({ content: txt, category: cat }),
+    });
+    if (!r.ok) { toast(r.error || "添加失败", "err"); return; }
+    inp.value = "";
+    const fresh = await api("/api/cortex/memory");
+    renderCortexPanel(fresh);
+    toast(r.status === "superseded" ? "已自动更新并替代旧偏好" : "已加入 Cortex 结构化记忆", "ok");
+  });
+
+  $("btn-cortex-to-devhub")?.addEventListener("click", async () => {
+    const cx = state.boot?.cortex || await api("/api/cortex/memory");
+    const preview = String(cx?.prompt_preview || "").trim();
+    if (!preview) { toast("请先执行一次全局压缩提取再同步到 Developer Hub"); return; }
+    await sendToDevHubApproval({
+      kind: "memory_candidate",
+      title: "ELARA Cortex 个人理解画像同步",
+      content: preview,
+      summary: `来自 ELARA Omni Cortex 全局记忆压缩（${cx.active_count || 0} 条结构化事实）`,
+    });
+  });
 
   if (isWide()) $("btn-inspector-toggle").classList.add("active");
   bootstrap().catch(() => {});

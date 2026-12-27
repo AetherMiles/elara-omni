@@ -577,6 +577,17 @@ def _tool_phone_apps(args: dict[str, Any], _ctx: ToolContext) -> tuple[bool, str
     return True, "\n".join(lines)
 
 
+def _tool_phone_media_control(args: dict[str, Any], _ctx: ToolContext) -> tuple[bool, str]:
+    from elara_omni.phone_bridge import PHONE_BRIDGE
+
+    cmd = str(args.get("command") or "play_pause").strip().lower()
+    if cmd not in ("next", "prev", "play_pause", "play", "pause", "vol_up", "vol_down"):
+        return False, "command 仅支持 next / prev / play_pause / play / pause / vol_up / vol_down"
+    res = PHONE_BRIDGE.execute("media_control", {"command": cmd})
+    fallback_msg = "已执行手机媒体控制" if res.get("ok") else "执行失败"
+    return bool(res.get("ok")), str(res.get("message") or fallback_msg)
+
+
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
@@ -1021,7 +1032,7 @@ def build_omni_registry() -> ToolRegistry:
     reg.register(
         ToolSpec(
             "phone_apps",
-            "搜索手机已安装应用(list)或直接按中文名/包名启动手机上的应用(launch，如微信/B站/高德地图/设置)。",
+            "搜索手机已安装应用(list)或直接按中文名/包名启动手机上的应用(launch，如微信/QQ音乐/B站/高德地图/设置)。",
             {
                 "type": "object",
                 "properties": {
@@ -1033,6 +1044,33 @@ def build_omni_registry() -> ToolRegistry:
             },
             "safe",
             _tool_phone_apps,
+        )
+    )
+    reg.register(
+        ToolSpec(
+            "phone_media_control",
+            "直接控制手机音乐切歌(next/prev)、播放/暂停(play_pause)或调音量(vol_up/vol_down)，"
+            "支持 QQ 音乐/网易云/Spotify 后台或息屏直接切歌。",
+            {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "enum": [
+                            "next",
+                            "prev",
+                            "play_pause",
+                            "play",
+                            "pause",
+                            "vol_up",
+                            "vol_down",
+                        ],
+                    }
+                },
+                "required": ["command"],
+            },
+            "safe",
+            _tool_phone_media_control,
         )
     )
     reg.register(
