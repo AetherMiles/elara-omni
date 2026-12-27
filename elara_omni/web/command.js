@@ -202,8 +202,10 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
     const authed=agents.filter(a=>a.auth?.authenticated);
     const omniPend=boot.pending_approvals?.length||0;
     const dhPend=boot.devhub?.available?Number(boot.devhub.pending_approvals||0):0;
-    $("st-count").textContent=authed.length?`${authed.length} / ${agents.length}`:String(agents.length);
-    $("st-agents").textContent=(authed.length?authed:agents).map(a=>a.name).join(" · ")||"去 Agent 中心添加";
+    const permLbl={confirm_writes:"写前确认",auto_safe:"安全自动",read_only:"仅只读"}[boot.settings?.permission_mode||"confirm_writes"]||"写前确认";
+    const nowHm=new Date().toTimeString().slice(0,5);
+    $("st-count").textContent=`${authed.length} / ${agents.length}`;
+    $("st-agents").textContent=`已认证可直接派活 ${authed.length} 位 · 共装 ${agents.length} 位（${nowHm} 更新）`;
     $("st-approvals").textContent=omniPend+dhPend;
     if($("st-approvals-sub")){
       $("st-approvals-sub").textContent=
@@ -212,9 +214,9 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
         omniPend?`Omni 待确认 ${omniPend} 项 ↗`:"当前全部已处理";
     }
     $("st-model").textContent=route();
-    $("st-model-id").textContent=model();
+    $("st-model-id").textContent=`${model()} · 权限：${permLbl}`;
     $("st-title").textContent=(state.activeConv?.title||"新对话").slice(0,48);
-    $("st-route").textContent=route()+" · "+model();
+    $("st-route").textContent=`${route()} · ${model()} · ${permLbl}`;
     $("st-channel").textContent=route()+"　/　"+model();
     $("st-activity").innerHTML=boot.conversations.slice(0,5).map(c=>
       '<button data-cid="'+esc(c.id)+'"><b>'+esc(c.title)+'</b><small>'+esc(c.updated_at.slice(5,16).replace("T"," "))+'　›</small></button>').join("")||"<p>从一条新对话开始。</p>";

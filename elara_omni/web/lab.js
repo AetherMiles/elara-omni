@@ -112,7 +112,10 @@ window.createCapabilityLab=function({$,api,esc,toast,openDialog,state}){
       const peer=t&&!a.builtin&&refRows.find(x=>x.batch===t.batch&&(x.suite||"files-v1")===(t.suite||"files-v1")&&x.score!=null);
       const gaps=peer?Object.keys(checksMap).filter(k=>t.checks[k]&&!peer.checks[k]).map(k=>checksMap[k]):[];
       const hints=Object.entries(h.hints||{}).map(([label,count])=>esc(label)+" "+count).join(" · ");
-      const recBadge=rec?.recommended?'<span class="lab-rec-pill">推荐 · '+rec.rank_score+'</span>':"";
+      const recBadge=rec?.recommended
+        ?'<span class="lab-rec-pill">推荐 · '+rec.rank_score+'</span>'+(rec.confidence_label?'<span class="lab-conf-pill '+esc(rec.confidence||"none")+'">'+esc(rec.confidence_label)+'</span>':"")
+        :(rec?.confidence_label?'<span class="lab-conf-pill '+esc(rec.confidence||"none")+'">'+esc(rec.confidence_label)+'</span>':"");
+      const basisTag=rec?.basis_type==="benchmark"?"专项实测":(rec?.basis_type==="history_only"?"仅历史统计":"待专项实测");
       const otherSuites=Object.keys(data.suites||{}).filter(k=>k!==suite).map(k=>{
         const mt=measured(a,k);
         return mt?'<span class="lab-suite-chip">'+esc(suiteInfo(k).name.split(" · ")[0])+" "+mt.score+"分</span>":"";
@@ -128,7 +131,7 @@ window.createCapabilityLab=function({$,api,esc,toast,openDialog,state}){
       }).join("");
       return '<div class="lab-line"><input type="checkbox" aria-label="选择 '+esc(a.name)+'" data-pick="'+id+'" '+
         (selected.has(a.id)?"checked ":"")+(!a.installed||a.running_count||a.installing||busy||posting?"disabled":"")+'>'+
-        '<details data-member="'+id+'" '+(open.has(a.id)?"open":"")+'><summary><div><b>'+esc(a.name)+'</b>'+recBadge+'<small>'+stateText+' · '+rateText+(rec?.reason?" · "+esc(rec.reason):"")+'</small></div>'+
+        '<details data-member="'+id+'" '+(open.has(a.id)?"open":"")+'><summary><div><b>'+esc(a.name)+'</b>'+recBadge+'<small>'+stateText+' · '+basisTag+' · '+rateText+(rec?.reason?" · "+esc(rec.reason):"")+'</small></div>'+
         '<div class="lab-bar" title="当前题集最近一次有效实测"><i style="width:'+(t?t.score:0)+'%"></i></div><span class="lab-score">'+(pending||score)+'</span></summary>'+
         '<div class="lab-body"><p>普通任务完成 '+(h.chat?.done||0)+' · 蜂巢工位完成 '+(h.hive?.done||0)+' · 失败 '+r.fail+' · 停止或中断 '+r.stopped+'</p>'+
         (otherSuites?'<div class="lab-other-suites">其他题型：'+otherSuites+'</div>':"")+

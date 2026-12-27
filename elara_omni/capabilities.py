@@ -577,14 +577,34 @@ def recommend_members(
         exec_total = done_n + fail_n
         exec_rate = round(done_n * 100 / exec_total, 1) if exec_total > 0 else None
 
-        # Composite score (0..100): benchmarks dominate when measured, then reliability, then speed
+        bench_samples = len(trials)
+        sample_count = bench_samples + exec_total
+        if bench_samples >= 3:
+            confidence, confidence_label = "high", f"高置信 (实测 n={bench_samples})"
+            basis_type = "benchmark"
+        elif bench_samples >= 1:
+            confidence, confidence_label = "medium", f"中置信 (实测 n={bench_samples})"
+            basis_type = "benchmark"
+        elif exec_total >= 5:
+            confidence, confidence_label = "medium", f"仅历史统计 (n={exec_total})"
+            basis_type = "history_only"
+        elif exec_total >= 1:
+            confidence, confidence_label = "low", f"低样本 (n={exec_total} · 仅供参考)"
+            basis_type = "history_only"
+        else:
+            confidence, confidence_label = "none", "待实测"
+            basis_type = "default"
+
+        # Composite score (0..100): benchmarks dominate when measured; shrink low-sample history
         if bench_score is not None:
             comp = bench_score * 0.72
             comp += (exec_rate if exec_rate is not None else 75.0) * 0.18
             speed_bonus = max(0.0, 10.0 - ((avg_ms or 10000) / 15000.0) * 10.0)
             comp += speed_bonus
         elif exec_rate is not None:
-            comp = 40.0 + exec_rate * 0.35
+            # Bayesian shrinkage toward 55 so 1/1 never gets overstated as 75+
+            shrunk_rate = (done_n + 2.0 * 0.55) / (exec_total + 2.0) * 100.0
+            comp = 35.0 + shrunk_rate * 0.35
         else:
             comp = 52.0 if a.get("builtin") else 46.0
 
@@ -593,7 +613,7 @@ def recommend_members(
 
         reasons: list[str] = []
         if bench_score is not None:
-            reasons.append(f"实测均分 {bench_score:.0f}")
+            reasons.append(f"专项实测均分 {bench_score:.0f} (n={bench_samples})")
             if bench_pass is not None:
                 reasons.append(f"通过率 {bench_pass:.0f}%")
             if avg_ms is not None:
@@ -601,9 +621,11 @@ def recommend_members(
             if len(latest_by_suite) > 1:
                 reasons.append(f"覆盖 {len(latest_by_suite)} 类题型")
         elif exec_rate is not None:
-            reasons.append(f"历史完成率 {exec_rate:.0f}% ({done_n}/{exec_total})")
+            low_tag = " · 低样本仅供参考" if exec_total < 3 else ""
+            reasons.append(f"历史完成率 {exec_rate:.0f}% ({done_n}/{exec_total}){low_tag}")
         else:
-            reasons.append("尚无实测记录" + (" · 内置默认可用" if a.get("builtin") else ""))
+            builtin_note = " · 内置默认可用" if a.get("builtin") else ""
+            reasons.append(f"待实测（尚无专项测评）{builtin_note}")
         if a.get("running_count"):
             reasons.append("当前忙碌")
 
@@ -618,6 +640,12 @@ def recommend_members(
                 "bench_pass_rate": bench_pass,
                 "exec_pass_rate": exec_rate,
                 "avg_ms": avg_ms,
+                "sample_count": sample_count,
+                "bench_samples": bench_samples,
+                "history_samples": exec_total,
+                "confidence": confidence,
+                "confidence_label": confidence_label,
+                "basis_type": basis_type,
                 "suites_tested": sorted(latest_by_suite),
                 "reason": " · ".join(reasons),
                 "recommended": False,

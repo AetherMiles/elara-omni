@@ -6,6 +6,7 @@ import concurrent.futures
 import dataclasses
 import json
 import queue
+import re
 import threading
 import time
 import uuid
@@ -700,6 +701,99 @@ class OmniEngine:
             raise
         return user_msg
 
+    @staticmethod
+    def split_external_reasoning_and_answer(raw_text: str) -> tuple[str, str]:
+        """Separate external CLI reasoning traces (e.g. `dsh: reasoning:`) from final answer."""
+        txt = (raw_text or "").strip()
+        if not txt:
+            return "", ""
+        reasoning_parts: list[str] = []
+
+        # 1. Extract explicit <think>...</think> or <reasoning>...</reasoning> blocks
+        def _pop_tag(m: re.Match[str]) -> str:
+            inner = (m.group(1) or "").strip()
+            if inner:
+                reasoning_parts.append(inner)
+            return ""
+
+        body = re.sub(
+            r"<(?:think|thinking|reasoning)>([\s\S]*?)</(?:think|thinking|reasoning)>",
+            _pop_tag,
+            txt,
+            flags=re.IGNORECASE,
+        ).strip()
+
+        # 2. Extract `dsh: reasoning:` / `reasoning:` blocks from DSH / CLI stdout
+        lines = body.splitlines()
+        in_reasoning = False
+        clean_lines: list[str] = []
+        r_buf: list[str] = []
+        for ln in lines:
+            stripped = ln.strip()
+            low = stripped.lower()
+            if re.match(r"^(?:dsh\s*:\s*)?reasoning\s*:\s*", low):
+                in_reasoning = True
+                rest = re.sub(r"^(?:dsh\s*:\s*)?reasoning\s*:\s*", "", stripped, flags=re.I)
+                if rest:
+                    r_buf.append(rest)
+                continue
+            if re.match(r"^(?:dsh\s*:\s*)?(?:answer|response|final|output)\s*:\s*", low):
+                in_reasoning = False
+                rest = re.sub(
+                    r"^(?:dsh\s*:\s*)?(?:answer|response|final|output)\s*:\s*",
+                    "",
+                    stripped,
+                    flags=re.I,
+                )
+                if rest:
+                    clean_lines.append(rest)
+                continue
+            if in_reasoning:
+                # Transition back to answer on clearly Chinese final paragraph or markdown heading
+                cjk_cnt = len(re.findall(r"[\u4e00-\u9fff]", stripped))
+                if (
+                    cjk_cnt >= 6
+                    and not low.startswith(("maybe ", "wait", "could ", "let me ", "i should "))
+                ) or stripped.startswith(("## ", "### ", "总结", "结论", "已完成")):
+                    in_reasoning = False
+                    clean_lines.append(ln)
+                else:
+                    r_buf.append(ln)
+            else:
+                clean_lines.append(ln)
+        if r_buf:
+            reasoning_parts.append("\n".join(r_buf).strip())
+
+        answer = "\n".join(clean_lines).strip()
+        # 3. Heuristic: if leading English scratchpad paragraphs precede a Chinese answer, fold them
+        if answer:
+            paras = [p.strip() for p in re.split(r"\n{2,}", answer) if p.strip()]
+            if len(paras) >= 2:
+                en_scratch_re = re.compile(
+                    r"^(?:Could try|Maybe |Wait,|Let me |I(?:'ll| should| need to| can)|"
+                    r"No approval|So commands|First,|Next,|Hmm|Checking )",
+                    re.I,
+                )
+                lead_r: list[str] = []
+                tail_i = 0
+                for idx, para in enumerate(paras):
+                    cjk = len(re.findall(r"[\u4e00-\u9fff]", para))
+                    if cjk < 4 and (
+                        en_scratch_re.search(para)
+                        or "dsh: reasoning" in para.lower()
+                        or para.startswith(("[tool]", "$ ", "> "))
+                    ):
+                        lead_r.append(para)
+                        tail_i = idx + 1
+                    else:
+                        break
+                if lead_r and tail_i < len(paras):
+                    reasoning_parts.insert(0, "\n\n".join(lead_r))
+                    answer = "\n\n".join(paras[tail_i:]).strip()
+
+        reasoning = "\n\n".join(p for p in reasoning_parts if p).strip()
+        return answer or txt, reasoning
+
     def _run_conversation_worker(
         self,
         conv_id: str,
@@ -721,6 +815,11 @@ class OmniEngine:
         self.hub.register_run(run_id, agent_id, conv_id, user_text)
         steps_log: list[dict[str, Any]] = []
         final_text = ""
+        ext_reasoning = ""
+        eff_model_used = ch.model
+        eff_route_used = self.settings.get().billing_route
+        eff_cost_hint = ""
+        eff_perm_mode = self.settings.get().permission_mode
 
         try:
             if agent_id != "elara":
@@ -730,20 +829,44 @@ class OmniEngine:
                     {
                         "type": "step_start",
                         "conv_id": conv_id,
-                        "badge": f"● Running Agent [{agent_id}]",
+                        "badge": f"● 调用外部引擎 [{agent_id}]",
                     },
                 )
                 buf: list[str] = []
+                stream_in_reasoning = False
 
                 def _on_chunk(chunk: str) -> None:
+                    nonlocal stream_in_reasoning
                     buf.append(chunk)
+                    st = chunk.strip().lower()
+                    if re.match(r"^(?:dsh\s*:\s*)?reasoning\s*:", st):
+                        stream_in_reasoning = True
+                    elif stream_in_reasoning and len(re.findall(r"[\u4e00-\u9fff]", chunk)) >= 6:
+                        stream_in_reasoning = False
+                    ev_kind = "reasoning_delta" if stream_in_reasoning else "text_delta"
                     self.bus.publish(
-                        conv_id, {"type": "text_delta", "conv_id": conv_id, "delta": chunk}
+                        conv_id, {"type": ev_kind, "conv_id": conv_id, "delta": chunk}
                     )
 
                 eff_ch, _eff_hdrs, eff_route = self.resolve_effective_channel(ch)
                 agent_ch = self.resolve_channel_for_agent(agent_id, eff_ch)
                 extra_a = self.external_args(agent_id, agent_ch, eff_route)
+                cred_m = self.hub.creds.public_get(agent_id).get("model") or ""
+                eff_model_used = cred_m or agent_ch.model
+                eff_route_used = f"{agent_id}_cli"
+                mq_info = self.hub.list_agents_status()
+                ag_match = next((x for x in mq_info if x.get("id") == agent_id), None)
+                if ag_match:
+                    m_match = next(
+                        (
+                            m
+                            for m in (ag_match.get("models") or [])
+                            if m.get("id") == eff_model_used
+                        ),
+                        None,
+                    )
+                    if m_match and m_match.get("credits"):
+                        eff_cost_hint = str(m_match["credits"])
                 ok, out = self.hub.run_external_agent(
                     agent_id,
                     user_text,
@@ -753,11 +876,12 @@ class OmniEngine:
                     abort_event=abort_ev,
                     extra_args=extra_a,
                 )
-                final_text = out or ("执行完成。" if ok else "外部 Agent 执行失败。")
+                raw_out = out or ("执行完成。" if ok else "外部 Agent 执行失败。")
+                final_text, ext_reasoning = self.split_external_reasoning_and_answer(raw_out)
                 steps_log.append(
                     {
                         "tool": agent_id,
-                        "badge": f"● Agent [{agent_id}]",
+                        "badge": f"● 外部引擎 [{agent_id}] · {eff_model_used}",
                         "ok": ok,
                         "summary": final_text[:240],
                     }
@@ -768,6 +892,17 @@ class OmniEngine:
                     output=final_text,
                 )
             else:
+                eff_ch_el, _h_el, eff_route_used = self.resolve_effective_channel(ch)
+                eff_model_used = eff_ch_el.model
+                eff_cost_hint = (
+                    "本地 ¥0"
+                    if eff_route_used == "local_free"
+                    else (
+                        "DeepSeek 官方账号额度"
+                        if eff_route_used == "deepseek_account"
+                        else "自定义 API Key"
+                    )
+                )
                 final_text, steps_log = self._run_builtin_elara(
                     conv_id,
                     ch,
@@ -782,6 +917,9 @@ class OmniEngine:
                 )
 
             run_meta = self._telemetry.get(conv_id) or {}
+            merged_reasoning = (
+                ext_reasoning or str(run_meta.get("reasoning") or "")
+            ).strip()[:6000]
             mem_cands = (
                 self.evolution.extract_memory_candidates(user_text, final_text)
                 if not abort_ev.is_set() and not final_text.startswith("❌")
@@ -794,9 +932,12 @@ class OmniEngine:
                 steps=steps_log,
                 meta={
                     "agent_id": agent_id,
-                    "model": ch.model,
+                    "model": eff_model_used,
+                    "route": eff_route_used,
+                    "cost_hint": eff_cost_hint,
+                    "permission_mode": eff_perm_mode,
                     "goal": user_text[:200],
-                    "reasoning": str(run_meta.get("reasoning") or "")[:3000],
+                    "reasoning": merged_reasoning,
                     "elapsed_ms": int((time.monotonic() - t_start) * 1000),
                     "prompt_tokens": int(run_meta.get("prompt_tokens") or 0),
                     "completion_tokens": int(run_meta.get("completion_tokens") or 0),

@@ -83,8 +83,11 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     members=job?job.members:ready().map(a=>({...a,status:busy.includes(a.id)?"busy":"ready",role:a.subtitle||"可接收新任务"}));
     if(reset || focus>=members.length) focus=0;
     const done=members.filter(m=>m.status==="done").length;
-    $("hive-device-meta").textContent=job? (job.mode==="command"?"总指挥":job.mode==="divide"?"分工协作":"独立提案")+" · "+done+" / "+members.length+" 位完成":
-      "本机 · "+members.length+" 位就绪 · 点击工位单独派活";
+    const allInst=ready();
+    const authedCnt=allInst.filter(a=>a.auth?.authenticated).length;
+    const syncHm=new Date().toTimeString().slice(0,5);
+    $("hive-device-meta").textContent=job? (job.mode==="command"?"总指挥":job.mode==="divide"?"分工协作":"独立提案")+" · "+done+" / "+members.length+" 位完成（"+syncHm+" 同步）":
+      `本机 · 已认证可用 ${authedCnt} / 共已装 ${allInst.length} 位（与工作台同口径 · ${syncHm}）· 点击工位单独派活`;
     cr.board(job,members,status);
     $("hv-team").hidden=!job;
     $("hv-manage").hidden=!!job;
@@ -377,6 +380,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
   if($("hv-folder-pick")) $("hv-folder-pick").onclick=()=>{
     if(folderCur) $("hv-source").value=folderCur;
     $("hv-folder-dialog")?.close();
+    updatePreflight();
   };
 
   async function loadSourcePresets(){
@@ -389,7 +393,7 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
         '<button type="button" class="hv-preset-chip" data-src="'+esc(p.path)+'" title="'+esc(p.path)+'">'+esc(p.label)+'</button>'
       ).join("");
       box.querySelectorAll("[data-src]").forEach(btn=>{
-        btn.onclick=()=>{$("hv-source").value=btn.dataset.src;};
+        btn.onclick=()=>{$("hv-source").value=btn.dataset.src;updatePreflight();};
       });
     }catch{box.innerHTML="";}
   }
@@ -467,11 +471,12 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     const recReady=recommendations.filter(r=>r.recommended && ready().some(a=>a.id===r.agent_id));
     if(!recReady.length){box.classList.add("hidden");box.innerHTML="";return;}
     box.classList.remove("hidden");
-    box.innerHTML='<div class="hv-rec-head"><span><b>评分推荐人选</b>（可点右侧一键预选，最终由你确认）</span>'+
+    box.innerHTML='<div class="hv-rec-head"><span><b>评分推荐人选</b>（区分专项实测与历史统计，低样本仅供参考，最终由你确认）</span>'+
       '<button type="button" class="act-pill soft" id="btn-hv-apply-rec" style="height:26px;font-size:12px;">采用推荐</button></div>'+
-      '<div class="hv-rec-list">'+recReady.map(r=>
-        '<span class="hv-rec-chip"><b>'+esc(r.name)+'</b> · '+r.rank_score+'分（'+esc(r.reason)+'）</span>'
-      ).join("")+'</div>';
+      '<div class="hv-rec-list">'+recReady.map(r=>{
+        const confTag=r.confidence_label?' <span class="lab-conf-pill '+esc(r.confidence||"none")+'">'+esc(r.confidence_label)+'</span>':"";
+        return '<span class="hv-rec-chip"><b>'+esc(r.name)+'</b> · '+r.rank_score+'分'+confTag+'（'+esc(r.reason)+'）</span>';
+      }).join("")+'</div>';
     $("btn-hv-apply-rec").onclick=()=>{
       const recIds=new Set(recReady.map(r=>r.agent_id));
       for(const btn of $("hive-checks").querySelectorAll("[data-hive-id]")){
@@ -484,6 +489,31 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
 
   const picked=()=>[...$("hive-checks").querySelectorAll(".active")].map(b=>b.dataset.hiveId);
   let drafts={};
+  function updatePreflight(){
+    const box=$("hv-preflight-card");
+    if(!box) return;
+    const ids=picked();
+    const list=ready();
+    const chosen=ids.map(id=>list.find(a=>a.id===id)).filter(Boolean);
+    const memberNames=chosen.length?chosen.map(a=>a.name+(a.auth?.authenticated?"":"（未认证）")).join("、"):"尚未选择";
+    const src=$("hv-source")?.value.trim()||"";
+    const wsDesc=src?`独立副本复制自 ${src.split(/[\\/]/).filter(Boolean).pop()||src}（不改原目录，合入需人工确认）`:"空白隔离工位目录（纯文本方案，不触碰本机源码）";
+    const allowFiles=Boolean($("hv-files")?.checked && ids.includes("elara"));
+    const permDesc=allowFiles?"ELARA 可读写隔离副本（最多 8 轮）；不开放系统终端":"纯文字协作（默认禁止文件写入与终端）";
+    const routeMap={deepseek_account:"DeepSeek 官方账号额度",api_key:"自定义 API Key",local_free:"本地 Ollama ¥0"};
+    const routeTxt=routeMap[state.boot?.settings?.billing_route||"deepseek_account"]||"官方账号额度";
+    const extNames=chosen.filter(a=>!a.builtin).map(a=>a.name);
+    const costDesc=extNames.length?`${routeTxt} + ${extNames.join("/")} 各自账号/积分（共 ${ids.length} 路并发）`:`${routeTxt}（${ids.length||0} 个工位）`;
+    const outbound=src&&allowFiles?"任务说明 + 选定源码副本内容将发往对应模型服务商":"任务目标文本（及所选经验）将发往对应模型服务商";
+    box.innerHTML='<div class="hv-preflight-title">📋 启动前预检摘要（核对影响范围后再开始）</div>'+
+      '<div class="hv-preflight-grid">'+
+      '<div class="hv-pf-item"><b>成员</b>'+esc(memberNames)+'</div>'+
+      '<div class="hv-pf-item"><b>工作区</b>'+esc(wsDesc)+'</div>'+
+      '<div class="hv-pf-item"><b>权限边界</b>'+esc(permDesc)+'</div>'+
+      '<div class="hv-pf-item"><b>外发内容</b>'+esc(outbound)+'</div>'+
+      '<div class="hv-pf-item" style="grid-column:1/-1;"><b>计费与费用预估</b>'+esc(costDesc)+'</div>'+
+      '</div>';
+  }
   function roleFields(){
     for(const el of $("hv-roles").querySelectorAll("input")) drafts[el.dataset.id]=el.value;
     const ids=picked();
@@ -498,7 +528,8 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("hv-roles").innerHTML=ids.map((id,i)=>'<label>'+esc(ready().find(a=>a.id===id)?.name||"ELARA · 第二角色")+
       '<input class="clean-input" maxlength="120" data-id="'+esc(id)+'" placeholder="'+esc(ids.length===1?"独立完成整个目标":roles[i%roles.length]||"留空自动分配职责")+'" value="'+esc(drafts[id])+'"></label>').join("");
     $("btn-run-hive").disabled=!ids.length;
-    $("btn-run-hive").textContent=ids.length?"开始协作 · "+ids.length+(auto?" 位候选":" 个工位"):"请先选择成员";
+    $("btn-run-hive").textContent=ids.length?"确认开始协作 · "+ids.length+(auto?" 位候选":" 个工位"):"请先选择成员";
+    updatePreflight();
   }
   function sheet(job=null,member=null){
     const team=member?[member]:job?.mode==="command"?job.candidates.map(agent_id=>({agent_id})):job?.members;
@@ -536,6 +567,10 @@ window.createHiveView = function ({$, api, esc, state, isHealthy, toast, openDia
     $("hive-goal").focus();
   }
   $("hv-dual").onchange=roleFields;
+  $("hv-files")?.addEventListener("change", updatePreflight);
+  $("hv-source")?.addEventListener("input", updatePreflight);
+  $("btn-hive-sheet-close")?.addEventListener("click", ()=>$("hive-sheet").classList.add("hidden"));
+  $("btn-hive-sheet-cancel")?.addEventListener("click", ()=>$("hive-sheet").classList.add("hidden"));
   document.querySelectorAll(".hive-mode-card").forEach(b=>b.addEventListener("click",()=>queueMicrotask(roleFields)));
   let pending=false;
   $("btn-run-hive").onclick=async()=>{

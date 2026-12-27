@@ -42,11 +42,19 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
   function renderProposals() {
     const box = $("evo-proposals-list");
     if (!box) return;
+    const govBanner = `
+      <div class="concept-bar" style="margin-bottom:10px;">
+        <b>自主进化安全治理（4 步受控门禁）：</b>
+        ① <b>只读分析</b>（仅拉取公开 README/结构，不执行外部代码）→
+        ② <b>独立工位试改 + 跑测试</b>（原目录零改动）→
+        ③ <b>审阅 Diff 与测试报告</b> →
+        ④ <b>人工确认合入 + 自动备份快照（随时一键回滚）</b>。
+      </div>`;
     if (!proposals.length) {
-      box.innerHTML = '<div class="group-card pad"><div class="row-sub">还没有进化提案。点上方任意热门开源项目「提炼代码升级方案」，或在输入框粘贴 GitHub 仓库地址。</div></div>';
+      box.innerHTML = govBanner + '<div class="group-card pad"><div class="row-sub">还没有进化提案。点上方任意热门开源项目「提炼代码升级方案」，或在输入框粘贴 GitHub 仓库地址。</div></div>';
       return;
     }
-    box.innerHTML = proposals.map((p) => {
+    box.innerHTML = govBanner + proposals.map((p) => {
       const st = STATUS_META[p.status] || { lbl: p.status, cls: "" };
       const tFinal = p.tests?.final;
       const testBadge = tFinal

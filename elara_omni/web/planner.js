@@ -615,6 +615,32 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
     for (const tg of parsedDraft.tags) chips.push(`<span class="pln-chip slate">#${esc(tg)}</span>`);
     if (parsedDraft.priority === "high") chips.push('<span class="pln-chip warn">重要优先</span>');
 
+    // Live pre-save duplicate & time-slot conflict detection against existing plans!
+    const existing = (state.boot?.plans || []).map(decodePlan).filter((x) => x.kind === "task" && x.status !== "done");
+    const normTitle = parsedDraft.cleanTitle.replace(/\s+/g, "").toLowerCase();
+    const effDate = suppressDate ? "" : (parsedDraft.dueDate || selectedDay || "");
+    const effTime = suppressDate ? "" : (parsedDraft.dueTime || "");
+    const dupHit = normTitle.length >= 3 ? existing.find((t) => {
+      const tn = t.title.replace(/\s+/g, "").toLowerCase();
+      return tn === normTitle || (tn.length >= 4 && (tn.includes(normTitle) || normTitle.includes(tn)));
+    }) : null;
+    if (dupHit) {
+      chips.push(`<span class="pln-warn-chip">⚠ 疑似重复：与「${esc(dupHit.title.slice(0, 14))}」相似</span>`);
+    }
+    if (effDate && effTime) {
+      const s0 = toMin(effTime);
+      const e0 = s0 + Math.max(15, parsedDraft.durationMin || 45);
+      const confHit = existing.find((t) => {
+        if (t.due_date !== effDate || !t.due_time) return false;
+        const s1 = toMin(t.due_time);
+        const e1 = s1 + Math.max(15, t.duration_min || 45);
+        return s0 >= 0 && s1 >= 0 && s0 < e1 && s1 < e0;
+      });
+      if (confHit) {
+        chips.push(`<span class="pln-warn-chip danger">⚠ 时间冲突：与 ${esc(confHit.due_time)}「${esc(confHit.title.slice(0, 12))}」重叠</span>`);
+      }
+    }
+
     if (!chips.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
     box.classList.remove("hidden");
     box.innerHTML = `${chips.join("")}<span class="pln-arrow">→ ${esc(parsedDraft.cleanTitle)}</span>`;

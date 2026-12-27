@@ -891,6 +891,10 @@ window.createAvatarsHub = function ({
               <img src="${esc(portraitSrc(active))}" class="av-fullbody-img" alt="${esc(active.name)}" />
             </div>
           </div>
+          <div class="av-cubism-hint">
+            <span>${active.has_live2d ? "✓ 已挂载 Cubism 4 模型包（.model3.json）" : "ℹ Cubism 模式需含 .model3.json 的标准 Cubism 4 .zip；无包时可用「自制 Live2D」"}</span>
+            <button type="button" id="btn-av-quick-cubism" class="act-pill soft" style="height:24px;font-size:11.5px;padding:0 9px;">📦 导入 Cubism .zip</button>
+          </div>
         </div>
         <div class="av-hero-info">
           <div class="av-hero-top">
@@ -976,6 +980,14 @@ window.createAvatarsHub = function ({
           openRigStudioModal(active);
         }
       };
+      hero.querySelector("#btn-av-quick-cubism")?.addEventListener("click", () => {
+        const drawer = $("av-create-card");
+        if (drawer) {
+          drawer.classList.remove("hidden");
+          drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        setTimeout(() => $("av-in-live2d")?.click(), 180);
+      });
       hero.querySelectorAll("[data-stage-m]").forEach((b) => {
         b.onclick = () => {
           const target = b.dataset.stageM;

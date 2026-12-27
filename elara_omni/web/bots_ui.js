@@ -234,17 +234,30 @@ window.createBotsHub = function ({
       </div>`;
   }
 
+  function cancelWizard() {
+    wizardActive = false;
+    wizardStep = 1;
+    render();
+    toast("已取消并丢弃草稿");
+  }
+
   function renderWizardStage() {
     const nowTime = new Date().toTimeString().slice(0, 5);
     const avs = getAvatars();
     const agents = getReadyAgents();
+    const selAgentObj = agents.find((a) => a.id === wizardDraft.agent_id) || agents[0];
+    const permLbl = {
+      confirm_writes: "工作区内修改（写前弹窗确认）",
+      auto_safe: "工作区内安全自动（免逐次确认）",
+      read_only: "仅只读（禁止文件写入）",
+    }[state.boot?.settings?.permission_mode || "confirm_writes"] || "工作区内修改（写前弹窗确认）";
     const step2Html = wizardStep === 2 ? `
       <div class="bot-wiz-user-reply">
         <div class="bot-wiz-user-bubble">${esc(wizardDraft.goal_label)}</div>
       </div>
       <div class="bot-wiz-bubble">很好！给这位新 Bot 起个名字，选一个 Q 版形象和已登录的驱动引擎即可开聊。</div>
       <div class="bot-wiz-card is-step2">
-        <div class="bot-wiz-card-h">定制你的专属 Bot</div>
+        <div class="bot-wiz-card-h">步骤 2/2 · 定制你的专属 Bot</div>
         <div class="bot-wiz-field">
           <label>Bot 名称</label>
           <input id="bot-wiz-name" class="clean-input" value="${esc(wizardDraft.name)}" maxlength="40" placeholder="例如：研发周报 Bot" />
@@ -262,7 +275,7 @@ window.createBotsHub = function ({
           </div>
         </div>
         <div class="bot-wiz-field">
-          <label>驱动引擎（仅列本机已就绪）</label>
+          <label>驱动引擎（仅列本机已认证可用）</label>
           <div class="bot-wiz-eng-row">
             ${agents.map((a) => `
               <button type="button" class="bot-wiz-eng-btn ${a.id === wizardDraft.agent_id ? "active" : ""}" data-wiz-eng="${esc(a.id)}">
@@ -274,23 +287,37 @@ window.createBotsHub = function ({
           <label>专属工作区路径（选填）</label>
           <input id="bot-wiz-ws" class="clean-input" value="${esc(wizardDraft.workspace)}" placeholder="留空使用默认工作区" />
         </div>
+        <div class="bot-wiz-summary">
+          <b>创建前配置与权限摘要：</b>将创建一个独立对话 Bot（驱动：<b>${esc(selAgentObj?.name || wizardDraft.agent_id)}</b>${selAgentObj?.selected_model ? ` · 模型 <code>${esc(selAgentObj.selected_model)}</code>` : ""}），默认工作区：<b>${esc(wizardDraft.workspace || "本机默认工作区")}</b>，继承权限：<b>${esc(permLbl)}</b>。取消不会保留任何草稿或空白对话。
+        </div>
         <div class="bot-wiz-foot-acts">
-          <button type="button" id="btn-bot-wiz-back" class="act-pill neutral">← 重选目标</button>
-          <button type="button" id="btn-bot-wiz-create" class="bot-ob-cta sm">✨ 创建并立即对话</button>
+          <div style="display:flex;gap:6px;">
+            <button type="button" id="btn-bot-wiz-back" class="act-pill neutral">← 返回上一步</button>
+            <button type="button" id="btn-bot-wiz-cancel2" class="act-pill neutral">取消草稿</button>
+          </div>
+          <button type="button" id="btn-bot-wiz-create" class="bot-ob-cta sm">✨ 确认创建并对话</button>
         </div>
       </div>` : "";
 
     return `
       <div class="bot-wiz-stage">
+        <div class="bot-wiz-stepper">
+          <div class="bot-wiz-steps-track">
+            <span class="${wizardStep === 1 ? "is-cur" : "is-done"}">${wizardStep > 1 ? "✓" : "1."} 选择目标</span>
+            <span>→</span>
+            <span class="${wizardStep === 2 ? "is-cur" : ""}">2. 配置形象、引擎与权限</span>
+          </div>
+          <button type="button" id="btn-bot-wiz-cancel" class="act-pill neutral" style="height:28px;font-size:12px;">取消 / 删除草稿</button>
+        </div>
         <div class="bot-wiz-header">
           <img src="${esc(wizardDraft.icon_url)}" class="bot-wiz-av-lg" alt="Bot" />
-          <div class="bot-wiz-title">${esc(wizardDraft.name || "Bot")}</div>
-          <div class="bot-wiz-time">今天 ${esc(nowTime)}</div>
+          <div class="bot-wiz-title">${esc(wizardDraft.name || "新建专属 Bot")}</div>
+          <div class="bot-wiz-time">步骤 ${wizardStep} / 2 · ${esc(nowTime)}</div>
         </div>
         <div class="bot-wiz-thread">
           <div class="bot-wiz-bubble">Hi！告诉我你想完成什么，我们从第一步开始。</div>
           <div class="bot-wiz-card ${wizardStep > 1 ? "is-done" : ""}">
-            <div class="bot-wiz-card-h">你最想先让我帮你做什么？</div>
+            <div class="bot-wiz-card-h">步骤 1/2 · 你最想先让我帮你做什么？</div>
             <div class="bot-wiz-opts">
               ${GOAL_OPTIONS.map((o) => `
                 <button type="button" class="bot-wiz-opt ${wizardDraft.goal_category === o.key && wizardStep > 1 ? "selected" : ""}" data-wiz-goal="${o.key}">
@@ -327,7 +354,8 @@ window.createBotsHub = function ({
       pillsHtml += `
         <span class="bot-pill-tab active is-draft">
           <img src="${esc(wizardDraft.icon_url)}" alt="" />
-          <span>${esc(wizardDraft.name || "新建 Bot…")}</span>
+          <span>草稿 · ${esc(wizardDraft.name || `步骤 ${wizardStep}/2`)}</span>
+          <button type="button" class="bot-pill-del" id="btn-bot-draft-drop" title="放弃并删除草稿">✕</button>
         </span>`;
     }
     if (filtered.length) {
@@ -385,6 +413,9 @@ window.createBotsHub = function ({
           render();
         };
       });
+      if ($("btn-bot-draft-drop")) $("btn-bot-draft-drop").onclick = cancelWizard;
+      if ($("btn-bot-wiz-cancel")) $("btn-bot-wiz-cancel").onclick = cancelWizard;
+      if ($("btn-bot-wiz-cancel2")) $("btn-bot-wiz-cancel2").onclick = cancelWizard;
       if ($("btn-bot-wiz-back")) $("btn-bot-wiz-back").onclick = () => { wizardStep = 1; render(); };
       if ($("btn-bot-wiz-create")) $("btn-bot-wiz-create").onclick = submitWizard;
     } else {

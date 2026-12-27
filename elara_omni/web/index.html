@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.30.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.31.0" />
   <link rel="stylesheet" href="/voice.css?v=31" />
   <link rel="stylesheet" href="/call.css?v=34" />
   <link rel="stylesheet" href="/planner.css?v=31" />
@@ -41,37 +41,37 @@
         </div>
       </div>
 
-      <!-- ChatGPT-Clean 5-Row Primary Nav + Collapsible More Drawer -->
+      <!-- ChatGPT-Clean Primary Nav (Core daily workflows visible + Collapsible More Drawer) -->
       <nav class="sb-nav">
-        <button id="btn-new-chat" type="button" class="sb-nav-btn is-primary-cta">
+        <button id="btn-new-chat" type="button" class="sb-nav-btn is-primary-cta" title="新建对话 (Ctrl+N)">
           <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>新对话
         </button>
-        <button class="sb-nav-btn active" data-nav="home">
+        <button class="sb-nav-btn active" data-nav="home" title="总览工作台：待审、状态与快速派活">
           <svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>工作台
         </button>
-        <button class="sb-nav-btn" data-nav="companion">
+        <button class="sb-nav-btn" data-nav="hive" title="蜂巢总部：多 Agent 分工协作与独立工位合入">
+          <svg viewBox="0 0 24 24"><polygon points="12 2 20 6.5 20 15.5 12 20 4 15.5 4 6.5 12 2"/><circle cx="12" cy="11" r="2.2"/></svg>蜂巢协作
+        </button>
+        <button class="sb-nav-btn" data-nav="companion" title="自然语言日程规划、番茄专注与 Cortex 长期记忆">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>伴侣与规划
         </button>
-        <button class="sb-nav-btn" data-nav="bots">
+        <button class="sb-nav-btn" data-nav="bots" title="定制专属角色与固定人设对话 Bot">
           <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="13" rx="4"/><path d="M12 2v4M9 12h.01M15 12h.01M9.5 16c1.5 1 3.5 1 5 0"/></svg>专属 Bot
         </button>
-        <button id="btn-sb-more-toggle" type="button" class="sb-more-toggle">
+        <button id="btn-sb-more-toggle" type="button" class="sb-more-toggle" title="展开数字人、Skydive、Agent 与模型中心">
           <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
-          <span>更多</span>
+          <span>更多功能</span>
           <svg class="sb-more-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div id="sb-nav-more" class="sb-nav-more collapsed">
           <button class="sb-nav-btn" data-nav="chat">
             <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>当前对话
           </button>
-          <button class="sb-nav-btn" data-nav="hive">
-            <svg viewBox="0 0 24 24"><polygon points="12 2 20 6.5 20 15.5 12 20 4 15.5 4 6.5 12 2"/><circle cx="12" cy="11" r="2.2"/></svg>蜂巢协作
-          </button>
           <button class="sb-nav-btn" data-nav="avatars">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M19 4l.8 2.2L22 7l-2.2.8L19 10l-.8-2.2L16 7l2.2-.8z"/></svg>数字人资产
           </button>
           <button class="sb-nav-btn" data-nav="skydive">
-            <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Skydive
+            <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Skydive 控屏
           </button>
           <button class="sb-nav-btn" data-nav="agents">
             <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>Agent 中心
@@ -902,6 +902,21 @@
 
             <!-- PC Live Stage -->
             <div id="sky-pc-pane">
+            <!-- Sticky Top Control & Tri-Status Dock (Always visible in 1024x640 first fold!) -->
+            <div id="sky-sticky-dock" class="sky-sticky-dock">
+              <div class="sky-status-trio">
+                <span id="sky-st-share" class="tag-pill">画面共享：未开启</span>
+                <span id="sky-st-listen" class="tag-pill">语音监听：未开启</span>
+                <span id="sky-st-ctrl" class="tag-pill ok">桌面控制：待命（可急停）</span>
+              </div>
+              <div class="sky-dock-btns">
+                <button id="btn-sky-watch" class="act-pill primary" style="height:31px;font-size:12.5px;">开启实时看屏</button>
+                <button id="btn-sky-mic" class="act-pill soft" style="height:31px;font-size:12.5px;">开始全双工语音</button>
+                <button id="btn-sky-fs" class="act-pill neutral" style="height:31px;font-size:12.5px;">全屏查看</button>
+                <button id="btn-sky-estop" class="act-pill danger" style="height:31px;font-size:12.5px;">⏹ 急停 (Esc×2)</button>
+              </div>
+            </div>
+
             <div class="sky-orb-bar">
               <div id="sky-orb" class="voice-orb">
                 <span class="vbar"></span><span class="vbar"></span><span class="vbar"></span><span class="vbar"></span><span class="vbar"></span>
@@ -990,14 +1005,8 @@
             </div>
 
             <div class="group-card pad">
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-                <button id="btn-sky-watch" class="act-pill primary">开启实时看屏</button>
-                <button id="btn-sky-fs" class="act-pill neutral">全屏查看</button>
-                <button id="btn-sky-mic" class="act-pill soft">开始全双工语音</button>
-                <button id="btn-sky-estop" class="act-pill danger">急停 (Esc×2)</button>
-              </div>
               <div style="display:flex;gap:8px;">
-                <input id="sky-text-input" class="clean-input" placeholder="或直接打字下达看屏指令…" />
+                <input id="sky-text-input" class="clean-input" placeholder="或直接打字下达看屏指令（上方可随时启停看屏、语音监听与急停）…" />
                 <button id="btn-sky-send" class="act-pill primary">发送</button>
               </div>
               <div id="sky-reply-box" class="sky-reply-box hidden"></div>
@@ -1120,7 +1129,10 @@
         <div class="scroll-view">
           <div class="page-wrap">
             <h1 class="page-title">Agent</h1>
-            <p class="page-subtitle">本机</p>
+            <p class="page-subtitle">本机执行引擎管理与能力实测</p>
+            <div class="concept-bar">
+              <b>概念速览：</b><b>专属 Bot</b> = 固定人设的个人对话角色；<b>Agent</b> = 底层执行引擎（内置 ELARA、官方 DSH、WorkBuddy、Qoder 等）；<b>蜂巢</b> = 拉多个已认证 Agent 在独立工位分工协作。
+            </div>
 
             <div class="group-card">
               <div class="group-row clickable" id="btn-agent-go-hive">
@@ -1140,7 +1152,7 @@
 
             <section id="agent-lab">
               <h2>能力评估</h2><p id="lab-meta">正在读取本机记录…</p>
-              <p>展开成员查看记录。完成次数只统计正常结束与失败的执行，取最近 300 项后台任务和 100 组蜂巢。结果质量按固定题集实测，并用于蜂巢派活推荐（仍由你确认人选）。</p>
+              <p><b>口径说明：</b><b>历史完成率</b>仅统计日常对话与蜂巢被动记录（样本 &lt; 3 会标「低样本 · 仅供参考」）；<b>专项实测</b>是在独立沙箱跑固定题集的客观得分；<b>「待实测」</b>表示尚未在该题集跑过测评，勾选后点「选择后实测」即可生成可靠对比。</p>
               <div class="lab-controls">
                 <select id="lab-suite" class="clean-select" aria-label="选择测评题集">
                   <option value="files-v1">合成文件 · 定位与改写</option>
@@ -1536,13 +1548,16 @@
                 <div class="row-body"><div class="row-title">Agent</div></div>
                 <div class="row-tail"><span id="set-cur-agent-lbl">ELARA Omni</span><span class="chev">›</span></div>
               </div>
-              <div class="group-row" data-kw="权限 安全 permission">
+              <div class="group-row" data-kw="权限 安全 permission 写前确认 工作区">
                 <span class="ico-badge round ico-blue"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
-                <div class="row-body"><div class="row-title">权限</div></div>
+                <div class="row-body">
+                  <div class="row-title">权限（写入与执行边界）</div>
+                  <div class="row-sub">「工作区内修改」默认即「写前确认」：读文件自动放行，修改/写入/装软件前弹窗确认</div>
+                </div>
                 <select id="set-perm" class="clean-select">
-                  <option value="confirm_writes" data-sub="写操作、装软件前弹窗确认">写操作前确认</option>
-                  <option value="auto_safe" data-sub="安全命令与读操作自动通过">安全操作自动执行</option>
-                  <option value="read_only" data-sub="仅观察与分析，禁止改动">仅只读观察</option>
+                  <option value="confirm_writes" data-sub="读文件自动放行；改文件/写文件/高危命令前均弹窗确认">工作区内修改（写前确认）</option>
+                  <option value="auto_safe" data-sub="工作区内常规读写与测试自动执行；系统级高危仍拦截">安全自动（免逐次确认）</option>
+                  <option value="read_only" data-sub="仅观察与分析，禁止任何写入与修改">仅只读（禁止写入）</option>
                 </select>
               </div>
               <div class="group-row" data-kw="步数 轮次 上限 steps turns">
@@ -1795,11 +1810,14 @@
             <div class="row-tail"><span id="insp-steps-val">24 步</span><span class="chev">›</span></div>
           </div>
           <div class="group-row no-ico">
-            <div class="row-body"><div class="row-title" style="font-size:14px;">权限</div></div>
+            <div class="row-body">
+              <div class="row-title" style="font-size:14px;">权限</div>
+              <div class="row-sub" style="font-size:11.5px;">控制文件写入前是否弹窗确认</div>
+            </div>
             <select id="insp-perm-sel" class="clean-select" style="font-size:13px;">
-              <option value="confirm_writes" data-sub="写操作前弹窗确认">工作区内修改</option>
-              <option value="auto_safe" data-sub="安全命令自动执行">安全自动</option>
-              <option value="read_only" data-sub="仅只读不修改文件">仅只读</option>
+              <option value="confirm_writes" data-sub="工作区内修改：读自动，写文件/高危命令前弹窗确认">工作区内修改（写前确认）</option>
+              <option value="auto_safe" data-sub="工作区内安全读写自动执行，系统高危仍拦截">安全自动（免逐次确认）</option>
+              <option value="read_only" data-sub="仅只读不修改任何文件">仅只读（禁止写入）</option>
             </select>
           </div>
           <div class="group-row no-ico">
@@ -1827,6 +1845,9 @@
       </div>
 
       <div id="insp-body-plugins" class="inspector-body hidden">
+        <div class="concept-bar" style="margin:0 0 10px;">
+          <b>权限与数据去向：</b>本地插件（如 DevHub 只读桥、文件与规划工具）默认<b>纯本机运行</b>；仅当你发送消息或勾选「看屏/附件」时，对应正文才会发往所选模型服务商。写操作受上方权限策略约束。
+        </div>
         <div id="insp-plugins-list" class="group-card" style="margin-bottom:0;"></div>
       </div>
 
@@ -1840,15 +1861,16 @@
 
   <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
 
-  <!-- ── Model & Thinking Effort Bottom Sheet (Exact DSH Go model_sheet.dart) ── -->
+  <!-- ── Model & Thinking Effort Bottom Sheet (Exact DSH Go model_sheet.dart + Explicit Close & Esc) ── -->
   <div id="model-sheet" class="sheet-backdrop hidden">
     <div class="sheet-panel">
       <div class="sheet-handle"></div>
       <div class="sheet-title">
         <span>选择模型与思考深度</span>
-        <div style="display:flex;gap:6px;">
+        <div style="display:flex;gap:6px;align-items:center;">
           <button id="btn-sheet-open-apihub" class="act-pill neutral" style="height:28px;font-size:12px;">管理 API</button>
           <button id="btn-sheet-refresh-models" class="act-pill soft" style="height:28px;font-size:12px;">刷新模型</button>
+          <button id="btn-model-sheet-close" type="button" class="sheet-close-x" title="关闭 (Esc)" aria-label="关闭">✕</button>
         </div>
       </div>
 
@@ -1932,61 +1954,69 @@
     </div>
   </dialog>
   <div id="hive-sheet" class="sheet-backdrop hidden">
-    <div class="sheet-panel">
+    <div class="sheet-panel has-sticky">
       <div class="sheet-handle"></div>
-      <div class="sheet-title">派发任务</div>
-      <textarea id="hive-goal" maxlength="12000" class="clean-input" rows="3" placeholder="想做成什么？"></textarea>
-      <details id="hv-lessons"><summary>技能与经验 · <span id="cr-chosen"></span></summary>
-        <input type="search" id="cr-query" class="clean-input" placeholder="筛选方法、版本或经验">
-        <div id="cr-options"></div></details>
-      <div class="section-eyebrow">协作方式</div>
-      <div class="hive-mode-grid">
-        <button class="hive-mode-card" data-hive-mode="command">
-          <svg width="72" height="32" viewBox="0 0 72 32"><path d="M36 6V17M12 27V17H60V27M36 17V27" stroke="#6889d3" stroke-width="2" fill="none"/><g fill="#5f82cf"><circle cx="36" cy="6" r="6"/><circle cx="12" cy="27" r="5"/><circle cx="36" cy="27" r="5"/><circle cx="60" cy="27" r="5"/></g></svg>
-          <h4>总指挥</h4><p>选人、拆解与验收</p>
-        </button>
-        <button class="hive-mode-card active" data-hive-mode="divide">
-          <svg width="72" height="32" viewBox="0 0 72 32" fill="none">
-            <polygon points="12,6 20,10 20,22 12,26 4,22 4,10" stroke="#4C63B6" stroke-width="1.6" fill="#E4EAFC"/>
-            <path d="M22 16 L46 7 M22 16 L46 16 M22 16 L46 25" stroke="#D99B38" stroke-width="1.6"/>
-            <polygon points="56,2 62,5 62,11 56,14 50,11 50,5" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
-            <polygon points="56,11 62,14 62,20 56,23 50,20 50,14" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
-            <polygon points="56,20 62,23 62,29 56,32 50,29 50,23" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
-          </svg>
-          <h4>分工做</h4>
-          <p>拆成几件，各做一份</p>
-        </button>
-        <button class="hive-mode-card" data-hive-mode="parallel">
-          <svg width="72" height="32" viewBox="0 0 72 32" fill="none">
-            <polygon points="12,3 18,6 18,12 12,15 6,12 6,6" stroke="#8C95A8" stroke-width="1.4" fill="#FDF0DB"/>
-            <polygon points="12,17 18,20 18,26 12,29 6,26 6,20" stroke="#8C95A8" stroke-width="1.4" fill="#FDF0DB"/>
-            <path d="M20 9 L46 16 M20 23 L46 16" stroke="#8C95A8" stroke-width="1.5"/>
-            <polygon points="56,6 64,10 64,22 56,26 48,22 48,10" stroke="#4C63B6" stroke-width="1.6" fill="#E4EAFC"/>
-          </svg>
-          <h4>各想各的</h4>
-          <p>都答一遍，再合成结论</p>
-        </button>
+      <div class="sheet-title">
+        <span>派发任务</span>
+        <button id="btn-hive-sheet-close" type="button" class="sheet-close-x" title="关闭 (Esc)" aria-label="关闭">✕</button>
       </div>
+      <div class="sheet-scroll-body">
+        <textarea id="hive-goal" maxlength="12000" class="clean-input" rows="3" placeholder="想做成什么？"></textarea>
+        <details id="hv-lessons"><summary>技能与经验 · <span id="cr-chosen"></span></summary>
+          <input type="search" id="cr-query" class="clean-input" placeholder="筛选方法、版本或经验">
+          <div id="cr-options"></div></details>
+        <div class="section-eyebrow">协作方式</div>
+        <div class="hive-mode-grid">
+          <button class="hive-mode-card" data-hive-mode="command">
+            <svg width="72" height="32" viewBox="0 0 72 32"><path d="M36 6V17M12 27V17H60V27M36 17V27" stroke="#6889d3" stroke-width="2" fill="none"/><g fill="#5f82cf"><circle cx="36" cy="6" r="6"/><circle cx="12" cy="27" r="5"/><circle cx="36" cy="27" r="5"/><circle cx="60" cy="27" r="5"/></g></svg>
+            <h4>总指挥</h4><p>选人、拆解与验收</p>
+          </button>
+          <button class="hive-mode-card active" data-hive-mode="divide">
+            <svg width="72" height="32" viewBox="0 0 72 32" fill="none">
+              <polygon points="12,6 20,10 20,22 12,26 4,22 4,10" stroke="#4C63B6" stroke-width="1.6" fill="#E4EAFC"/>
+              <path d="M22 16 L46 7 M22 16 L46 16 M22 16 L46 25" stroke="#D99B38" stroke-width="1.6"/>
+              <polygon points="56,2 62,5 62,11 56,14 50,11 50,5" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
+              <polygon points="56,11 62,14 62,20 56,23 50,20 50,14" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
+              <polygon points="56,20 62,23 62,29 56,32 50,29 50,23" stroke="#4C63B6" stroke-width="1.4" fill="#FDF0DB"/>
+            </svg>
+            <h4>分工做</h4>
+            <p>拆成几件，各做一份</p>
+          </button>
+          <button class="hive-mode-card" data-hive-mode="parallel">
+            <svg width="72" height="32" viewBox="0 0 72 32" fill="none">
+              <polygon points="12,3 18,6 18,12 12,15 6,12 6,6" stroke="#8C95A8" stroke-width="1.4" fill="#FDF0DB"/>
+              <polygon points="12,17 18,20 18,26 12,29 6,26 6,20" stroke="#8C95A8" stroke-width="1.4" fill="#FDF0DB"/>
+              <path d="M20 9 L46 16 M20 23 L46 16" stroke="#8C95A8" stroke-width="1.5"/>
+              <polygon points="56,6 64,10 64,22 56,26 48,22 48,10" stroke="#4C63B6" stroke-width="1.6" fill="#E4EAFC"/>
+            </svg>
+            <h4>各想各的</h4>
+            <p>都答一遍，再合成结论</p>
+          </button>
+        </div>
 
-      <div class="section-eyebrow" style="padding-top:4px;">候选成员 · 只授权勾选的工具</div>
-      <div id="hv-recommend" class="hv-recommend hidden"></div>
-      <div id="hive-checks" class="h-scroll-row" style="margin-bottom:12px;"></div>
+        <div class="section-eyebrow" style="padding-top:4px;">候选成员 · 只授权勾选的工具</div>
+        <div id="hv-recommend" class="hv-recommend hidden"></div>
+        <div id="hive-checks" class="h-scroll-row" style="margin-bottom:12px;"></div>
 
-      <label id="hv-dual-wrap" hidden><input id="hv-dual" type="checkbox"> ELARA 分饰两个角色，分别调用模型</label>
-      <div id="hv-roles"></div>
-      <p id="cr-cost" class="hv-tip"></p>
-      <label class="section-eyebrow" for="hv-source">独立工作区 · 可选导入</label>
-      <div class="hv-source-row">
-        <input id="hv-source" class="clean-input" placeholder="留空创建空目录，或点右侧选择项目目录">
-        <button type="button" id="btn-hv-browse" class="act-pill soft" style="white-space:nowrap;">📁 浏览</button>
+        <label id="hv-dual-wrap" hidden><input id="hv-dual" type="checkbox"> ELARA 分饰两个角色，分别调用模型</label>
+        <div id="hv-roles"></div>
+        <p id="cr-cost" class="hv-tip"></p>
+        <label class="section-eyebrow" for="hv-source">独立工作区 · 可选导入</label>
+        <div class="hv-source-row">
+          <input id="hv-source" class="clean-input" placeholder="留空创建空目录，或点右侧选择项目目录">
+          <button type="button" id="btn-hv-browse" class="act-pill soft" style="white-space:nowrap;">📁 浏览</button>
+        </div>
+        <div id="hv-source-presets" class="hv-preset-row"></div>
+        <p class="hv-tip">每个工位单独复制常见源码和文档（最多 64 MB / 2500 文件，不直接修改原目录；合入需人工审阅差异）。</p>
+        <label id="hv-permit"><input type="checkbox" id="hv-files"> 允许 ELARA 在本次副本中读写文本</label>
+        <p class="hv-tip">开启后，读取的内容可发给当前模型，每个内置工位最多 8 轮。默认只用文字，不开放终端。</p>
+        <div id="hv-preflight-card" class="hv-preflight-card"></div>
+        <div id="hive-ws-pill" hidden></div>
       </div>
-      <div id="hv-source-presets" class="hv-preset-row"></div>
-      <p class="hv-tip">每个工位单独复制常见源码和文档，最多 64 MB 或 2500 个文件。请先移除敏感内容。总指挥会收到文件名。外部 CLI 可读写副本。独立目录不提供系统级沙箱。</p>
-      <label id="hv-permit"><input type="checkbox" id="hv-files"> 允许 ELARA 在本次副本中读写文本</label>
-      <p class="hv-tip">开启后，读取的内容可发给当前模型，每个内置工位最多 8 轮。默认只用文字，不开放终端。</p>
-      <div id="hive-ws-pill" hidden></div>
-      <button id="btn-run-hive" class="act-pill primary" style="width:100%;height:42px;font-size:15px;">开始</button>
-      <div class="section-foot" style="text-align:center;">生成的文件保留在本机，不自动写回源目录。</div>
+      <div class="sheet-sticky-foot">
+        <button type="button" id="btn-hive-sheet-cancel" class="act-pill neutral" style="height:40px;padding:0 18px;">取消</button>
+        <button id="btn-run-hive" class="act-pill primary" style="flex:1;height:40px;font-size:14.5px;">确认开始协作</button>
+      </div>
     </div>
   </div>
 
@@ -2341,21 +2371,21 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js?v=1.4.0"></script>
-  <script src="/mobile_local_backend.js?v=35"></script>
+  <script src="/mobile_local_backend.js?v=36"></script>
   <script src="/ui_popovers.js?v=31"></script>
   <script src="/stage3d.js?v=31"></script>
   <script src="/stage_live2d.js?v=31"></script>
   <script src="/stage_rig2d.js?v=33"></script>
   <script src="/call_stage.js?v=32"></script>
-  <script src="/avatars_ui.js?v=34"></script>
-  <script src="/bots_ui.js?v=35"></script>
-  <script src="/command.js?v=31"></script>
-  <script src="/hive.js?v=17"></script>
-  <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=31"></script>
-  <script src="/skydive.js?v=31"></script>
-  <script src="/features.js?v=31"></script>
-  <script src="/evolve.js?v=31"></script>
-  <script src="/app.js?v=35"></script>
+  <script src="/avatars_ui.js?v=36"></script>
+  <script src="/bots_ui.js?v=36"></script>
+  <script src="/command.js?v=36"></script>
+  <script src="/hive.js?v=18"></script>
+  <script src="/lab.js?v=18"></script>
+  <script src="/planner.js?v=36"></script>
+  <script src="/skydive.js?v=36"></script>
+  <script src="/features.js?v=36"></script>
+  <script src="/evolve.js?v=36"></script>
+  <script src="/app.js?v=36"></script>
 </body>
 </html>

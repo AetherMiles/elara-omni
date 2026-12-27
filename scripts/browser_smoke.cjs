@@ -195,12 +195,18 @@ async function main() {
       const sheetOpen = !document.getElementById("hive-sheet").classList.contains("hidden");
       const hasBrowse = !!document.getElementById("btn-hv-browse");
       const hasCleanup = !!document.getElementById("hv-cleanup");
+      const hasPreflight = (document.getElementById("hv-preflight-card")?.textContent || "").includes("启动前预检摘要");
+      const hasStickyCancel = !!document.getElementById("btn-hive-sheet-cancel");
       const presets = document.querySelectorAll("#hv-source-presets .hv-preset-chip").length;
-      document.getElementById("hive-sheet").classList.add("hidden");
-      return { sheetOpen, hasBrowse, hasCleanup, presets };
+      document.getElementById("btn-hive-sheet-close")?.click();
+      const sheetClosed = document.getElementById("hive-sheet").classList.contains("hidden");
+      return { sheetOpen, sheetClosed, hasBrowse, hasCleanup, hasPreflight, hasStickyCancel, presets };
     })()`);
     console.log("[2/5] Hive Sheet:", JSON.stringify(hiveCheck));
     assert.equal(hiveCheck.sheetOpen, true);
+    assert.equal(hiveCheck.sheetClosed, true, "Hive sheet close button must dismiss sheet");
+    assert.equal(hiveCheck.hasPreflight, true, "Hive sheet must show preflight summary before start");
+    assert.equal(hiveCheck.hasStickyCancel, true, "Hive sheet must pin Cancel button in sticky footer");
     assert.equal(hiveCheck.hasBrowse, true);
     assert.equal(hiveCheck.hasCleanup, true);
     assert.ok(hiveCheck.presets >= 1, "Expected at least 1 quick project preset");
@@ -370,7 +376,42 @@ async function main() {
     assert.equal(navCheck.nlpOk, true, "Chinese NLP planner must parse 18:40 & 今晚 live");
     assert.equal(navCheck.phonePaneVisible, true, "Skydive phone self-control pane must open");
 
-    // 5) Mobile viewport (390x844) overflow check on Home
+    // 5) 1024x640 compact laptop check (Skydive controls above fold + Model Sheet Esc close + Bot cancel) & Mobile 390px
+    await client.send("Emulation.setDeviceMetricsOverride", {
+      width: 1024,
+      height: 640,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const laptopCheck = await client.eval(`(async () => {
+      document.querySelector('[data-nav="skydive"]').click();
+      await new Promise(r => setTimeout(r, 250));
+      const watchRect = document.getElementById("btn-sky-watch")?.getBoundingClientRect();
+      const estopRect = document.getElementById("btn-sky-estop")?.getBoundingClientRect();
+      const skyAboveFold = Boolean(watchRect && estopRect && watchRect.bottom <= 640 && estopRect.bottom <= 640);
+      // Verify Model Sheet opens & closes via Escape key
+      document.querySelector('[data-nav="chat"]').click();
+      await new Promise(r => setTimeout(r, 200));
+      document.getElementById("btn-model-capsule")?.click();
+      await new Promise(r => setTimeout(r, 150));
+      const modelOpened = !document.getElementById("model-sheet").classList.contains("hidden");
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      const modelClosedByEsc = document.getElementById("model-sheet").classList.contains("hidden");
+      // Verify Avatars always shows Cubism requirement hint
+      document.querySelector('[data-nav="avatars"]').click();
+      await new Promise(r => setTimeout(r, 250));
+      const hasCubismHint = !!document.querySelector(".av-cubism-hint");
+      const overflow1024 = document.documentElement.scrollWidth - window.innerWidth;
+      return { skyAboveFold, modelOpened, modelClosedByEsc, hasCubismHint, overflow1024 };
+    })()`);
+    console.log("[4.5/5] Laptop 1024x640 Audit:", JSON.stringify(laptopCheck));
+    assert.equal(laptopCheck.skyAboveFold, true, "Skydive watch & E-stop must be visible above 640px fold");
+    assert.equal(laptopCheck.modelOpened, true, "Model sheet must open");
+    assert.equal(laptopCheck.modelClosedByEsc, true, "Escape key must close Model sheet");
+    assert.equal(laptopCheck.hasCubismHint, true, "Avatars hero must always display Cubism prerequisite & import entry");
+    assert.ok(laptopCheck.overflow1024 <= 2, `1024px horizontal overflow: ${laptopCheck.overflow1024}px`);
+
     await client.send("Emulation.setDeviceMetricsOverride", {
       width: 390,
       height: 844,

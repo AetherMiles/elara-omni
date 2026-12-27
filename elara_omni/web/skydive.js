@@ -53,12 +53,20 @@ window.createSkydive = function ({ $, api, esc, state, toast, enhanceSelects, se
   function setSkyOrbState(mode, label) {
     const orb = $("sky-orb");
     const pill = $("sky-state-pill");
-    if (!orb || !pill) return;
-    orb.classList.remove("listening", "speaking");
-    if (mode === "listening") orb.classList.add("listening");
-    if (mode === "speaking") orb.classList.add("speaking");
-    pill.textContent = label || "待命";
-    pill.className = `tag-pill ${mode === "listening" ? "ok" : mode === "speaking" ? "active" : ""}`;
+    if (orb) {
+      orb.classList.remove("listening", "speaking");
+      if (mode === "listening") orb.classList.add("listening");
+      if (mode === "speaking") orb.classList.add("speaking");
+    }
+    if (pill) {
+      pill.textContent = label || "待命";
+      pill.className = `tag-pill ${mode === "listening" ? "ok" : mode === "speaking" ? "active" : ""}`;
+    }
+    const ls = $("sky-st-listen");
+    if (ls) {
+      ls.textContent = mode === "listening" ? "语音监听：聆听中" : (mode === "speaking" ? "语音监听：播报中" : "语音监听：未开启");
+      ls.className = `tag-pill ${mode === "listening" ? "ok" : mode === "speaking" ? "active" : ""}`;
+    }
   }
 
   let ttsDoneResolver = null;

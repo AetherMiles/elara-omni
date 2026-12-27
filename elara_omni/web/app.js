@@ -666,11 +666,25 @@
   function renderInspectorPlugins() {
     const box = $("insp-plugins-list");
     const items = state.boot?.plugins_overview || [];
+    const flowMeta = (p) => {
+      const n = String((p.name || "") + " " + (p.desc || "")).toLowerCase();
+      if (n.includes("web") || n.includes("search") || n.includes("联网")) {
+        return '<span class="tag-pill">联网只读 · 仅发检索词</span>';
+      }
+      if (n.includes("devhub") || n.includes("bridge") || n.includes("桥")) {
+        return '<span class="tag-pill ok">纯本机只读 · 写需审批</span>';
+      }
+      if (n.includes("cua") || n.includes("screen") || n.includes("桌面") || n.includes("手机")) {
+        return '<span class="tag-pill warn">控机动作 · 写前确认/急停</span>';
+      }
+      return '<span class="tag-pill ok">本机工具 · 受权限策略约束</span>';
+    };
     box.innerHTML = items.map((p) => `
       <div class="group-row no-ico">
         <div class="row-body">
           <div class="row-title" style="font-size:14px;">${esc(p.name)}</div>
           <div class="row-sub">${esc(p.desc)}</div>
+          <div style="margin-top:4px;">${flowMeta(p)}</div>
         </div>
         <span class="tag-pill ${p.enabled ? "ok" : ""}">${p.enabled ? "已启用" : "已停用"}</span>
       </div>
@@ -769,10 +783,46 @@
   const msgHtmlCache = new Map();
   const convMsgsCache = new Map();
 
-  function renderMdCached(m) {
-    const key = `${m.id || ""}:${String(m.content || "").length}:${String(m.content || "").slice(0, 24)}`;
+  // Separate raw English CLI reasoning / <think> logs from final Chinese/user answer (also cleans old history!)
+  function splitMessageReasoning(rawContent, existingReasoning = "") {
+    let txt = String(rawContent || "").trim();
+    const parts = existingReasoning ? [String(existingReasoning).trim()] : [];
+    txt = txt.replace(/<(?:think|thinking|reasoning)>([\s\S]*?)<\/(?:think|thinking|reasoning)>/gi, (_, inner) => {
+      if (inner && inner.trim()) parts.push(inner.trim());
+      return "";
+    }).trim();
+    if (/^(?:dsh\s*:\s*)?reasoning\s*:/im.test(txt) || /^(?:Could try|Maybe |Wait,|Let me |No approval|So commands)/i.test(txt)) {
+      const paras = txt.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+      const rParas = [];
+      let keepIdx = 0;
+      for (let i = 0; i < paras.length; i++) {
+        const p = paras[i];
+        const cjk = (p.match(/[\u4e00-\u9fff]/g) || []).length;
+        const looksTrace = /^(?:dsh\s*:\s*)?reasoning\s*:/i.test(p) ||
+          (/^(?:Could try|Maybe |Wait,|Let me |I(?:'ll| should| need| can)|No approval|So commands|First,|Next,|Checking )/i.test(p) && cjk < 6);
+        if (looksTrace) {
+          rParas.push(p.replace(/^(?:dsh\s*:\s*)?reasoning\s*:\s*/i, ""));
+          keepIdx = i + 1;
+        } else {
+          break;
+        }
+      }
+      if (rParas.length && keepIdx < paras.length) {
+        parts.push(rParas.join("\n\n"));
+        txt = paras.slice(keepIdx).join("\n\n");
+      } else if (rParas.length && keepIdx === paras.length) {
+        parts.push(rParas.join("\n\n"));
+        txt = "外部引擎仅输出了过程日志（已折叠至上方「思考与原始日志」），点下方「一键重试」或切回 ELARA Omni 可重新获取中文结论。";
+      }
+    }
+    return { clean: txt || String(rawContent || ""), reasoning: parts.filter(Boolean).join("\n\n").trim() };
+  }
+
+  function renderMdCached(m, overrideText = null) {
+    const content = overrideText !== null ? overrideText : String(m.content || "");
+    const key = `${m.id || ""}:${content.length}:${content.slice(0, 24)}`;
     if (msgHtmlCache.has(key)) return msgHtmlCache.get(key);
-    const out = renderMd(m.content);
+    const out = renderMd(content);
     if (msgHtmlCache.size > 260) msgHtmlCache.clear();
     msgHtmlCache.set(key, out);
     return out;
@@ -783,12 +833,14 @@
     const hasAny = state.messages.length > 0 || Boolean(state.streamText || state.streamReasoning || state.streamSteps.length);
     $("empty-hero").classList.toggle("hidden", hasAny);
     const collapse = Boolean(state.boot?.settings?.collapse_process_on_done);
+    const PERM_SHORT = { confirm_writes: "写前确认", auto_safe: "安全自动", read_only: "仅只读" };
     let html = "";
     for (let idx = 0; idx < state.messages.length; idx++) {
       const m = state.messages[idx];
+      const split = m.role === "assistant" ? splitMessageReasoning(m.content, m.meta?.reasoning || "") : { clean: m.content, reasoning: "" };
       let reasonHtml = "";
-      if (m.role === "assistant" && m.meta?.reasoning) {
-        reasonHtml = `<details class="reasoning-card"><summary>已深度思考 · ${m.meta.reasoning.length} 字 ⌄</summary><div class="reasoning-body">${esc(m.meta.reasoning)}</div></details>`;
+      if (m.role === "assistant" && split.reasoning) {
+        reasonHtml = `<details class="reasoning-card"><summary>思考过程与原始日志 · ${split.reasoning.length} 字（默认折叠）⌄</summary><div class="reasoning-body">${esc(split.reasoning)}</div></details>`;
       }
       let proc = "";
       if (m.steps && m.steps.length) {
@@ -835,7 +887,20 @@
             </div>
           </div>`;
       } else {
-        bubble = `<div class="msg-bubble">${renderMdCached(m)}</div>`;
+        bubble = `<div class="msg-bubble">${renderMdCached(m, split.clean)}</div>`;
+      }
+      let provHtml = "";
+      if (m.role === "assistant" && m.meta) {
+        const pills = [];
+        if (m.meta.agent_id) pills.push(m.meta.agent_id);
+        if (m.meta.model) pills.push(shortModel(m.meta.model));
+        if (m.meta.cost_hint) pills.push(m.meta.cost_hint);
+        else if (m.meta.route) pills.push(ROUTE_LABELS[m.meta.route] || m.meta.route);
+        if (m.meta.elapsed_ms > 0) pills.push(`${(Number(m.meta.elapsed_ms) / 1000).toFixed(1)}s`);
+        if (m.meta.permission_mode) pills.push(`权限：${PERM_SHORT[m.meta.permission_mode] || m.meta.permission_mode}`);
+        if (pills.length) {
+          provHtml = `<div class="msg-provenance">${pills.map((x) => `<span class="msg-prov-pill">${esc(x)}</span>`).join("")}</div>`;
+        }
       }
       const hasScheduleHint = m.role === "assistant" && /(今天|明天|今晚|明晚|后天|周[一二三四五六日天]|\d{1,2}\s*[:：]\s*\d{2}|\d{1,2}\s*点)/.test(String(m.content || ""));
       const memCands = (m.role === "assistant" && Array.isArray(m.meta?.memory_candidates))
@@ -863,7 +928,7 @@
             <button class="msg-tool-btn" data-evo-reflect="${idx}"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>纠偏</button>
           </div>`
         : "";
-      html += `<div class="msg ${m.role}">${reasonHtml}${proc}${bubble}${memHtml}${tools}</div>`;
+      html += `<div class="msg ${m.role}">${reasonHtml}${proc}${bubble}${provHtml}${memHtml}${tools}</div>`;
     }
     list.innerHTML = html;
     enhanceCodeBlocks(list);
@@ -2301,6 +2366,7 @@
 
   $("btn-model-capsule").onclick = openModelSheet;
   $("btn-pick-engine").onclick = openModelSheet;
+  $("btn-model-sheet-close")?.addEventListener("click", () => $("model-sheet").classList.add("hidden"));
   $("model-sheet").onclick = (e) => { if (e.target === $("model-sheet")) $("model-sheet").classList.add("hidden"); };
   $("hive-sheet").onclick = (e) => { if (e.target === $("hive-sheet")) $("hive-sheet").classList.add("hidden"); };
 
@@ -2472,9 +2538,9 @@
     }
     if (e.key === "Escape") {
       closePopover();
-      $("cmd-palette").classList.add("hidden");
-      $("sky-fs-modal").classList.add("hidden");
-      $("avatar-picker-sheet")?.classList.add("hidden");
+      for (const sid of ["cmd-palette", "sky-fs-modal", "avatar-picker-sheet", "model-sheet", "hive-sheet", "agent-auth-sheet", "host-link-sheet", "ota-update-sheet", "auth-modal", "app-dialog"]) {
+        $(sid)?.classList.add("hidden");
+      }
       if (callStage?.isActive?.()) callStage.closeCall();
     }
   });
@@ -2598,8 +2664,16 @@
   };
 
   $("btn-new-chat").onclick = async () => {
+    // Reuse existing empty "新对话" instead of spawning duplicate blank threads
+    const existingEmpty = (state.boot?.conversations || []).find((c) => c.title === "新对话" && c.id === state.activeConvId && !state.messages.length);
+    if (existingEmpty) {
+      setView("chat");
+      $("composer-input")?.focus();
+      return;
+    }
     const r = await api("/api/conversations", { method: "POST", body: JSON.stringify({ agent_id: state.selectedAgentId }) });
     setView("chat"); await selectConversation(r.conversation.id); await refreshConversations();
+    $("composer-input")?.focus();
   };
   $("conv-search").oninput = () => refreshConversations();
   document.querySelectorAll(".filter-chip").forEach((b) => {
@@ -2624,10 +2698,29 @@
   };
   // Composer voice button supports tap + hold-to-speak (bound inside skydive.js)
   $("btn-sky-mic").onclick = () => startVoiceListen({ forSkydive: true });
+  function syncSkydiveStatusDock() {
+    const sh = $("sky-st-share");
+    const ls = $("sky-st-listen");
+    const ct = $("sky-st-ctrl");
+    if (sh) {
+      sh.textContent = state.skyWatching ? "画面共享：看屏中" : "画面共享：未开启";
+      sh.className = `tag-pill ${state.skyWatching ? "ok" : ""}`;
+    }
+    if (ls) {
+      ls.textContent = state.skyListening ? "语音监听：聆听中" : "语音监听：未开启";
+      ls.className = `tag-pill ${state.skyListening ? "ok" : ""}`;
+    }
+    if (ct && !ct.dataset.estopped) {
+      ct.textContent = state.skyWatching ? "桌面控制：就绪（可指点/急停）" : "桌面控制：待命（可急停）";
+      ct.className = "tag-pill ok";
+    }
+  }
   $("btn-sky-watch").onclick = async () => {
     const st = await api("/api/skydive/watch", { method: "POST", body: JSON.stringify({ enabled: !state.skyWatching }) });
     state.skyWatching = Boolean(st.watching);
     $("btn-sky-watch").textContent = state.skyWatching ? "停止实时看屏" : "开启实时看屏";
+    if ($("sky-st-ctrl")) delete $("sky-st-ctrl").dataset.estopped;
+    syncSkydiveStatusDock();
     if (state.skyWatching) startSkydivePoll();
     else if (state.skyTimer) { clearInterval(state.skyTimer); state.skyTimer = null; }
   };
@@ -2679,6 +2772,12 @@
     stopTtsAudio();
     await api("/api/skydive/interrupt", { method: "POST", body: JSON.stringify({ reason: "点击 Skydive 急停" }) });
     $("sky-voice-status").textContent = "已紧急中止全部桌面操作";
+    if ($("sky-st-ctrl")) {
+      $("sky-st-ctrl").dataset.estopped = "1";
+      $("sky-st-ctrl").textContent = "桌面控制：已急停中止";
+      $("sky-st-ctrl").className = "tag-pill warn";
+    }
+    syncSkydiveStatusDock();
   };
   let phoneBridgeStarted = false;
   function syncNativePhoneBridge() {
@@ -3553,26 +3652,94 @@
       </div>
     `).join("");
 
-    const facts = Array.isArray(cx.facts) ? cx.facts : [];
-    factsBox.innerHTML = facts.length
-      ? facts.slice(0, 18).map((f) => `
-          <div class="cortex-fact-row">
-            <span class="tag-pill">${esc(CORTEX_CAT_LABELS[f.category] || f.category || "记忆")}</span>
-            <span class="cortex-fact-txt">${esc(f.content)}</span>
-            <button type="button" class="cortex-del-btn" data-cf-del="${esc(f.id)}" title="删除">✕</button>
-          </div>
-        `).join("")
-      : '<div class="row-sub" style="padding:4px 0;">暂无结构化偏好，对话满 12 轮将自动静默提炼，也可随时一键提取。</div>';
-    factsBox.querySelectorAll("[data-cf-del]").forEach((btn) => {
-      btn.onclick = async () => {
-        const r = await api(`/api/cortex/facts/${encodeURIComponent(btn.dataset.cfDel)}`, { method: "DELETE" });
-        if (r.ok) {
+    let lastDeletedFact = null;
+    const srcLabel = (s) => ({ chat: "对话提取", compress: "全局压缩", manual: "手动录入", devhub: "DevHub 同步" }[String(s || "").toLowerCase()] || "本机记录");
+    const renderFactsList = (undoFact = null) => {
+      const undoHtml = undoFact
+        ? `<div id="cortex-undo-bar" class="cortex-undo-bar"><span>已删除「${esc(String(undoFact.content || "").slice(0, 26))}」</span><button type="button" id="btn-cortex-undo-del" class="act-pill primary" style="height:26px;font-size:12px;">↩ 撤销删除</button></div>`
+        : "";
+      const facts = Array.isArray(cx.facts) ? cx.facts : [];
+      factsBox.innerHTML = undoHtml + (facts.length
+        ? facts.slice(0, 18).map((f) => `
+            <div class="cortex-fact-row">
+              <div style="flex:1;min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="tag-pill">${esc(CORTEX_CAT_LABELS[f.category] || f.category || "记忆")}</span>
+                  <span class="cortex-fact-txt">${esc(f.content)}</span>
+                </div>
+                <div class="cortex-fact-meta">
+                  <span>来源：${esc(srcLabel(f.source))}</span>
+                  <span>·</span>
+                  <span>范围：全局对话注入（仅存本机）</span>
+                </div>
+              </div>
+              <div class="cortex-fact-actions">
+                <button type="button" class="cortex-edit-btn" data-cf-edit="${esc(f.id)}" title="编辑这条记忆">编辑</button>
+                <button type="button" class="cortex-del-btn" data-cf-del="${esc(f.id)}" title="删除（会二次确认）">✕</button>
+              </div>
+            </div>
+          `).join("")
+        : '<div class="row-sub" style="padding:4px 0;">暂无结构化偏好，对话满 12 轮将自动静默提炼，也可随时一键提取。</div>');
+
+      $("btn-cortex-undo-del")?.addEventListener("click", async () => {
+        if (!lastDeletedFact) return;
+        const restore = lastDeletedFact;
+        lastDeletedFact = null;
+        await api("/api/cortex/facts", {
+          method: "POST",
+          body: JSON.stringify({ content: restore.content, category: restore.category || "preference", source: restore.source || "manual" }),
+        });
+        const fresh = await api("/api/cortex/memory");
+        renderCortexPanel(fresh);
+        toast("已撤销删除，恢复该条记忆 ✓", "ok");
+      });
+
+      factsBox.querySelectorAll("[data-cf-edit]").forEach((btn) => {
+        btn.onclick = async () => {
+          const item = (cx.facts || []).find((x) => x.id === btn.dataset.cfEdit);
+          if (!item) return;
+          const nextTxt = await openDialog({
+            title: "编辑长期记忆",
+            body: `来源：${srcLabel(item.source)} · 范围：全局对话注入`,
+            input: true,
+            defaultValue: item.content || "",
+            confirmText: "保存修改",
+          });
+          if (!nextTxt || nextTxt.trim() === item.content) return;
+          await api(`/api/cortex/facts/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+          await api("/api/cortex/facts", {
+            method: "POST",
+            body: JSON.stringify({ content: nextTxt.trim(), category: item.category || "preference", source: "manual" }),
+          });
           const fresh = await api("/api/cortex/memory");
           renderCortexPanel(fresh);
-          toast("已移除该条结构化记忆");
-        }
-      };
-    });
+          toast("记忆已更新 ✓", "ok");
+        };
+      });
+
+      factsBox.querySelectorAll("[data-cf-del]").forEach((btn) => {
+        btn.onclick = async () => {
+          const item = (cx.facts || []).find((x) => x.id === btn.dataset.cfDel);
+          if (!item) return;
+          const ok = await openDialog({
+            title: "确认删除该条长期记忆？",
+            body: `「${item.content}」\n删除后将不再注入后续对话（删除后可点击撤销恢复）。`,
+            confirmText: "确认删除",
+            danger: true,
+          });
+          if (!ok) return;
+          const r = await api(`/api/cortex/facts/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+          if (r.ok) {
+            lastDeletedFact = item;
+            cx = await api("/api/cortex/memory");
+            if (state.boot) state.boot.cortex = cx;
+            renderFactsList(lastDeletedFact);
+            toast("已删除该条记忆（可点击「↩ 撤销删除」恢复）");
+          }
+        };
+      });
+    };
+    renderFactsList(null);
 
     const dhWrap = $("cortex-devhub-wrap");
     const dhList = $("cortex-devhub-list");
