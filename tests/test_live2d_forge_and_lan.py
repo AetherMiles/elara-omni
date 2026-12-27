@@ -14,9 +14,13 @@ from PIL import Image, ImageDraw
 from elara_omni.apk_relay import OTA_MIRROR_PREFIXES, _mirror_candidates, diagnose_lan_connectivity
 from elara_omni.avatars import AvatarHub
 from elara_omni.live2d_forge import (
+    LAYER_SLOTS,
     export_rig2d_zip,
     forge_rig2d_from_image,
+    import_multilayer_zip,
     make_headshot_icon,
+    match_slot_from_filename,
+    replace_rig2d_layer,
     update_rig2d_config,
 )
 
@@ -52,33 +56,44 @@ def _make_sample_character_png() -> bytes:
     return buf.getvalue()
 
 
+def _make_transparent_layer_png(
+    color: tuple[int, int, int, int], box: tuple[int, int, int, int]
+) -> bytes:
+    im = Image.new("RGBA", (320, 420), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    draw.ellipse(box, fill=color)
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 class Live2DForgeAndLanTests(unittest.TestCase):
-    def test_single_image_forge_splits_10_layers_builds_fk_bones_and_exports_zip(self) -> None:
+    def test_single_image_forge_builds_seamless_lbs_mesh_fk_bones_and_exports_zip(self) -> None:
         raw = _make_sample_character_png()
         with tempfile.TemporaryDirectory() as td:
             rdir = Path(td) / "rig"
             rig = forge_rig2d_from_image(raw, rdir, framing="auto")
-            self.assertEqual(rig["schema"], "elara-rig2d/1.0")
-            self.assertEqual(len(rig["layers"]), 10)
+            self.assertEqual(rig["schema"], "elara-rig2d/2.0")
+            self.assertEqual(rig["render_mode"], "single_mesh")
+            self.assertEqual(rig["base_image"], "character.png")
+            self.assertEqual(len(rig["layers"]), len(LAYER_SLOTS))
+            self.assertEqual(rig["uploaded_layers_count"], 0)
             self.assertGreaterEqual(len(rig["bones"]), 12)
             self.assertTrue((rdir / "rig.json").is_file())
             self.assertTrue((rdir / "character.png").is_file())
             self.assertTrue((rdir / "icon.jpg").is_file())
 
-            # Every layer PNG must exist and share exact canvas dimensions
-            for ly in rig["layers"]:
-                lp = rdir / ly["file"]
-                self.assertTrue(lp.is_file(), f"Missing layer {ly['file']}")
-                with Image.open(lp) as lim:
-                    self.assertEqual(lim.size, (rig["width"], rig["height"]))
-                    self.assertEqual(lim.mode, "RGBA")
+            with Image.open(rdir / "character.png") as cim:
+                self.assertEqual(cim.size, (rig["width"], rig["height"]))
+                self.assertEqual(cim.mode, "RGBA")
 
-            # Verify bone editing & layer visibility persistence
+            # Verify bone editing, layer visibility & mode persistence
             updated = update_rig2d_config(
                 rdir,
                 bones=[{"id": "head", "pivot": [0.51, 0.24], "stiffness": 24.5}],
                 layer_visibility={"hair_front": False},
                 params={"ParamAngleX": 12.5},
+                render_mode="single_mesh",
             )
             head_b = next(b for b in updated["bones"] if b["id"] == "head")
             self.assertEqual(head_b["pivot"], [0.51, 0.24])
@@ -93,8 +108,49 @@ class Live2DForgeAndLanTests(unittest.TestCase):
                 names = set(zf.namelist())
                 self.assertIn("rig.json", names)
                 self.assertIn("character.png", names)
-                self.assertIn("layers/head_face.png", names)
-                self.assertIn("layers/hair_front.png", names)
+                self.assertIn("icon.jpg", names)
+
+    def test_multilayer_slot_matching_per_slot_upload_and_zip_import(self) -> None:
+        # Both canonical EN filenames and Chinese aliases match accurately
+        self.assertEqual(match_slot_from_filename("01_hair_back.png"), "hair_back")
+        self.assertEqual(match_slot_from_filename("layers/后发.png"), "hair_back")
+        self.assertEqual(match_slot_from_filename("08_eyes_iris.png"), "eyes_iris")
+        self.assertEqual(match_slot_from_filename("瞳孔.png"), "eyes_iris")
+        self.assertEqual(match_slot_from_filename("刘海.png"), "hair_front")
+        self.assertEqual(match_slot_from_filename("10_mouth.png"), "mouth")
+
+        hair_b = _make_transparent_layer_png((65, 75, 130, 255), (80, 30, 240, 240))
+        body_b = _make_transparent_layer_png((235, 240, 250, 255), (90, 140, 230, 380))
+        face_b = _make_transparent_layer_png((252, 224, 206, 255), (110, 40, 210, 145))
+        iris_b = _make_transparent_layer_png((55, 85, 210, 255), (135, 78, 185, 102))
+
+        with tempfile.TemporaryDirectory() as td:
+            rdir = Path(td) / "rig_multi"
+            # Step 1: Per-slot upload upgrades from single_mesh -> multi_layer once >=2 layers exist
+            r1 = replace_rig2d_layer(rdir, "hair_back", hair_b)
+            self.assertEqual(r1["uploaded_layers_count"], 1)
+            self.assertEqual(r1["render_mode"], "single_mesh")
+
+            r2 = replace_rig2d_layer(rdir, "head_face", face_b)
+            self.assertEqual(r2["uploaded_layers_count"], 2)
+            self.assertEqual(r2["render_mode"], "multi_layer")
+            self.assertTrue((rdir / "layers" / "hair_back.png").is_file())
+            self.assertTrue((rdir / "layers" / "head_face.png").is_file())
+
+            # Step 2: Bulk multi-layer .zip import aligns all layers & builds FK bones
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w") as zf:
+                zf.writestr("01_hair_back.png", hair_b)
+                zf.writestr("02_body_clothes.png", body_b)
+                zf.writestr("脸部.png", face_b)
+                zf.writestr("瞳孔.png", iris_b)
+            rdir2 = Path(td) / "rig_zip"
+            rz = import_multilayer_zip(rdir2, zbuf.getvalue())
+            self.assertEqual(rz["render_mode"], "multi_layer")
+            self.assertEqual(rz["uploaded_layers_count"], 4)
+            self.assertIn("eyes_iris", rz["matched_slots"])
+            self.assertTrue((rdir2 / "character.png").is_file())
+            self.assertTrue((rdir2 / "layers" / "eyes_iris.png").is_file())
 
     def test_headshot_icon_is_crisp_384_square_and_avatar_hub_auto_forge(self) -> None:
         raw = _make_sample_character_png()
@@ -113,8 +169,21 @@ class Live2DForgeAndLanTests(unittest.TestCase):
                 make_active=False,
             )
             self.assertTrue(created["has_rig2d"])
-            self.assertEqual(created["rig2d_layers_count"], 10)
+            self.assertEqual(created["rig2d_mode"], "single_mesh")
+            self.assertEqual(created["rig2d_layers_count"], len(LAYER_SLOTS))
             self.assertIn("/icon", created["icon_url"])
+
+            # Upload 2 layers through AvatarHub service API -> transitions to multi_layer
+            face_b64 = "data:image/png;base64," + base64.b64encode(
+                _make_transparent_layer_png((252, 224, 206, 255), (110, 40, 210, 145))
+            ).decode("ascii")
+            body_b64 = "data:image/png;base64," + base64.b64encode(
+                _make_transparent_layer_png((235, 240, 250, 255), (90, 140, 230, 380))
+            ).decode("ascii")
+            hub.upload_rig2d_layer(created["id"], "head_face", face_b64)
+            rig_after = hub.upload_rig2d_layer(created["id"], "body_clothes", body_b64)
+            self.assertEqual(rig_after["render_mode"], "multi_layer")
+            self.assertEqual(rig_after["uploaded_layers_count"], 2)
 
             # Path traversal guard on rig2d asset reader
             bad_bytes, _ = hub.read_rig2d_asset(created["id"], "../rig.json")

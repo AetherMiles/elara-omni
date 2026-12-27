@@ -26,7 +26,9 @@ from elara_omni.config import DATA_DIR, resolve_devhub_root
 from elara_omni.live2d_forge import (
     export_rig2d_zip,
     forge_rig2d_from_image,
+    import_multilayer_zip,
     make_headshot_icon,
+    replace_rig2d_layer,
     update_rig2d_config,
 )
 
@@ -280,7 +282,9 @@ class AvatarHub:
             rig_info = self._rig2d_summary(str(clean.get("id") or ""))
             clean["has_rig2d"] = rig_info["has_rig2d"]
             clean["rig2d_url"] = rig_info["rig2d_url"]
+            clean["rig2d_mode"] = rig_info["render_mode"]
             clean["rig2d_layers_count"] = rig_info["layers_count"]
+            clean["rig2d_uploaded_count"] = rig_info["uploaded_count"]
             clean["rig2d_bones_count"] = rig_info["bones_count"]
             all_items.append(clean)
         if not active_id:
@@ -469,12 +473,21 @@ class AvatarHub:
                 return {
                     "has_rig2d": True,
                     "rig2d_url": f"/api/avatars/{avatar_id}/rig2d/rig.json",
+                    "render_mode": str(obj.get("render_mode") or "single_mesh"),
                     "layers_count": len(obj.get("layers") or []),
+                    "uploaded_count": int(obj.get("uploaded_layers_count") or 0),
                     "bones_count": len(obj.get("bones") or []),
                 }
         except Exception:  # noqa: BLE001
             pass
-        return {"has_rig2d": False, "rig2d_url": "", "layers_count": 0, "bones_count": 0}
+        return {
+            "has_rig2d": False,
+            "rig2d_url": "",
+            "render_mode": "single_mesh",
+            "layers_count": 0,
+            "uploaded_count": 0,
+            "bones_count": 0,
+        }
 
     def forge_rig2d(
         self, avatar_id: str, *, framing: str = "auto", portrait_b64: str = ""
@@ -501,11 +514,32 @@ class AvatarHub:
         bones: list[dict[str, Any]] | None = None,
         layer_visibility: dict[str, bool] | None = None,
         params: dict[str, float] | None = None,
+        render_mode: str | None = None,
     ) -> dict[str, Any]:
         rdir = self._rig2d_dir(avatar_id)
         return update_rig2d_config(
-            rdir, bones=bones, layer_visibility=layer_visibility, params=params
+            rdir,
+            bones=bones,
+            layer_visibility=layer_visibility,
+            params=params,
+            render_mode=render_mode,
         )
+
+    def upload_rig2d_layer(self, avatar_id: str, slot_id: str, png_b64: str) -> dict[str, Any]:
+        raw = png_b64.strip()
+        if raw.startswith("data:") and "," in raw:
+            raw = raw.split(",", 1)[1].strip()
+        png_bytes = base64.b64decode(raw, validate=False)
+        if len(png_bytes) > 16 * 1024 * 1024:
+            raise ValueError("单张透明图层不能超过 16 MB。")
+        return replace_rig2d_layer(self._rig2d_dir(avatar_id), slot_id, png_bytes)
+
+    def import_rig2d_layers_zip(self, avatar_id: str, zip_b64: str) -> dict[str, Any]:
+        raw = zip_b64.strip()
+        if raw.startswith("data:") and "," in raw:
+            raw = raw.split(",", 1)[1].strip()
+        zbytes = base64.b64decode(raw, validate=False)
+        return import_multilayer_zip(self._rig2d_dir(avatar_id), zbytes)
 
     def export_rig2d(self, avatar_id: str) -> bytes:
         return export_rig2d_zip(self._rig2d_dir(avatar_id))

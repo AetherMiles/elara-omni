@@ -9,13 +9,35 @@ window.createAvatarsHub = function ({
   let sourceFilter = "all";
   let stageMode = "live2d"; // "rig2d" | "live2d" | "3d" | "2d"
   let activeStageInst = null;
+  let studioStageInst = null;
   let activeRigData = null;
   let rigStudioOpen = false;
-  let showRigBones = true;
+  let showRigBones = false;
   let showRigMesh = false;
+  let studioCheckerBg = false;
+  let studioGuideOpen = false;
+  let studioPendingSlot = "";
+  let studioActiveAv = null;
   let pendingPortraitB64 = "";
   let pendingModel3dB64 = "";
   let pendingLive2dZipB64 = "";
+
+  const AI_LAYER_PROMPT = `请将该二次元人物立绘拆分为同一画布尺寸、透明背景（RGBA PNG）的 Live2D 独立部件图层。
+严格保持每个图层像素位置完全对齐、不要裁剪画布边缘、不要加阴影背景，并对被遮挡区域（如颈部延伸入下巴、后发完整轮廓、眼白底图）做干净补全：
+【精简 6 必选层】
+01_hair_back.png   - 后发/披肩长发/马尾（完整轮廓）
+02_body_clothes.png - 躯干与服装裙摆（不含头颈）
+05_neck.png        - 颈部与锁骨阴影（向上延伸防转头断颈）
+06_head_face.png   - 干净脸型与双耳
+10_mouth.png       - 嘴巴（微张或标准微笑，便于口型同步）
+13_hair_front.png  - 刘海与呆毛
+【进阶五官与手臂 7 选配层】
+03_arm_left.png / 04_arm_right.png - 左右臂（含手持法杖/道具，肩部圆角延伸）
+07_eyes_sclera.png - 左右眼白
+08_eyes_iris.png   - 左右瞳孔与眼神光（支持独立视线追踪）
+09_eyes_lid.png    - 上下眼睑与睫毛（支持眨眼）
+11_brows.png       - 左右眉毛
+12_hair_side.png   - 脸颊两侧鬓发`;
 
   const DRIVER_LABELS = {
     live_2d: "Live2D 眼动口型",
@@ -91,24 +113,22 @@ window.createAvatarsHub = function ({
     const canvas = $("av-stage-canvas");
     if (!wrap || !canvas) return;
     if (mode === "rig2d" && typeof window.mountElaraRig2DStage === "function" && av?.rig2d_url) {
-      setStageStatusText("自制 Live2D · WebGL2 FK 引擎加载中…");
+      setStageStatusText("自制 Live2D · WebGL2 引擎加载中…");
       activeStageInst = window.mountElaraRig2DStage(canvas, wrap, {
         rigUrl: rig2dSrc(av),
         cameraPreset: "full",
-        showBones: rigStudioOpen && showRigBones,
-        showMesh: rigStudioOpen && showRigMesh,
+        showBones: false,
+        showMesh: false,
         onRigLoaded: (rigData) => {
           activeRigData = rigData;
-          renderRigStudioPanel(av, rigData);
-        },
-        onBoneEdited: (bones) => {
-          if (activeRigData) activeRigData.bones = bones;
-          toast("已拖动骨骼关节点，点「保存骨骼」持久化", "info");
+          const mLabel = rigData?.render_mode === "multi_layer"
+            ? `真多图层 Live2D · ${rigData.uploaded_layers_count || 0} 层独立物理`
+            : "单图无缝 LBS · 12 骨 FK + 物理 + 口型";
+          setStageStatusText(mLabel);
         },
         onState: (st) => {
           const fb = $("av-stage-fb");
           if (st === "ready") {
-            setStageStatusText("WebGL2 自制 Live2D · FK 骨骼 + 物理 + 口型");
             fb?.classList.add("hidden");
           } else if (st === "fallback") {
             setStageStatusText("全身立绘模式");
@@ -153,12 +173,13 @@ window.createAvatarsHub = function ({
     }
   }
 
-  async function previewVoice(voiceId, name) {
+  async function previewVoice(voiceId, name, targetStage) {
     const sample = `你好，我是${name || "艾拉拉"}，现在支持 Live2D 实时口型同步、眼动追踪和全双工语音视频通话。`;
     if (window.__ELARA_STANDALONE__ && window.ElaraVoice?.speak) {
       window.ElaraVoice.speak(sample);
       return;
     }
+    const stageRef = targetStage || studioStageInst || activeStageInst;
     try {
       const headers = { "Content-Type": "application/json" };
       if (state.token) headers["X-Elara-Token"] = state.token;
@@ -168,13 +189,12 @@ window.createAvatarsHub = function ({
       if (!r.ok || r.status === 204) { toast("当前未启用在线音色预览"); return; }
       const url = URL.createObjectURL(await r.blob());
       const au = new Audio(url);
-      // Real-time Live2D audio lip-sync while previewing voice!
-      if (activeStageInst?.attachAudioElement) {
-        activeStageInst.attachAudioElement(au);
-        activeStageInst.setMood?.("happy");
+      if (stageRef?.attachAudioElement) {
+        stageRef.attachAudioElement(au);
+        stageRef.setMood?.("happy");
       }
       au.onended = au.onerror = () => {
-        activeStageInst?.setMouthOpen?.(0);
+        stageRef?.setMouthOpen?.(0);
         URL.revokeObjectURL(url);
       };
       au.play().catch(() => {});
@@ -194,14 +214,26 @@ window.createAvatarsHub = function ({
     toast(`已切换当前数字人：${r.active_avatar.name}`, "ok");
   }
 
-  async function forgeAvatarRig(av, framing = "auto") {
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const s = String(fr.result || "");
+        resolve(s.includes(",") ? s.split(",", 2)[1] : s);
+      };
+      fr.onerror = () => reject(new Error("读取文件失败"));
+      fr.readAsDataURL(file);
+    });
+  }
+
+  async function forgeAvatarRig(av, framing = "auto", { openStudio = true } = {}) {
     if (!av) return;
     if (window.__ELARA_STANDALONE__) {
-      toast("单图自动拆层与 FK 绑骨需在电脑主机端运行，联动电脑后即可使用", "info");
+      toast("单图自动抠图与 FK 绑骨需在电脑主机端运行，联动电脑后即可使用", "info");
       return;
     }
     const btn = $("btn-av-forge-rig");
-    if (btn) { btn.disabled = true; btn.textContent = "拆层与绑骨中…"; }
+    if (btn) { btn.disabled = true; btn.textContent = "抠图与自动绑骨中…"; }
     try {
       const r = await api(`/api/avatars/${encodeURIComponent(av.id)}/forge-rig2d`, {
         method: "POST",
@@ -212,10 +244,11 @@ window.createAvatarsHub = function ({
       if (r.active_avatar) state.boot.active_avatar = r.active_avatar;
       activeRigData = r.rig || null;
       stageMode = "rig2d";
-      rigStudioOpen = true;
-      showRigBones = true;
+      const updatedAv = r.avatar || (state.boot.avatars || []).find((a) => a.id === av.id) || state.boot.active_avatar || av;
+      onActiveChanged?.(state.boot.active_avatar);
       render();
-      toast(`✨ 已完成 ${r.rig?.layers?.length || 10} 层拆分与 ${r.rig?.bones?.length || 12} 根 FK 骨骼自动绑定！`, "ok");
+      toast(`✨ 已生成无缝 LBS 蒙皮 + ${r.rig?.bones?.length || 12} 根 FK 骨骼！`, "ok");
+      if (openStudio) openRigStudioModal(updatedAv, r.rig);
     } catch {
       toast("生成 Live2D 骨骼失败，请确认电脑端服务运行正常", "err");
     } finally {
@@ -223,135 +256,440 @@ window.createAvatarsHub = function ({
     }
   }
 
-  function renderRigStudioPanel(av, rigData) {
-    const panel = $("av-rig-studio");
-    if (!panel) return;
-    if (!rigStudioOpen || !av?.has_rig2d) {
-      panel.classList.add("hidden");
+  function disposeStudioStage() {
+    if (studioStageInst) {
+      try { studioStageInst.dispose(); } catch {}
+      studioStageInst = null;
+    }
+  }
+
+  function closeRigStudioModal({ rerenderHero = true } = {}) {
+    rigStudioOpen = false;
+    studioActiveAv = null;
+    disposeStudioStage();
+    const modal = $("rig-studio-modal");
+    if (modal) {
+      modal.classList.add("hidden");
+      modal.innerHTML = "";
+    }
+    if (rerenderHero) render();
+    else activeStageInst?.resume?.();
+  }
+
+  function mountStudioCanvas(av) {
+    disposeStudioStage();
+    const stageEl = $("rig-modal-stage");
+    const cvEl = $("rig-modal-canvas");
+    if (!stageEl || !cvEl || typeof window.mountElaraRig2DStage !== "function" || !av?.rig2d_url) return;
+    studioStageInst = window.mountElaraRig2DStage(cvEl, stageEl, {
+      rigUrl: rig2dSrc(av),
+      cameraPreset: "full",
+      showBones: showRigBones,
+      showMesh: showRigMesh,
+      onRigLoaded: (rigData) => {
+        activeRigData = rigData;
+        updateStudioSlotList(av, rigData);
+        syncStudioSliders(studioStageInst?.getParams?.() || rigData?.params || {});
+        updateStudioModeBadge(rigData);
+      },
+      onBoneEdited: (bones) => {
+        if (activeRigData) activeRigData.bones = bones;
+        toast("已微调 FK 关节，点右上角「保存」写入配置", "info");
+      },
+    });
+  }
+
+  function updateStudioModeBadge(rig) {
+    const badge = $("rig-top-mode-badge");
+    if (!badge || !rig) return;
+    const upCnt = Number(rig.uploaded_layers_count || 0);
+    const curMode = studioStageInst?.getRenderMode?.() || rig.render_mode || "single_mesh";
+    if (curMode === "multi_layer" && upCnt >= 2) {
+      badge.textContent = `真多图层 Live2D · ${upCnt}/13 层`;
+      badge.className = "tag-pill ok";
+    } else {
+      badge.textContent = `单图无缝 LBS · ${(rig.bones || []).length || 12} 骨 FK`;
+      badge.className = "tag-pill active";
+    }
+    const swBtn = $("btn-rig-toggle-mode");
+    if (swBtn) {
+      swBtn.classList.toggle("hidden", upCnt < 2);
+      swBtn.textContent = curMode === "multi_layer" ? "切回单图无缝" : "切到多图层模式";
+    }
+  }
+
+  function syncStudioSliders(params) {
+    const modal = $("rig-studio-modal");
+    if (!modal || !params) return;
+    modal.querySelectorAll("[data-rig-param]").forEach((inp) => {
+      const k = inp.dataset.rigParam;
+      if (k in params) {
+        const v = Number(params[k]);
+        inp.value = String(v);
+        const out = modal.querySelector(`[data-rig-val="${k}"]`);
+        if (out) out.textContent = v.toFixed(Number(inp.step) < 1 ? 2 : 0);
+      }
+    });
+  }
+
+  function updateStudioSlotList(av, rig) {
+    const box = $("rig-slot-list");
+    if (!box) return;
+    const layers = rig?.layers || [];
+    const upCnt = layers.filter((x) => x.uploaded).length;
+    if ($("rig-slot-count")) $("rig-slot-count").textContent = `${upCnt} / ${layers.length || 13} 层已上传`;
+    if (!layers.length) {
+      box.innerHTML = '<div class="row-sub">加载 13 槽位清单中…</div>';
       return;
     }
-    panel.classList.remove("hidden");
-    const rig = rigData || activeRigData;
-    const layers = rig?.layers || [];
-    const bones = rig?.bones || [];
-    const params = activeStageInst?.getParams?.() || rig?.params || {};
-    const exportUrl = withToken(`/api/avatars/${encodeURIComponent(av.id)}/rig2d/export.zip`);
-
-    const sliders = [
-      { key: "ParamAngleX", label: "头部左右 X", min: -30, max: 30, step: 1, val: params.ParamAngleX ?? 0 },
-      { key: "ParamAngleY", label: "头部上下 Y", min: -30, max: 30, step: 1, val: params.ParamAngleY ?? 0 },
-      { key: "ParamAngleZ", label: "头部倾斜 Z", min: -25, max: 25, step: 1, val: params.ParamAngleZ ?? 0 },
-      { key: "ParamEyeLOpen", label: "双眼开合", min: 0.1, max: 1.25, step: 0.05, val: params.ParamEyeLOpen ?? 1.0 },
-      { key: "ParamMouthOpenY", label: "口型张合", min: 0, max: 1.0, step: 0.05, val: params.ParamMouthOpenY ?? 0 },
-      { key: "ParamPhysicsGain", label: "发丝/裙摆物理", min: 0, max: 2.2, step: 0.1, val: params.ParamPhysicsGain ?? 1.0 },
-      { key: "ParamBreath", label: "胸腔呼吸幅度", min: 0, max: 1.5, step: 0.1, val: params.ParamBreath ?? 0.5 },
-    ];
-    const exps = [
-      ["default", "默认"], ["happy", "开心"], ["shy", "害羞"], ["surprised", "惊讶"], ["focus", "专注"],
-    ];
-
-    panel.innerHTML = `
-      <div class="rig-studio-head">
-        <div>
-          <div class="rig-studio-title">✦ Live2D 自制拆层与 FK 绑骨工坊 <span class="tag-pill ok">${layers.length || av.rig2d_layers_count || 10} 图层 · ${bones.length || av.rig2d_bones_count || 12} FK 骨骼</span></div>
-          <div class="rig-studio-sub">WebGL2 2.5D 网格变形 · 耦合摆锤物理 · 开启骨架后可直接在左侧画布拖拽关节点微调</div>
+    box.innerHTML = layers.map((ly) => `
+      <div class="rig-slot-row ${ly.uploaded ? "uploaded" : ""}" title="${esc(ly.tip || "")}">
+        <span class="rig-slot-dot"></span>
+        <div class="rig-slot-meta">
+          <div class="rig-slot-name">${esc(ly.name)}${ly.required ? ' <span style="color:var(--accent);font-size:10px;">必选</span>' : ""}</div>
+          <div class="rig-slot-file">${esc(ly.filename || `${ly.id}.png`)}</div>
         </div>
-        <button type="button" id="btn-rig-close" class="av-icon-x" title="收起工坊">✕</button>
-      </div>
+        ${ly.uploaded ? `<button type="button" class="rig-slot-btn rig-slot-eye" data-slot-eye="${esc(ly.id)}" data-vis="${ly.visible !== false ? "1" : "0"}" title="切换显隐">${ly.visible !== false ? "👁" : "◌"}</button>` : ""}
+        <button type="button" class="rig-slot-btn" data-slot-up="${esc(ly.id)}" title="上传该层透明 PNG">${ly.uploaded ? "替换" : "↑ PNG"}</button>
+      </div>`).join("");
 
-      <div class="rig-toolbar">
-        <label class="rig-chk"><input type="checkbox" id="chk-rig-bones" ${showRigBones ? "checked" : ""} /> <span>显示 FK 骨骼（可拖拽）</span></label>
-        <label class="rig-chk"><input type="checkbox" id="chk-rig-mesh" ${showRigMesh ? "checked" : ""} /> <span>显示变形网格</span></label>
-        <select id="sel-rig-framing" class="clean-input rig-sel">
-          <option value="auto" ${rig?.framing === "auto" ? "selected" : ""}>自动构图</option>
-          <option value="full" ${rig?.framing === "full" ? "selected" : ""}>全身立绘拆层</option>
-          <option value="upper" ${rig?.framing === "upper" ? "selected" : ""}>半身特写拆层</option>
-        </select>
-        <button type="button" id="btn-rig-reforge" class="av-ghost-btn sm">↻ 重新拆层绑骨</button>
-        <button type="button" id="btn-rig-save" class="av-primary-btn sm">保存骨骼修改</button>
-        <a class="av-soft-btn sm" style="text-decoration:none;" href="${esc(exportUrl)}" download>⬇ 导出图层+骨骼 .zip</a>
-      </div>
-
-      <div class="rig-studio-grid">
-        <div class="rig-col">
-          <div class="rig-sec-k">表情预设（实时联动眼神与口型）</div>
-          <div class="rig-exp-row">
-            ${exps.map(([k, lbl]) => `<button type="button" class="av-chip-btn" data-rig-exp="${k}">${lbl}</button>`).join("")}
-            <button type="button" class="av-chip-btn" id="btn-rig-reset">重置全部</button>
-          </div>
-          <div class="rig-sec-k" style="margin-top:12px;">WebGL2 实时参数与物理控制</div>
-          <div class="rig-sliders">
-            ${sliders.map((s) => `
-              <label class="rig-slider-row">
-                <span>${esc(s.label)}</span>
-                <input type="range" data-rig-param="${esc(s.key)}" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.val}" />
-                <b data-rig-val="${esc(s.key)}">${Number(s.val).toFixed(s.step < 1 ? 2 : 0)}</b>
-              </label>`).join("")}
-          </div>
-        </div>
-
-        <div class="rig-col">
-          <div class="rig-sec-k">自动拆分图层（${layers.length} 层对齐 RGBA，点按单独显隐验收拆件）</div>
-          <div class="rig-layers-grid">
-            ${layers.map((ly) => `
-              <button type="button" class="rig-layer-chip ${ly.visible !== false ? "on" : ""}" data-rig-layer="${esc(ly.id)}">
-                <span class="rig-ly-dot"></span>
-                <span class="rig-ly-name">${esc(ly.name)}</span>
-                <small>z=${ly.z_depth} · ${ly.coverage_pct || 0}%</small>
-              </button>`).join("") || '<div class="row-sub">加载图层清单中…</div>'}
-          </div>
-        </div>
-      </div>
-    `;
-
-    $("btn-rig-close").onclick = () => {
-      rigStudioOpen = false;
-      activeStageInst?.setShowBones?.(false);
-      activeStageInst?.setShowMesh?.(false);
-      panel.classList.add("hidden");
-    };
-    $("chk-rig-bones").onchange = (e) => {
-      showRigBones = e.target.checked;
-      activeStageInst?.setShowBones?.(showRigBones);
-    };
-    $("chk-rig-mesh").onchange = (e) => {
-      showRigMesh = e.target.checked;
-      activeStageInst?.setShowMesh?.(showRigMesh);
-    };
-    $("btn-rig-reforge").onclick = () => forgeAvatarRig(av, $("sel-rig-framing")?.value || "auto");
-    $("btn-rig-reset").onclick = () => {
-      activeStageInst?.reset?.();
-      renderRigStudioPanel(av, activeRigData);
-    };
-    panel.querySelectorAll("[data-rig-exp]").forEach((b) => {
+    box.querySelectorAll("[data-slot-up]").forEach((b) => {
       b.onclick = () => {
-        panel.querySelectorAll("[data-rig-exp]").forEach((x) => x.classList.remove("active"));
-        b.classList.add("active");
-        activeStageInst?.setExpression?.(b.dataset.rigExp);
+        studioPendingSlot = b.dataset.slotUp || "";
+        $("rig-slot-file")?.click();
       };
     });
-    panel.querySelectorAll("[data-rig-param]").forEach((inp) => {
+    box.querySelectorAll("[data-slot-eye]").forEach((b) => {
+      b.onclick = () => {
+        const lid = b.dataset.slotEye;
+        const nextVis = b.dataset.vis !== "1";
+        b.dataset.vis = nextVis ? "1" : "0";
+        b.textContent = nextVis ? "👁" : "◌";
+        studioStageInst?.setLayerVisible?.(lid, nextVis);
+        const target = (activeRigData?.layers || []).find((x) => x.id === lid);
+        if (target) target.visible = nextVis;
+      };
+    });
+  }
+
+  function openRigStudioModal(av, rigData) {
+    const modal = $("rig-studio-modal");
+    if (!modal || !av) return;
+    rigStudioOpen = true;
+    studioActiveAv = av;
+    if (rigData) activeRigData = rigData;
+    activeStageInst?.pause?.();
+
+    const rig = rigData || activeRigData || {};
+    const params = rig.params || {};
+    const exportUrl = withToken(`/api/avatars/${encodeURIComponent(av.id)}/rig2d/export.zip`);
+
+    const sliderGroups = [
+      {
+        title: "头部姿态（2.5D 联动）",
+        items: [
+          { key: "ParamAngleX", label: "左右转 X", min: -30, max: 30, step: 1, val: params.ParamAngleX ?? 0 },
+          { key: "ParamAngleY", label: "上下抬 Y", min: -30, max: 30, step: 1, val: params.ParamAngleY ?? 0 },
+          { key: "ParamAngleZ", label: "侧倾 Z", min: -25, max: 25, step: 1, val: params.ParamAngleZ ?? 0 },
+        ],
+      },
+      {
+        title: "眼部与视线追踪",
+        items: [
+          { key: "ParamEyeLOpen", label: "双眼开合", min: 0.1, max: 1.25, step: 0.05, val: params.ParamEyeLOpen ?? 1.0 },
+          { key: "ParamEyeBallX", label: "视线水平 X", min: -1, max: 1, step: 0.05, val: params.ParamEyeBallX ?? 0 },
+          { key: "ParamEyeBallY", label: "视线垂直 Y", min: -1, max: 1, step: 0.05, val: params.ParamEyeBallY ?? 0 },
+        ],
+      },
+      {
+        title: "口型与微笑",
+        items: [
+          { key: "ParamMouthOpenY", label: "口型张合", min: 0, max: 1.0, step: 0.05, val: params.ParamMouthOpenY ?? 0 },
+          { key: "ParamMouthForm", label: "嘴角笑意", min: -1, max: 1, step: 0.05, val: params.ParamMouthForm ?? 0.2 },
+        ],
+      },
+      {
+        title: "物理摆锤与呼吸",
+        items: [
+          { key: "ParamPhysicsGain", label: "发丝/裙摆摆锤", min: 0, max: 2.2, step: 0.1, val: params.ParamPhysicsGain ?? 1.0 },
+          { key: "ParamBreath", label: "胸腔呼吸幅度", min: 0, max: 1.5, step: 0.1, val: params.ParamBreath ?? 0.5 },
+        ],
+      },
+    ];
+
+    const exps = [
+      ["default", "默认"], ["happy", "开心"], ["shy", "害羞"],
+      ["surprised", "惊讶"], ["focus", "专注"], ["blink", "眨眼"],
+    ];
+    const vowels = ["A", "I", "U", "E", "O"];
+
+    modal.innerHTML = `
+      <div class="rig-modal-shell">
+        <header class="rig-topbar">
+          <div class="rig-top-brand">
+            <img src="${esc(iconSrc(av))}" class="rig-top-av" alt="${esc(av.name)}" />
+            <span class="rig-top-name">${esc(av.name)} · Live2D 工坊</span>
+            <span id="rig-top-mode-badge" class="tag-pill active">单图无缝 LBS · 12 骨 FK</span>
+          </div>
+          <div class="rig-top-tools">
+            <button type="button" id="btn-rig-t-bones" class="rig-tool-btn ${showRigBones ? "active" : ""}">FK 骨骼</button>
+            <button type="button" id="btn-rig-t-mesh" class="rig-tool-btn ${showRigMesh ? "active" : ""}">变形网格</button>
+            <button type="button" id="btn-rig-t-checker" class="rig-tool-btn ${studioCheckerBg ? "active" : ""}">透明底</button>
+            <button type="button" id="btn-rig-t-guide" class="rig-tool-btn ${studioGuideOpen ? "active" : ""}">AI 拆层规范</button>
+          </div>
+          <div class="rig-top-acts">
+            <button type="button" id="btn-rig-import-zip" class="av-soft-btn sm">导入多图层 .zip</button>
+            <button type="button" id="btn-rig-save" class="av-primary-btn sm">保存</button>
+            <a class="av-ghost-btn sm" style="text-decoration:none;" href="${esc(exportUrl)}" download>导出</a>
+            <button type="button" id="btn-rig-close" class="av-icon-x" title="关闭工坊 (Esc)">✕</button>
+          </div>
+        </header>
+
+        <div class="rig-workspace">
+          <aside class="rig-dock left">
+            <div class="rig-pane-card">
+              <div class="rig-pane-title"><span>表情与口型测试</span><button type="button" id="btn-rig-lip-test" class="rig-slot-btn">🔊 试听对口型</button></div>
+              <div class="rig-exp-grid">
+                ${exps.map(([k, lbl]) => `<button type="button" class="rig-pill-btn ${k === "default" ? "active" : ""}" data-rig-exp="${k}">${lbl}</button>`).join("")}
+              </div>
+              <div class="rig-pane-title" style="margin-top:10px;"><span>元音口型 (A / I / U / E / O)</span></div>
+              <div class="rig-vowel-row">
+                ${vowels.map((v) => `<button type="button" class="rig-pill-btn" data-rig-vowel="${v}">${v}</button>`).join("")}
+              </div>
+            </div>
+
+            <div class="rig-pane-card">
+              <div class="rig-pane-title">
+                <span>多图层槽位</span>
+                <span id="rig-slot-count">0 / 13 层已上传</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                <button type="button" id="btn-rig-toggle-guide" class="rig-slot-btn">${studioGuideOpen ? "收起拆层指南" : "📋 查看 AI 拆层规范"}</button>
+                <button type="button" id="btn-rig-toggle-mode" class="rig-slot-btn hidden">切回单图无缝</button>
+              </div>
+              <div id="rig-guide-box" class="rig-guide-box ${studioGuideOpen ? "" : "hidden"}">
+                <div><b>单图模式</b>：整图连续 LBS 蒙皮，零接缝不切法杖与发丝。<br/><b>真多图层模式</b>：用其他 AI（Nano Banana / Qwen-Image-Layered / Photoshop）生成同画布透明 PNG，按下方文件名（或中文名如 <code>后发.png</code>、<code>瞳孔.png</code>）上传或打包 <code>.zip</code> 一键导入即可解锁独立眼珠与深景深视差。</div>
+                <pre class="rig-guide-prompt">${esc(AI_LAYER_PROMPT)}</pre>
+                <button type="button" id="btn-rig-copy-prompt" class="av-primary-btn sm" style="width:100%;justify-content:center;">📋 一键复制 AI 拆层提示词</button>
+              </div>
+              <div id="rig-slot-list" class="rig-slot-list" style="margin-top:8px;"></div>
+            </div>
+          </aside>
+
+          <main id="rig-modal-stage" class="rig-stage-center ${studioCheckerBg ? "checker" : ""}">
+            <canvas id="rig-modal-canvas" class="rig-stage-canvas"></canvas>
+            <div class="rig-center-hud">
+              <button type="button" class="rig-tool-btn active" data-st-cam="full">全身</button>
+              <button type="button" class="rig-tool-btn" data-st-cam="portrait">半身</button>
+              <button type="button" class="rig-tool-btn" data-st-cam="closeup">特写</button>
+              <span style="width:1px;height:14px;background:var(--rule-inset);"></span>
+              <button type="button" id="btn-st-bounce" class="rig-tool-btn">互动</button>
+              <button type="button" id="btn-st-reset" class="rig-tool-btn">重置</button>
+            </div>
+          </main>
+
+          <aside class="rig-dock right">
+            ${sliderGroups.map((grp) => `
+              <div class="rig-pane-card">
+                <div class="rig-pane-title"><span>${esc(grp.title)}</span></div>
+                <div class="rig-param-list">
+                  ${grp.items.map((s) => `
+                    <div class="rig-param-item">
+                      <div class="rig-param-head">
+                        <span>${esc(s.label)}</span>
+                        <span class="rig-param-val" data-rig-val="${esc(s.key)}">${Number(s.val).toFixed(s.step < 1 ? 2 : 0)}</span>
+                      </div>
+                      <input type="range" class="rig-range" data-rig-param="${esc(s.key)}" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.val}" />
+                    </div>`).join("")}
+                </div>
+              </div>`).join("")}
+
+            <div class="rig-pane-card">
+              <div class="rig-pane-title"><span>自动构图与骨骼重算</span></div>
+              <div style="display:flex;gap:6px;flex-direction:column;">
+                <select id="sel-rig-framing" class="clean-input" style="height:32px;font-size:12px;">
+                  <option value="auto" ${rig.framing === "auto" ? "selected" : ""}>自动识别构图</option>
+                  <option value="full" ${rig.framing === "full" ? "selected" : ""}>全身立绘构图</option>
+                  <option value="upper" ${rig.framing === "upper" ? "selected" : ""}>半身特写构图</option>
+                </select>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" id="btn-rig-reforge" class="av-soft-btn sm" style="flex:1;">↻ 重新抠图绑骨</button>
+                  <button type="button" id="btn-rig-reset-all" class="av-ghost-btn sm">重置参数</button>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <input id="rig-slot-file" type="file" accept="image/png,image/webp" class="hidden" />
+        <input id="rig-zip-file" type="file" accept=".zip,application/zip" class="hidden" />
+      </div>`;
+
+    modal.classList.remove("hidden");
+    updateStudioSlotList(av, rig);
+    updateStudioModeBadge(rig);
+
+    // Wire toolbar & modal controls
+    $("btn-rig-close").onclick = () => closeRigStudioModal({ rerenderHero: true });
+    modal.onclick = (e) => { if (e.target === modal) closeRigStudioModal({ rerenderHero: true }); };
+
+    $("btn-rig-t-bones").onclick = () => {
+      showRigBones = !showRigBones;
+      $("btn-rig-t-bones")?.classList.toggle("active", showRigBones);
+      studioStageInst?.setShowBones?.(showRigBones);
+      if (showRigBones) toast("已开启 FK 骨骼：可直接拖拽白色关节点微调", "info");
+    };
+    $("btn-rig-t-mesh").onclick = () => {
+      showRigMesh = !showRigMesh;
+      $("btn-rig-t-mesh")?.classList.toggle("active", showRigMesh);
+      studioStageInst?.setShowMesh?.(showRigMesh);
+    };
+    $("btn-rig-t-checker").onclick = () => {
+      studioCheckerBg = !studioCheckerBg;
+      $("btn-rig-t-checker")?.classList.toggle("active", studioCheckerBg);
+      $("rig-modal-stage")?.classList.toggle("checker", studioCheckerBg);
+    };
+    const toggleGuide = () => {
+      studioGuideOpen = !studioGuideOpen;
+      $("btn-rig-t-guide")?.classList.toggle("active", studioGuideOpen);
+      $("rig-guide-box")?.classList.toggle("hidden", !studioGuideOpen);
+      const gb = $("btn-rig-toggle-guide");
+      if (gb) gb.textContent = studioGuideOpen ? "收起拆层指南" : "📋 查看 AI 拆层规范";
+      if (studioGuideOpen) $("rig-guide-box")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    $("btn-rig-t-guide").onclick = toggleGuide;
+    $("btn-rig-toggle-guide").onclick = toggleGuide;
+    $("btn-rig-copy-prompt").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(AI_LAYER_PROMPT);
+        toast("已复制 AI 拆层规范与提示词，可直接粘贴给生图/拆层模型！", "ok");
+      } catch {
+        toast("复制失败，请手动选中提示词复制", "err");
+      }
+    };
+    $("btn-rig-toggle-mode").onclick = () => {
+      const cur = studioStageInst?.getRenderMode?.() || "single_mesh";
+      const next = cur === "multi_layer" ? "single_mesh" : "multi_layer";
+      const actual = studioStageInst?.setRenderMode?.(next);
+      if (activeRigData && actual) activeRigData.render_mode = actual;
+      updateStudioModeBadge(activeRigData);
+      toast(actual === "multi_layer" ? "已切换为真多图层独立物理模式" : "已切换为单图无缝 LBS 蒙皮模式", "info");
+    };
+
+    $("btn-rig-lip-test").onclick = () => previewVoice(av.voice_id, av.name, studioStageInst);
+    modal.querySelectorAll("[data-rig-exp]").forEach((b) => {
+      b.onclick = () => {
+        const k = b.dataset.rigExp;
+        if (k === "blink") { studioStageInst?.triggerMotion?.("blink"); return; }
+        modal.querySelectorAll("[data-rig-exp]").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        studioStageInst?.setExpression?.(k);
+      };
+    });
+    modal.querySelectorAll("[data-rig-vowel]").forEach((b) => {
+      b.onclick = () => {
+        const already = b.classList.contains("active");
+        modal.querySelectorAll("[data-rig-vowel]").forEach((x) => x.classList.remove("active"));
+        if (already) {
+          studioStageInst?.setVowel?.("");
+        } else {
+          b.classList.add("active");
+          studioStageInst?.setVowel?.(b.dataset.rigVowel);
+        }
+        syncStudioSliders(studioStageInst?.getParams?.());
+      };
+    });
+    modal.querySelectorAll("[data-st-cam]").forEach((b) => {
+      b.onclick = () => {
+        modal.querySelectorAll("[data-st-cam]").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        studioStageInst?.setCamera?.(b.dataset.stCam);
+      };
+    });
+    $("btn-st-bounce").onclick = () => studioStageInst?.triggerMotion?.("wave");
+    const doResetAll = () => {
+      studioStageInst?.reset?.();
+      modal.querySelectorAll("[data-rig-vowel]").forEach((x) => x.classList.remove("active"));
+      modal.querySelectorAll("[data-rig-exp]").forEach((x) => x.classList.toggle("active", x.dataset.rigExp === "default"));
+      modal.querySelectorAll("[data-st-cam]").forEach((x) => x.classList.toggle("active", x.dataset.stCam === "full"));
+      syncStudioSliders(studioStageInst?.getParams?.());
+    };
+    $("btn-st-reset").onclick = doResetAll;
+    $("btn-rig-reset-all").onclick = doResetAll;
+
+    modal.querySelectorAll("[data-rig-param]").forEach((inp) => {
       inp.oninput = () => {
         const k = inp.dataset.rigParam;
         const v = Number(inp.value);
-        activeStageInst?.setParam?.(k, v);
-        if (k === "ParamEyeLOpen") activeStageInst?.setParam?.("ParamEyeROpen", v);
-        const out = panel.querySelector(`[data-rig-val="${k}"]`);
+        studioStageInst?.setParam?.(k, v);
+        if (k === "ParamEyeLOpen") studioStageInst?.setParam?.("ParamEyeROpen", v);
+        const out = modal.querySelector(`[data-rig-val="${k}"]`);
         if (out) out.textContent = v.toFixed(Number(inp.step) < 1 ? 2 : 0);
       };
     });
-    panel.querySelectorAll("[data-rig-layer]").forEach((b) => {
-      b.onclick = () => {
-        const lid = b.dataset.rigLayer;
-        const nextVis = !b.classList.contains("on");
-        b.classList.toggle("on", nextVis);
-        activeStageInst?.setLayerVisible?.(lid, nextVis);
-        const lyObj = (activeRigData?.layers || []).find((x) => x.id === lid);
-        if (lyObj) lyObj.visible = nextVis;
-      };
-    });
+
+    $("btn-rig-reforge").onclick = () => forgeAvatarRig(av, $("sel-rig-framing")?.value || "auto", { openStudio: true });
+
+    // Single-slot PNG upload
+    $("rig-slot-file").onchange = async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (!f || !studioPendingSlot) return;
+      const slot = studioPendingSlot;
+      studioPendingSlot = "";
+      try {
+        toast(`正在上传图层 ${slot}…`, "info");
+        const png_b64 = await readFileAsBase64(f);
+        const r = await api(`/api/avatars/${encodeURIComponent(av.id)}/rig2d/layer`, {
+          method: "POST",
+          body: JSON.stringify({ slot_id: slot, png_b64 }),
+        });
+        if (!r.ok) { toast(r.error || "上传图层失败", "err"); return; }
+        if (Array.isArray(r.avatars)) state.boot.avatars = r.avatars;
+        if (r.active_avatar) state.boot.active_avatar = r.active_avatar;
+        activeRigData = r.rig;
+        const freshAv = (state.boot.avatars || []).find((x) => x.id === av.id) || av;
+        studioActiveAv = freshAv;
+        updateStudioSlotList(freshAv, r.rig);
+        updateStudioModeBadge(r.rig);
+        mountStudioCanvas(freshAv);
+        toast(`✓ 已导入图层 ${slot}（已传 ${r.rig?.uploaded_layers_count || 1} 层）`, "ok");
+      } catch {
+        toast("图层上传失败", "err");
+      }
+    };
+
+    // Bulk multi-layer .zip upload
+    $("btn-rig-import-zip").onclick = () => $("rig-zip-file")?.click();
+    $("rig-zip-file").onchange = async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (!f) return;
+      if (f.size > 64 * 1024 * 1024) { toast("多图层压缩包不能超过 64 MB", "err"); return; }
+      try {
+        toast("正在解析多图层 .zip 并自动绑定 FK 骨骼…", "info");
+        const zip_b64 = await readFileAsBase64(f);
+        const r = await api(`/api/avatars/${encodeURIComponent(av.id)}/rig2d/import-layers`, {
+          method: "POST",
+          body: JSON.stringify({ zip_b64 }),
+        });
+        if (!r.ok) { toast(r.error || "导入多图层失败", "err"); return; }
+        if (Array.isArray(r.avatars)) state.boot.avatars = r.avatars;
+        if (r.active_avatar) state.boot.active_avatar = r.active_avatar;
+        activeRigData = r.rig;
+        const freshAv = (state.boot.avatars || []).find((x) => x.id === av.id) || av;
+        studioActiveAv = freshAv;
+        updateStudioSlotList(freshAv, r.rig);
+        updateStudioModeBadge(r.rig);
+        mountStudioCanvas(freshAv);
+        toast(`✨ 已成功导入 ${r.rig?.uploaded_layers_count || 0} 个真多图层并启用独立物理！`, "ok");
+      } catch {
+        toast("导入多图层压缩包失败", "err");
+      }
+    };
+
     $("btn-rig-save").onclick = async () => {
-      const curRig = activeStageInst?.getRigData?.() || activeRigData;
+      const curRig = studioStageInst?.getRigData?.() || activeRigData;
       if (!curRig) return;
       const vis = {};
       for (const ly of curRig.layers || []) vis[ly.id] = ly.visible !== false;
@@ -360,13 +698,26 @@ window.createAvatarsHub = function ({
         body: JSON.stringify({
           bones: curRig.bones,
           layer_visibility: vis,
-          params: activeStageInst?.getParams?.() || curRig.params,
+          params: studioStageInst?.getParams?.() || curRig.params,
+          render_mode: studioStageInst?.getRenderMode?.() || curRig.render_mode,
         }),
       });
-      if (r.ok) toast("已保存 FK 骨骼关节点、图层与参数配置", "ok");
-      else toast(r.error || "保存失败", "err");
+      if (r.ok) {
+        if (Array.isArray(r.avatars)) state.boot.avatars = r.avatars;
+        if (r.active_avatar) state.boot.active_avatar = r.active_avatar;
+        activeRigData = r.rig;
+        toast("已保存 FK 骨骼、图层与参数配置", "ok");
+      } else {
+        toast(r.error || "保存失败", "err");
+      }
     };
+
+    requestAnimationFrame(() => mountStudioCanvas(av));
   }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && rigStudioOpen) closeRigStudioModal({ rerenderHero: true });
+  });
 
   function render() {
     const all = state.boot?.avatars || [];
@@ -377,6 +728,7 @@ window.createAvatarsHub = function ({
     if (hero && active) {
       const studioUrl = resolveDevhubUrl ? resolveDevhubUrl("/studio/avatars/") : "http://127.0.0.1:8000/studio/avatars/";
       const hasRig2d = Boolean(active.has_rig2d && active.rig2d_url);
+      const isMultiRig = hasRig2d && active.rig2d_mode === "multi_layer" && (active.rig2d_uploaded_count || 0) >= 2;
       const hasL2d = Boolean(active.has_live2d || active.live2d_model_url);
       const can3d = !window.__ELARA_STANDALONE__ && typeof window.mountElara3DStage === "function";
       let effMode = stageMode;
@@ -385,7 +737,9 @@ window.createAvatarsHub = function ({
       if (effMode === "3d" && !can3d) effMode = hasRig2d ? "rig2d" : (hasL2d ? "live2d" : "2d");
       const isInteractive = effMode === "rig2d" || effMode === "live2d" || effMode === "3d";
       const pillLabel = effMode === "rig2d"
-        ? "WebGL2 自制 Live2D · FK 骨骼 + 物理 + 口型"
+        ? (isMultiRig
+          ? `真多图层 Live2D · ${active.rig2d_uploaded_count} 层独立物理`
+          : "单图无缝 LBS · 12 骨 FK + 物理 + 口型")
         : (effMode === "live2d"
           ? "Live2D Cubism 4 · 眼动+口型同步"
           : (effMode === "3d" ? "WebGL2 41 骨骼 · 拖拽 360°" : "全身立绘 · 3:4 展示"));
@@ -430,7 +784,7 @@ window.createAvatarsHub = function ({
               <span>${esc(active.name)}</span>
               <span class="tag-pill active">当前启用</span>
               <span class="tag-pill">${esc(SOURCE_LABELS[active.source] || active.source)}</span>
-              ${hasRig2d ? '<span class="tag-pill ok">自制 FK Live2D</span>' : (hasL2d ? '<span class="tag-pill ok">Live2D</span>' : "")}
+              ${hasRig2d ? `<span class="tag-pill ok">${isMultiRig ? `多图层 Live2D · ${active.rig2d_uploaded_count}层` : "无缝 FK Live2D"}</span>` : (hasL2d ? '<span class="tag-pill ok">Live2D</span>' : "")}
             </div>
             <div class="av-hero-role">${esc(active.role)}</div>
           </div>
@@ -442,11 +796,11 @@ window.createAvatarsHub = function ({
             </div>
             <div class="av-spec-item">
               <small>驱动引擎</small>
-              <b>${hasRig2d ? "WebGL2 自研 FK + 物理" : esc(DRIVER_LABELS[active.driver_mode] || active.driver_mode)}</b>
+              <b>${hasRig2d ? (isMultiRig ? "WebGL2 真多图层物理" : "WebGL2 无缝 LBS + FK") : esc(DRIVER_LABELS[active.driver_mode] || active.driver_mode)}</b>
             </div>
             <div class="av-spec-item">
               <small>交互能力</small>
-              <b>${hasRig2d ? `${active.rig2d_layers_count || 10} 层拆件 · ${active.rig2d_bones_count || 12} 骨 FK` : (hasL2d ? "眼动 · 物理 · 实时口型" : (active.has_model_3d ? "41 骨骼 · 360° 旋转" : "立绘 · 全双工通话"))}</b>
+              <b>${hasRig2d ? (isMultiRig ? `${active.rig2d_uploaded_count} 层独立 · ${active.rig2d_bones_count || 12} 骨 FK` : `${active.rig2d_bones_count || 12} 骨 FK · 零缝蒙皮 · 口型`) : (hasL2d ? "眼动 · 物理 · 实时口型" : (active.has_model_3d ? "41 骨骼 · 360° 旋转" : "立绘 · 全双工通话"))}</b>
             </div>
           </div>
 
@@ -461,7 +815,7 @@ window.createAvatarsHub = function ({
               <span>发起语音通话</span>
             </button>
             <button type="button" id="btn-av-forge-rig" class="av-soft-btn">
-              <span>${hasRig2d ? (rigStudioOpen ? "收起绑骨工坊" : "✦ 打开 FK 绑骨工坊") : "✨ 单图自制 Live2D 骨骼"}</span>
+              <span>${hasRig2d ? "✦ 打开 Live2D 工坊" : "✨ 单图自制 Live2D"}</span>
             </button>
             <button type="button" id="btn-av-hero-video" class="av-ghost-btn">视频通话</button>
             <button type="button" id="btn-av-hero-sample" class="av-ghost-btn">${(effMode === "live2d" || effMode === "rig2d") ? "试听 (口型同步)" : "试听音色"}</button>
@@ -471,26 +825,23 @@ window.createAvatarsHub = function ({
 
       $("btn-av-hero-voice").onclick = () => onStartCall?.("voice");
       $("btn-av-hero-video").onclick = () => onStartCall?.("video");
-      $("btn-av-hero-sample").onclick = () => previewVoice(active.voice_id, active.name);
+      $("btn-av-hero-sample").onclick = () => previewVoice(active.voice_id, active.name, activeStageInst);
       $("btn-av-forge-rig").onclick = () => {
         if (!hasRig2d) {
-          forgeAvatarRig(active, "auto");
+          forgeAvatarRig(active, "auto", { openStudio: true });
         } else {
-          rigStudioOpen = !rigStudioOpen;
-          stageMode = "rig2d";
-          render();
-          if (rigStudioOpen) $("av-rig-studio")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          openRigStudioModal(active);
         }
       };
       hero.querySelectorAll("[data-stage-m]").forEach((b) => {
         b.onclick = () => {
           const target = b.dataset.stageM;
           if (target === "rig2d" && !hasRig2d) {
-            forgeAvatarRig(active, "auto");
+            forgeAvatarRig(active, "auto", { openStudio: true });
             return;
           }
           if (target === "live2d" && !hasL2d) {
-            toast("该数字人尚未上传 Cubism .zip，可点「自制 Live2D」直接从立绘生成！", "info");
+            toast("该数字人尚未上传 Cubism .zip，可点「自制 Live2D」直接进入工坊或导入多图层！", "info");
             return;
           }
           if (target === "3d" && !can3d) {
@@ -517,9 +868,8 @@ window.createAvatarsHub = function ({
           activeStageInst?.setMood?.(m);
         };
       });
-      if (isInteractive) requestAnimationFrame(() => mountInteractiveStage(active, effMode));
+      if (isInteractive && !rigStudioOpen) requestAnimationFrame(() => mountInteractiveStage(active, effMode));
       else disposeStage();
-      renderRigStudioPanel(active, activeRigData);
     }
 
     document.querySelectorAll("[data-av-filter]").forEach((b) => {
@@ -539,7 +889,7 @@ window.createAvatarsHub = function ({
           <img src="${esc(portraitSrc(a))}" class="av-card-poster-img" alt="${esc(a.name)}" loading="lazy" />
           <div class="av-card-poster-scrim"></div>
           <span class="av-card-src-badge">${esc(SOURCE_LABELS[a.source] || a.source)}</span>
-          ${a.has_rig2d ? '<span class="av-card-l2d-badge">自制 FK Live2D</span>' : (a.has_live2d ? '<span class="av-card-l2d-badge">Live2D</span>' : (a.has_model_3d ? '<span class="av-card-3d-badge">3D 全身</span>' : ""))}
+          ${a.has_rig2d ? `<span class="av-card-l2d-badge">${a.rig2d_mode === "multi_layer" ? `多图层 ${a.rig2d_uploaded_count || 2}层` : "无缝 FK Live2D"}</span>` : (a.has_live2d ? '<span class="av-card-l2d-badge">Live2D</span>' : (a.has_model_3d ? '<span class="av-card-3d-badge">3D 全身</span>' : ""))}
         </div>
         <div class="av-card-body">
           <div class="av-card-name">
@@ -806,5 +1156,8 @@ window.createAvatarsHub = function ({
     document.querySelector('.sb-nav-btn[data-nav="avatars"]')?.click();
   });
 
-  return { show, render, getActive, portraitSrc, iconSrc, rig2dSrc, model3dSrc, live2dSrc, openQuickPicker, pause: disposeStage };
+  return {
+    show, render, getActive, portraitSrc, iconSrc, rig2dSrc, model3dSrc, live2dSrc, openQuickPicker,
+    pause: () => { disposeStage(); if (rigStudioOpen) closeRigStudioModal({ rerenderHero: false }); },
+  };
 };

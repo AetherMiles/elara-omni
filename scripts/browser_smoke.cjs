@@ -257,6 +257,9 @@ async function main() {
       const hasFullBodyStage = !!document.getElementById("av-stage-wrap");
       const hasLive2dDropzone = !!document.getElementById("av-dz-l2d");
       const hasForgeBtn = !!document.getElementById("btn-av-forge-rig");
+      const hasRigModal = !!document.getElementById("rig-studio-modal");
+      const tabsEl = document.querySelector(".av-stage-tabs");
+      const tabsHeight = tabsEl ? Math.round(tabsEl.getBoundingClientRect().height) : 0;
       const live2dState = document.getElementById("av-stage-wrap")?.dataset?.live2dState || "";
       const hasCallStage = !!document.getElementById("call-stage");
       const hasCall3d = !!document.getElementById("call-3d-canvas");
@@ -288,7 +291,7 @@ async function main() {
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
       const hasLanDiag = !!document.getElementById("lan-diag-box");
       return {
-        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasLanDiag, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasRigModal, tabsHeight, hasLanDiag, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -303,6 +306,8 @@ async function main() {
     assert.equal(navCheck.hasFullBodyStage, true, "Triple-mode full-body Live2D / 3D avatar stage must exist");
     assert.equal(navCheck.hasLive2dDropzone, true, "Refined studio Live2D .zip upload dropzone must exist");
     assert.equal(navCheck.hasForgeBtn, true, "Single-image auto Live2D forge button must exist");
+    assert.equal(navCheck.hasRigModal, true, "Fullscreen 3-column Live2D Studio modal must exist");
+    assert.ok(navCheck.tabsHeight > 0 && navCheck.tabsHeight <= 46, `4-tab bar must stay on 1 single row, got height=${navCheck.tabsHeight}px`);
     assert.equal(navCheck.hasLanDiag, true, "LAN firewall doctor strip must exist in Settings");
     assert.equal(navCheck.hasCallStage, true, "Fullscreen Live Voice/Video Call stage must exist");
     assert.equal(navCheck.hasCall3d, true, "Call stage 3D full-body canvas must exist");

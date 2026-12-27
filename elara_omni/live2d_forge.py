@@ -1,17 +1,17 @@
-"""Single-Image Live2D Auto-Splitter, FK Bone Tree Auto-Rigger & Rig Exporter.
+"""Single-Image Seamless LBS Rigging + True Multi-Layer Live2D Studio Engine.
 
-Inspired by open-source zero-SDK 2.5D rigging architectures:
-- `Misakago/langcore-live2d-studio` (WebGL2 FFD, hierarchical FK, zero-neck-detachment, physics)
-- `pengx17/live2d-forge` (single-image blueprint IR + semantic layer splitting)
-- `zeikar/iki` (lightweight web-native Live2D alternative)
-
-Runs 100% offline in ~0.35s using pure PIL + NumPy with zero external model downloads:
-1. Smart border-flood background matting (preserves transparent PNGs & interior white outfits)
-2. Portrait framing & facial landmark detection (head, eyes, mouth, neck, shoulders, waist, skirt)
-3. 10-layer pixel-aligned feathered RGBA decomposition (hair_back, legs_skirt, torso, arms,
-   zero-detach neck patch, head_face, hair_left, hair_right, hair_front)
-4. Automatic hierarchical FK bone tree (`root -> pelvis -> spine -> chest -> neck -> head -> ...`)
-   + coupled spring-pendulum physics + eye/mouth FFD deformation zones -> `rig.json`
+Architecture inspired by `Misakago/langcore-live2d-studio`, `pengx17/live2d-forge`,
+and `zeikar/iki`:
+- **Mode A (`single_mesh`, default for 1 flat illustration)**:
+  Extracts clean matted foreground `character.png` (up to 1024px tall) and builds an
+  automatic 12-bone hierarchical FK skeleton (`rig.json`). The WebGL2 renderer deforms
+  the single continuous image via smooth Linear Blend Skinning (LBS) + 2.5D head dome
+  + eye/mouth FFD with ZERO ghost seams or sliced accessories!
+- **Mode B (`multi_layer`, when importing real AI/Photoshop transparent PNG layers)**:
+  Supports uploading individual transparent PNG layers per semantic slot OR importing a
+  `.zip` layer pack (`01_hair_back.png` .. `13_hair_front.png`). Automatically aligns all
+  layers and switches WebGL2 into true depth-sorted multi-layer Live2D (moving iris,
+  blinking eyelid, lip-sync mouth, zero-neck-detachment, and coupled pendulum hair physics).
 """
 
 from __future__ import annotations
@@ -27,49 +27,188 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageFilter
 
-MAX_FORGE_HEIGHT = 768
-RIG_SCHEMA_VERSION = "elara-rig2d/1.0"
+MAX_FORGE_HEIGHT = 1024
+RIG_SCHEMA_VERSION = "elara-rig2d/2.0"
+
+# Canonical Live2D multi-layer slots (back-to-front draw order)
+LAYER_SLOTS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "hair_back",
+        "order": 1,
+        "name": "后发与长发披肩",
+        "filename": "01_hair_back.png",
+        "z_depth": -0.36,
+        "bone_id": "hair_back",
+        "required": True,
+        "tip": "人物背后的长发/双马尾，头部转动时做反向视差与摆锤物理",
+        "aliases": ("hair_back", "back_hair", "backhair", "后发", "长发", "马尾"),
+    },
+    {
+        "id": "body_clothes",
+        "order": 2,
+        "name": "身体与服装",
+        "filename": "02_body_clothes.png",
+        "z_depth": -0.04,
+        "bone_id": "chest",
+        "required": True,
+        "tip": "躯干、上衣与下装/裙摆（不含头颈；有独立手臂层时可不含双臂）",
+        "aliases": (
+            "body_clothes",
+            "body",
+            "torso",
+            "clothes",
+            "skirt",
+            "legs",
+            "身体",
+            "躯干",
+            "服装",
+            "裙摆",
+        ),
+    },
+    {
+        "id": "arm_left",
+        "order": 3,
+        "name": "左臂（含手持物）",
+        "filename": "03_arm_left.png",
+        "z_depth": 0.04,
+        "bone_id": "arm_L",
+        "required": False,
+        "tip": "可选独立左臂/袖子，带肩部圆角延伸防转动漏缝",
+        "aliases": ("arm_left", "arm_l", "left_arm", "左臂", "左手"),
+    },
+    {
+        "id": "arm_right",
+        "order": 4,
+        "name": "右臂（含手持物）",
+        "filename": "04_arm_right.png",
+        "z_depth": 0.04,
+        "bone_id": "arm_R",
+        "required": False,
+        "tip": "可选独立右臂/法杖/道具，带肩部圆角延伸防转动漏缝",
+        "aliases": ("arm_right", "arm_r", "right_arm", "右臂", "右手"),
+    },
+    {
+        "id": "neck",
+        "order": 5,
+        "name": "颈部防脱节层",
+        "filename": "05_neck.png",
+        "z_depth": 0.12,
+        "bone_id": "neck",
+        "required": True,
+        "tip": "颈部与锁骨阴影，向上延伸进下巴内侧防止转头断颈",
+        "aliases": ("neck", "颈部", "脖子"),
+    },
+    {
+        "id": "head_face",
+        "order": 6,
+        "name": "脸部底图与双耳",
+        "filename": "06_head_face.png",
+        "z_depth": 0.22,
+        "bone_id": "head",
+        "required": True,
+        "tip": "干净脸型、额头、双耳与腮红（如拆五官则不含眼珠和嘴）",
+        "aliases": ("head_face", "face", "head", "脸", "头部", "面部"),
+    },
+    {
+        "id": "eyes_sclera",
+        "order": 7,
+        "name": "眼白层",
+        "filename": "07_eyes_sclera.png",
+        "z_depth": 0.25,
+        "bone_id": "head",
+        "required": False,
+        "tip": "左右眼白底色，供瞳孔在其上方自由跟随视线滑动",
+        "aliases": ("eyes_sclera", "sclera", "eye_white", "眼白"),
+    },
+    {
+        "id": "eyes_iris",
+        "order": 8,
+        "name": "瞳孔与高光",
+        "filename": "08_eyes_iris.png",
+        "z_depth": 0.27,
+        "bone_id": "head",
+        "required": False,
+        "tip": "左右眼珠与眼神光，自动随鼠标/视线参数实时移动",
+        "aliases": ("eyes_iris", "iris", "pupil", "eyes", "瞳孔", "眼珠", "眼睛"),
+    },
+    {
+        "id": "eyes_lid",
+        "order": 9,
+        "name": "眼睑与睫毛",
+        "filename": "09_eyes_lid.png",
+        "z_depth": 0.29,
+        "bone_id": "head",
+        "required": False,
+        "tip": "上下睫毛与双眼皮线，眨眼参数控制其平滑闭合",
+        "aliases": ("eyes_lid", "eyelid", "lash", "lashes", "眼睑", "睫毛"),
+    },
+    {
+        "id": "mouth",
+        "order": 10,
+        "name": "口腔与嘴唇",
+        "filename": "10_mouth.png",
+        "z_depth": 0.28,
+        "bone_id": "head",
+        "required": False,
+        "tip": "嘴唇与口腔，直接受 60FPS 语音口型参数驱动张合",
+        "aliases": ("mouth", "lips", "lip", "嘴", "口腔"),
+    },
+    {
+        "id": "brows",
+        "order": 11,
+        "name": "眉毛",
+        "filename": "11_brows.png",
+        "z_depth": 0.31,
+        "bone_id": "head",
+        "required": False,
+        "tip": "左右眉毛，随开心/惊讶/专注表情上下微动",
+        "aliases": ("brows", "brow", "eyebrow", "eyebrows", "眉毛", "眉"),
+    },
+    {
+        "id": "hair_side",
+        "order": 12,
+        "name": "两侧鬓发",
+        "filename": "12_hair_side.png",
+        "z_depth": 0.36,
+        "bone_id": "hair_L",
+        "required": True,
+        "tip": "脸颊两侧垂发/鬓角，挂接耦合摆锤物理随转头自然飘动",
+        "aliases": ("hair_side", "side_hair", "hair_left", "hair_right", "侧发", "鬓发"),
+    },
+    {
+        "id": "hair_front",
+        "order": 13,
+        "name": "前发刘海与呆毛",
+        "filename": "13_hair_front.png",
+        "z_depth": 0.43,
+        "bone_id": "hair_front",
+        "required": True,
+        "tip": "最顶层刘海与头饰/呆毛，带正向 2.5D 景深视差与果冻物理",
+        "aliases": ("hair_front", "front_hair", "bangs", "ahoge", "刘海", "前发", "呆毛"),
+    },
+)
+
+SLOT_BY_ID: dict[str, dict[str, Any]] = {s["id"]: s for s in LAYER_SLOTS}
 
 
-def _smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
-    if abs(edge1 - edge0) < 1e-6:
-        return (x >= edge1).astype(np.float32)
-    t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
-    return (t * t * (3.0 - 2.0 * t)).astype(np.float32)
-
-
-def _ellipse_mask(
-    xx: np.ndarray,
-    yy: np.ndarray,
-    cx: float,
-    cy: float,
-    rx: float,
-    ry: float,
-    feather: float = 0.16,
-) -> np.ndarray:
-    rx = max(rx, 1e-4)
-    ry = max(ry, 1e-4)
-    d = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
-    return (1.0 - _smoothstep(1.0 - feather, 1.0 + feather, d)).astype(np.float32)
-
-
-def _rect_soft_mask(
-    xx: np.ndarray,
-    yy: np.ndarray,
-    x0: float,
-    y0: float,
-    x1: float,
-    y1: float,
-    fx: float = 0.03,
-    fy: float = 0.03,
-) -> np.ndarray:
-    mx = _smoothstep(x0 - fx, x0 + fx, xx) * (1.0 - _smoothstep(x1 - fx, x1 + fx, xx))
-    my = _smoothstep(y0 - fy, y0 + fy, yy) * (1.0 - _smoothstep(y1 - fy, y1 + fy, yy))
-    return (mx * my).astype(np.float32)
+def match_slot_from_filename(filename: str) -> str:
+    """Match an uploaded PNG filename (English or Chinese) to a canonical Live2D layer slot."""
+    stem = Path(filename).stem.lower().replace("-", "_").replace(" ", "_")
+    # Strip leading numeric prefix like 01_ or 13_
+    parts = stem.split("_", 1)
+    cleaned = parts[1] if (len(parts) == 2 and parts[0].isdigit()) else stem
+    for slot in LAYER_SLOTS:
+        if cleaned == slot["id"] or stem == slot["id"]:
+            return str(slot["id"])
+    for slot in LAYER_SLOTS:
+        for alias in slot["aliases"]:
+            if alias in cleaned or alias in stem:
+                return str(slot["id"])
+    return ""
 
 
 def extract_foreground_rgba(im: Image.Image) -> tuple[Image.Image, dict[str, float]]:
-    """Extract clean foreground RGBA & normalized bounding box without eating white clothing."""
+    """Extract clean foreground RGBA & normalized bbox (handles pure white & subtle grey frames)."""
     rgba = im.convert("RGBA")
     w, h = rgba.size
     if h > MAX_FORGE_HEIGHT:
@@ -83,25 +222,38 @@ def extract_foreground_rgba(im: Image.Image) -> tuple[Image.Image, dict[str, flo
     already_transparent = float(np.mean(alpha < 20)) > 0.08
 
     if not already_transparent:
-        # Downsample for fast border-connected BFS flood fill (handles vertical studio gradients!)
-        sw = min(240, w)
+        sw = min(256, w)
         sh = max(64, int(round(h * (sw / float(w)))))
         small_rgb = np.asarray(
             rgba.convert("RGB").resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32
         )
-        # Model per-row background color from left & right border margins
         margin = max(2, sw // 28)
         left_strip = np.median(small_rgb[:, :margin, :], axis=1)
         right_strip = np.median(small_rgb[:, sw - margin :, :], axis=1)
-        row_bg = 0.5 * (left_strip + right_strip)  # (sh, 3)
-
-        # Also check how uniform the top border is; measure color distance to row background
-        diff = np.linalg.norm(small_rgb - row_bg[:, None, :], axis=2)  # (sh, sw)
-        border_vals = np.concatenate(
-            [diff[0, :], diff[-1, :], diff[:, 0], diff[:, -1]]
+        row_bg = 0.5 * (left_strip + right_strip)
+        corner_bg = np.median(
+            np.stack(
+                [
+                    small_rgb[0, 0],
+                    small_rgb[0, -1],
+                    small_rgb[-1, 0],
+                    small_rgb[-1, -1],
+                ],
+                axis=0,
+            ),
+            axis=0,
         )
-        tol = float(np.clip(np.percentile(border_vals, 85) * 1.45 + 16.0, 22.0, 52.0))
-        bg_cand = diff <= tol
+
+        diff_row = np.linalg.norm(small_rgb - row_bg[:, None, :], axis=2)
+        diff_corner = np.linalg.norm(small_rgb - corner_bg[None, None, :], axis=2)
+        diff = np.minimum(diff_row, diff_corner)
+        # Also detect near-neutral light grey letterbox/frame bars touching border
+        sat = small_rgb.max(axis=2) - small_rgb.min(axis=2)
+        lum = small_rgb.mean(axis=2)
+        border_vals = np.concatenate([diff[0, :], diff[-1, :], diff[:, 0], diff[:, -1]])
+        tol = float(np.clip(np.percentile(border_vals, 85) * 1.45 + 16.0, 22.0, 50.0))
+        neutral_light = (sat < 14.0) & (lum > 218.0)
+        bg_cand = (diff <= tol) | (neutral_light & (diff <= tol * 1.65))
 
         visited = np.zeros((sh, sw), dtype=np.bool_)
         q: deque[tuple[int, int]] = deque()
@@ -121,9 +273,8 @@ def extract_foreground_rgba(im: Image.Image) -> tuple[Image.Image, dict[str, flo
             ref_col = small_rgb[cy, cx]
             for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
                 if 0 <= ny < sh and 0 <= nx < sw and not visited[ny, nx]:
-                    # Connected to border AND close either to row_bg or neighbor pixel
-                    if bg_cand[ny, nx] or float(np.linalg.norm(small_rgb[ny, nx] - ref_col)) < 11.0:
-                        if float(diff[ny, nx]) < tol * 1.55:
+                    if bg_cand[ny, nx] or float(np.linalg.norm(small_rgb[ny, nx] - ref_col)) < 10.5:
+                        if float(diff[ny, nx]) < tol * 1.7:
                             visited[ny, nx] = True
                             q.append((ny, nx))
 
@@ -131,13 +282,12 @@ def extract_foreground_rgba(im: Image.Image) -> tuple[Image.Image, dict[str, flo
         if 0.08 <= fg_ratio <= 0.96:
             fg_small = ((~visited).astype(np.uint8)) * 255
             fg_img = Image.fromarray(fg_small, mode="L").filter(
-                ImageFilter.GaussianBlur(radius=1.1)
+                ImageFilter.GaussianBlur(radius=1.0)
             )
             fg_full = np.asarray(
                 fg_img.resize((w, h), Image.Resampling.BICUBIC), dtype=np.float32
             )
-            # Crisp anti-aliased edge ramp
-            new_alpha = np.clip((fg_full - 42.0) * (255.0 / 185.0), 0.0, 255.0).astype(np.uint8)
+            new_alpha = np.clip((fg_full - 46.0) * (255.0 / 182.0), 0.0, 255.0).astype(np.uint8)
             arr[:, :, 3] = new_alpha
 
     fg_mask = arr[:, :, 3] > 32
@@ -170,7 +320,6 @@ def make_headshot_icon(im: Image.Image, bbox: dict[str, float] | None = None) ->
     bh = max(0.25, by1 - by0)
     bw = max(0.20, bx1 - bx0)
     cx = int(round(((bx0 + bx1) * 0.5) * w))
-    # Tight head + collar framing so face occupies ~62% of a small circular icon
     is_full = (bh * h) / max(1.0, bw * w) > 1.35
     side = int(round(min(w * 0.85, max(w * 0.38, (bh * h) * (0.34 if is_full else 0.58)))))
     top = max(0, int(round(by0 * h - side * 0.06)))
@@ -197,23 +346,23 @@ def estimate_landmarks(
     bh = max(0.30, y1 - y0)
 
     aspect = (bh * h) / max(1.0, bw * w)
-    mode = framing if framing in ("full", "upper") else ("full" if aspect >= 1.38 else "upper")
+    mode = framing if framing in ("full", "upper") else ("full" if aspect >= 1.32 else "upper")
 
     if mode == "full":
-        head_h = bh * 0.175
+        head_h = bh * 0.165
         chin_y = y0 + head_h
-        face_cy = y0 + head_h * 0.55
+        face_cy = y0 + head_h * 0.54
         eye_y = y0 + head_h * 0.52
         mouth_y = y0 + head_h * 0.77
         neck_y = chin_y + bh * 0.018
-        shoulder_y = y0 + bh * 0.225
-        chest_y = y0 + bh * 0.315
-        waist_y = y0 + bh * 0.455
-        hip_y = y0 + bh * 0.545
+        shoulder_y = y0 + bh * 0.22
+        chest_y = y0 + bh * 0.31
+        waist_y = y0 + bh * 0.45
+        hip_y = y0 + bh * 0.54
         skirt_tip_y = y0 + bh * 0.72
         root_y = min(0.98, y0 + bh * 0.96)
     else:
-        head_h = bh * 0.36
+        head_h = bh * 0.35
         chin_y = y0 + head_h
         face_cy = y0 + head_h * 0.54
         eye_y = y0 + head_h * 0.51
@@ -226,33 +375,29 @@ def estimate_landmarks(
         skirt_tip_y = min(0.98, y0 + bh * 0.97)
         root_y = min(0.98, y1)
 
-    # Measure true head center X from foreground pixels in the head band
     hy0 = max(0, int(y0 * h))
     hy1 = min(h, max(hy0 + 4, int(chin_y * h)))
-    head_band = fg[hy0:hy1, :]
-    _, hxs = np.where(head_band)
+    _, hxs = np.where(fg[hy0:hy1, :])
     if len(hxs) > 20:
         face_cx = float(np.median(hxs)) / float(w)
-        head_w = max(0.10, float(np.percentile(hxs, 92) - np.percentile(hxs, 8)) / float(w))
+        head_w = max(0.09, min(0.28, float(np.percentile(hxs, 88) - np.percentile(hxs, 12)) / w))
     else:
         face_cx = 0.5 * (x0 + x1)
-        head_w = min(0.26, bw * 0.42)
+        head_w = min(0.24, bw * 0.38)
 
-    # Measure shoulder half-width from foreground pixels at shoulder_y
     sy0 = max(0, int((shoulder_y - 0.02) * h))
     sy1 = min(h, max(sy0 + 4, int((shoulder_y + 0.04) * h)))
-    sh_band = fg[sy0:sy1, :]
-    _, sxs = np.where(sh_band)
+    _, sxs = np.where(fg[sy0:sy1, :])
     if len(sxs) > 20:
-        sh_left = float(np.percentile(sxs, 12)) / float(w)
-        sh_right = float(np.percentile(sxs, 88)) / float(w)
-        shoulder_half = max(head_w * 0.55, min(0.32, 0.5 * (sh_right - sh_left) * 0.72))
+        sh_left = float(np.percentile(sxs, 16)) / float(w)
+        sh_right = float(np.percentile(sxs, 84)) / float(w)
+        shoulder_half = max(head_w * 0.52, min(0.26, 0.5 * (sh_right - sh_left) * 0.68))
     else:
-        shoulder_half = min(0.24, bw * 0.34)
+        shoulder_half = min(0.22, bw * 0.30)
 
-    face_rx = max(0.055, min(0.18, head_w * 0.42))
-    face_ry = max(0.045, head_h * 0.46)
-    eye_dx = face_rx * 0.44
+    face_rx = max(0.050, min(0.16, head_w * 0.40))
+    face_ry = max(0.042, head_h * 0.46)
+    eye_dx = face_rx * 0.42
 
     return {
         "framing": mode,
@@ -284,82 +429,6 @@ def estimate_landmarks(
     }
 
 
-def _build_layer_masks(
-    w: int, h: int, lm: dict[str, Any]
-) -> list[tuple[str, str, float, str, np.ndarray]]:
-    """Build 10 overlapping, smoothly feathered semantic layer masks with z-depth & bone link."""
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    xx /= float(w)
-    yy /= float(h)
-
-    cx = float(lm["face_cx"])
-    cy = float(lm["face_cy"])
-    frx = float(lm["face_rx"])
-    fry = float(lm["face_ry"])
-    y0 = float(lm["head_top_y"])
-    chin_y = float(lm["chin_y"])
-    eye_y = float(lm["eye_y"])
-    neck_y = float(lm["neck_y"])
-    sh_y = float(lm["shoulder_y"])
-    sh_hw = float(lm["shoulder_half"])
-    waist_y = float(lm["waist_y"])
-    root_y = float(lm["root_y"])
-
-    # 1. Head & Face core oval (with generous top cranium & soft jaw blend)
-    m_head = _ellipse_mask(xx, yy, cx, cy, frx * 1.16, fry * 1.14, feather=0.14)
-    # 2. Front bangs / crown hair (upper forehead + top fringe for jelly spring & parallax)
-    m_bangs = (
-        _ellipse_mask(xx, yy, cx, y0 + fry * 0.62, frx * 1.24, fry * 0.62, feather=0.22)
-        * (1.0 - _smoothstep(eye_y - fry * 0.08, eye_y + fry * 0.20, yy))
-    )
-    # 3. Left & right side hair locks framing cheeks down past shoulders
-    m_hair_l = _ellipse_mask(
-        xx, yy, cx - frx * 1.18, chin_y + fry * 0.35, frx * 0.68, fry * 1.55, feather=0.24
-    ) * (1.0 - _ellipse_mask(xx, yy, cx, cy, frx * 0.82, fry * 0.90, feather=0.18))
-    m_hair_r = _ellipse_mask(
-        xx, yy, cx + frx * 1.18, chin_y + fry * 0.35, frx * 0.68, fry * 1.55, feather=0.24
-    ) * (1.0 - _ellipse_mask(xx, yy, cx, cy, frx * 0.82, fry * 0.90, feather=0.18))
-    # 4. Back hair silhouette flanking shoulders & upper back
-    m_hair_back = (
-        _ellipse_mask(xx, yy, cx, chin_y + fry * 0.65, frx * 2.25, fry * 2.35, feather=0.22)
-        * (1.0 - _ellipse_mask(xx, yy, cx, cy, frx * 0.72, fry * 0.82, feather=0.20))
-    )
-    # 5. Zero-detachment neck bridge patch (overlaps jaw & upper chest)
-    m_neck = _ellipse_mask(
-        xx, yy, cx, neck_y + fry * 0.14, frx * 0.56, fry * 0.54, feather=0.26
-    )
-    # 6. Central torso (shoulders to waist)
-    m_torso = _rect_soft_mask(
-        xx, yy, cx - sh_hw * 0.96, sh_y - 0.03, cx + sh_hw * 0.96, waist_y + 0.04, 0.035, 0.035
-    )
-    # 7. Left & right arms (outside central torso width, shoulders down to hip)
-    arm_bot = min(0.92, waist_y + (root_y - waist_y) * 0.42)
-    m_arm_l = _rect_soft_mask(
-        xx, yy, max(0.0, cx - sh_hw * 2.35), sh_y - 0.02, cx - sh_hw * 0.68, arm_bot, 0.032, 0.035
-    )
-    m_arm_r = _rect_soft_mask(
-        xx, yy, cx + sh_hw * 0.68, sh_y - 0.02, min(1.0, cx + sh_hw * 2.35), arm_bot, 0.032, 0.035
-    )
-    # 8. Lower body / skirt / legs (waist to feet)
-    m_lower = _rect_soft_mask(
-        xx, yy, 0.02, waist_y - 0.025, 0.98, min(1.0, root_y + 0.04), 0.03, 0.035
-    )
-
-    # Return ordered back-to-front: (layer_id, zh_name, z_depth, bone_id, mask)
-    return [
-        ("hair_back", "后发与披肩", -0.35, "hair_back", m_hair_back),
-        ("legs_skirt", "裙摆与下身", -0.10, "skirt_center", m_lower),
-        ("arm_left", "左臂", 0.04, "arm_L", m_arm_l),
-        ("arm_right", "右臂", 0.04, "arm_R", m_arm_r),
-        ("torso", "躯干上衣", 0.08, "chest", m_torso),
-        ("neck", "颈部防脱节层", 0.14, "neck", m_neck),
-        ("head_face", "头部与五官", 0.24, "head", m_head),
-        ("hair_left", "左侧发丝", 0.34, "hair_L", m_hair_l),
-        ("hair_right", "右侧发丝", 0.34, "hair_R", m_hair_r),
-        ("hair_front", "刘海与呆毛", 0.42, "hair_front", m_bangs),
-    ]
-
-
 def build_fk_bone_tree(lm: dict[str, Any]) -> list[dict[str, Any]]:
     """Generate a hierarchical Forward-Kinematics (FK) bone tree with physics params."""
     cx = float(lm["face_cx"])
@@ -387,7 +456,8 @@ def build_fk_bone_tree(lm: dict[str, Any]) -> list[dict[str, Any]]:
             "physics": False,
             "stiffness": 0.0,
             "damping": 0.0,
-            "angle_limit": 8.0,
+            "angle_limit": 6.0,
+            "influence": 0.22,
         },
         {
             "id": "pelvis",
@@ -399,7 +469,8 @@ def build_fk_bone_tree(lm: dict[str, Any]) -> list[dict[str, Any]]:
             "physics": False,
             "stiffness": 0.0,
             "damping": 0.0,
-            "angle_limit": 10.0,
+            "angle_limit": 8.0,
+            "influence": 0.18,
         },
         {
             "id": "skirt_center",
@@ -407,11 +478,12 @@ def build_fk_bone_tree(lm: dict[str, Any]) -> list[dict[str, Any]]:
             "parent": "pelvis",
             "pivot": [cx, waist_y],
             "tip": [cx, skirt_y],
-            "layer": "legs_skirt",
+            "layer": "body_clothes",
             "physics": True,
             "stiffness": 18.0,
-            "damping": 4.2,
-            "angle_limit": 12.0,
+            "damping": 4.4,
+            "angle_limit": 10.0,
+            "influence": 0.24,
         },
         {
             "id": "chest",
@@ -419,11 +491,12 @@ def build_fk_bone_tree(lm: dict[str, Any]) -> list[dict[str, Any]]:
             "parent": "pelvis",
             "pivot": [cx, chest_y],
             "tip": [cx, sh_y],
-            "layer": "torso",
+            "layer": "body_clothes",
             "physics": False,
             "stiffness": 0.0,
             "damping": 0.0,
-            "angle_limit": 12.0,
+            "angle_limit": 10.0,
+            "influence": 0.18,
         },
         {
             "id": "neck",
@@ -435,93 +508,181 @@ def build_fk_bone_tree(lm: dict[str, Any]) -> list[dict[str, Any]]:
             "physics": False,
             "stiffness": 0.0,
             "damping": 0.0,
-            "angle_limit": 16.0,
+            "angle_limit": 14.0,
+            "influence": 0.09,
         },
         {
             "id": "head",
             "name": "头部 Head",
             "parent": "neck",
             "pivot": [cx, neck_y],
-            "tip": [cx, cy - fry * 0.7],
+            "tip": [cx, round(cy - fry * 0.72, 4)],
             "layer": "head_face",
             "physics": False,
             "stiffness": 0.0,
             "damping": 0.0,
-            "angle_limit": 24.0,
+            "angle_limit": 22.0,
+            "influence": 0.16,
         },
         {
             "id": "hair_front",
             "name": "刘海果冻 HairFront",
             "parent": "head",
-            "pivot": [cx, y0 + fry * 0.25],
-            "tip": [cx, cy - fry * 0.05],
+            "pivot": [cx, round(y0 + fry * 0.24, 4)],
+            "tip": [cx, round(cy - fry * 0.05, 4)],
             "layer": "hair_front",
             "physics": True,
             "stiffness": 28.0,
-            "damping": 5.2,
-            "angle_limit": 16.0,
+            "damping": 5.4,
+            "angle_limit": 14.0,
+            "influence": 0.11,
         },
         {
             "id": "hair_L",
             "name": "左侧发摆锤 HairL",
             "parent": "head",
-            "pivot": [round(cx - frx * 1.05, 4), round(cy - fry * 0.15, 4)],
-            "tip": [round(cx - frx * 1.32, 4), round(chin_y + fry * 1.15, 4)],
-            "layer": "hair_left",
+            "pivot": [round(cx - frx * 1.05, 4), round(cy - fry * 0.12, 4)],
+            "tip": [round(cx - frx * 1.32, 4), round(chin_y + fry * 1.25, 4)],
+            "layer": "hair_side",
             "physics": True,
-            "stiffness": 19.0,
+            "stiffness": 18.0,
             "damping": 3.8,
-            "angle_limit": 22.0,
+            "angle_limit": 18.0,
+            "influence": 0.13,
         },
         {
             "id": "hair_R",
             "name": "右侧发摆锤 HairR",
             "parent": "head",
-            "pivot": [round(cx + frx * 1.05, 4), round(cy - fry * 0.15, 4)],
-            "tip": [round(cx + frx * 1.32, 4), round(chin_y + fry * 1.15, 4)],
-            "layer": "hair_right",
+            "pivot": [round(cx + frx * 1.05, 4), round(cy - fry * 0.12, 4)],
+            "tip": [round(cx + frx * 1.32, 4), round(chin_y + fry * 1.25, 4)],
+            "layer": "hair_side",
             "physics": True,
-            "stiffness": 19.0,
+            "stiffness": 18.0,
             "damping": 3.8,
-            "angle_limit": 22.0,
+            "angle_limit": 18.0,
+            "influence": 0.13,
         },
         {
             "id": "hair_back",
             "name": "后发摆锤 HairBack",
             "parent": "head",
             "pivot": [cx, round(cy, 4)],
-            "tip": [cx, round(min(0.85, chin_y + fry * 1.95), 4)],
+            "tip": [cx, round(min(0.84, chin_y + fry * 1.9), 4)],
             "layer": "hair_back",
             "physics": True,
             "stiffness": 14.0,
-            "damping": 3.4,
-            "angle_limit": 20.0,
+            "damping": 3.5,
+            "angle_limit": 16.0,
+            "influence": 0.16,
         },
         {
             "id": "arm_L",
             "name": "左臂 FK ArmL",
             "parent": "chest",
-            "pivot": [round(cx - sh_hw * 0.92, 4), round(sh_y + 0.01, 4)],
-            "tip": [round(cx - sh_hw * 1.32, 4), round(waist_y + 0.05, 4)],
+            "pivot": [round(cx - sh_hw * 0.90, 4), round(sh_y + 0.01, 4)],
+            "tip": [round(cx - sh_hw * 1.28, 4), round(waist_y + 0.06, 4)],
             "layer": "arm_left",
             "physics": True,
             "stiffness": 22.0,
-            "damping": 4.8,
-            "angle_limit": 18.0,
+            "damping": 5.0,
+            "angle_limit": 14.0,
+            "influence": 0.14,
         },
         {
             "id": "arm_R",
             "name": "右臂 FK ArmR",
             "parent": "chest",
-            "pivot": [round(cx + sh_hw * 0.92, 4), round(sh_y + 0.01, 4)],
-            "tip": [round(cx + sh_hw * 1.32, 4), round(waist_y + 0.05, 4)],
+            "pivot": [round(cx + sh_hw * 0.90, 4), round(sh_y + 0.01, 4)],
+            "tip": [round(cx + sh_hw * 1.28, 4), round(waist_y + 0.06, 4)],
             "layer": "arm_right",
             "physics": True,
             "stiffness": 22.0,
-            "damping": 4.8,
-            "angle_limit": 18.0,
+            "damping": 5.0,
+            "angle_limit": 14.0,
+            "influence": 0.14,
         },
     ]
+
+
+def _default_layer_entries() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": s["id"],
+            "order": s["order"],
+            "name": s["name"],
+            "filename": s["filename"],
+            "file": "",
+            "z_depth": s["z_depth"],
+            "bone_id": s["bone_id"],
+            "required": s["required"],
+            "tip": s["tip"],
+            "uploaded": False,
+            "visible": True,
+            "mesh_grid": [16, 16] if s["id"] == "head_face" else [12, 12],
+        }
+        for s in LAYER_SLOTS
+    ]
+
+
+def _default_params_and_expressions() -> tuple[dict[str, float], dict[str, dict[str, Any]]]:
+    params = {
+        "ParamAngleX": 0.0,
+        "ParamAngleY": 0.0,
+        "ParamAngleZ": 0.0,
+        "ParamEyeLOpen": 1.0,
+        "ParamEyeROpen": 1.0,
+        "ParamEyeBallX": 0.0,
+        "ParamEyeBallY": 0.0,
+        "ParamMouthOpenY": 0.0,
+        "ParamMouthForm": 0.2,
+        "ParamBreath": 0.5,
+        "ParamPhysicsGain": 1.0,
+    }
+    expressions = {
+        "default": {
+            "label": "默认",
+            "ParamEyeLOpen": 1.0,
+            "ParamEyeROpen": 1.0,
+            "ParamMouthOpenY": 0.0,
+            "ParamMouthForm": 0.2,
+        },
+        "happy": {
+            "label": "开心",
+            "ParamEyeLOpen": 0.74,
+            "ParamEyeROpen": 0.74,
+            "ParamMouthOpenY": 0.36,
+            "ParamMouthForm": 1.0,
+        },
+        "shy": {
+            "label": "害羞",
+            "ParamAngleZ": 8.0,
+            "ParamAngleY": -5.0,
+            "ParamEyeBallX": -0.35,
+            "ParamMouthForm": 0.55,
+        },
+        "surprised": {
+            "label": "惊讶",
+            "ParamEyeLOpen": 1.22,
+            "ParamEyeROpen": 1.22,
+            "ParamMouthOpenY": 0.62,
+            "ParamMouthForm": -0.15,
+        },
+        "focus": {
+            "label": "专注",
+            "ParamAngleY": 4.0,
+            "ParamEyeLOpen": 0.88,
+            "ParamEyeROpen": 0.88,
+            "ParamMouthForm": 0.0,
+        },
+    }
+    return params, expressions
+
+
+def _write_rig_json(out_dir: Path, rig: dict[str, Any]) -> None:
+    tmp = out_dir / "rig.json.tmp"
+    tmp.write_text(json.dumps(rig, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(out_dir / "rig.json")
 
 
 def forge_rig2d_from_image(
@@ -530,7 +691,7 @@ def forge_rig2d_from_image(
     *,
     framing: str = "auto",
 ) -> dict[str, Any]:
-    """Generate full 10-layer split RGBA assets + FK bone tree `rig.json` from a single image."""
+    """Create a seamless single-mesh LBS FK rig from 1 portrait (zero ghosting/seams!)."""
     im = Image.open(io.BytesIO(img_bytes))
     fg_im, bbox = extract_foreground_rgba(im)
     w, h = fg_im.size
@@ -538,116 +699,221 @@ def forge_rig2d_from_image(
     lm = estimate_landmarks(rgba_arr, bbox, framing=framing)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    layers_dir = out_dir / "layers"
-    layers_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "layers").mkdir(parents=True, exist_ok=True)
 
-    # Save clean foreground base & crisp face headshot icon
     fg_im.save(out_dir / "character.png", format="PNG", optimize=True)
     (out_dir / "icon.jpg").write_bytes(make_headshot_icon(im, bbox))
 
-    layer_defs = _build_layer_masks(w, h, lm)
-    base_alpha = rgba_arr[:, :, 3].astype(np.float32) / 255.0
+    # Only preserve genuinely user-uploaded v2.0 PNGs (never stale v1.0 heuristic ovals)
+    prev_uploaded_ids: set[str] = set()
+    old_rig_path = out_dir / "rig.json"
+    if old_rig_path.is_file():
+        try:
+            old_rig = json.loads(old_rig_path.read_text(encoding="utf-8"))
+            if old_rig.get("schema") == RIG_SCHEMA_VERSION:
+                for oly in old_rig.get("layers") or []:
+                    if oly.get("uploaded") and oly.get("id"):
+                        prev_uploaded_ids.add(str(oly["id"]))
+        except (OSError, ValueError):
+            pass
 
-    # Normalize overlapping alpha slightly so composited silhouette stays rich & solid
-    sum_mask = np.zeros((h, w), dtype=np.float32)
-    for _, _, _, _, m in layer_defs:
-        sum_mask += m
-    # Any foreground pixel missed by regional masks falls back to torso or lower body
-    residual = np.clip(1.0 - sum_mask, 0.0, 1.0)
-    waist_y = float(lm["waist_y"])
-    yy_norm = (np.arange(h, dtype=np.float32) / float(h))[:, None]
-    upper_res = residual * (yy_norm < waist_y).astype(np.float32)
-    lower_res = residual * (yy_norm >= waist_y).astype(np.float32)
+    layers_dir = out_dir / "layers"
+    if layers_dir.is_dir():
+        for png in layers_dir.glob("*.png"):
+            if png.stem not in prev_uploaded_ids:
+                try:
+                    png.unlink()
+                except OSError:
+                    pass
 
-    layers_meta: list[dict[str, Any]] = []
-    for lid, label, z_depth, bone_id, mask in layer_defs:
-        eff = mask.copy()
-        if lid == "torso":
-            eff = np.clip(eff + upper_res, 0.0, 1.0)
-        elif lid == "legs_skirt":
-            eff = np.clip(eff + lower_res, 0.0, 1.0)
+    layers_meta = _default_layer_entries()
+    uploaded_count = 0
+    for ly in layers_meta:
+        lid = str(ly["id"])
+        cand = layers_dir / f"{lid}.png"
+        if lid in prev_uploaded_ids and cand.is_file():
+            ly["file"] = f"layers/{lid}.png"
+            ly["uploaded"] = True
+            uploaded_count += 1
 
-        out_arr = rgba_arr.copy()
-        out_arr[:, :, 3] = np.clip(base_alpha * eff * 255.0, 0.0, 255.0).astype(np.uint8)
-        nonzero_ratio = float(np.mean(out_arr[:, :, 3] > 12))
-        fname = f"layers/{lid}.png"
-        Image.fromarray(out_arr, mode="RGBA").save(out_dir / fname, format="PNG", optimize=True)
-        layers_meta.append(
-            {
-                "id": lid,
-                "name": label,
-                "file": fname,
-                "z_depth": z_depth,
-                "bone_id": bone_id,
-                "visible": True,
-                "coverage_pct": round(nonzero_ratio * 100.0, 2),
-                "mesh_grid": [16, 16] if lid == "head_face" else [10, 10],
-            }
-        )
-
-    bones = build_fk_bone_tree(lm)
+    params, expressions = _default_params_and_expressions()
     rig: dict[str, Any] = {
         "schema": RIG_SCHEMA_VERSION,
+        "render_mode": "multi_layer" if uploaded_count >= 2 else "single_mesh",
         "generated_at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         "width": w,
         "height": h,
+        "base_image": "character.png",
         "framing": lm["framing"],
         "landmarks": lm,
-        "bones": bones,
+        "bones": build_fk_bone_tree(lm),
         "layers": layers_meta,
-        "params": {
-            "ParamAngleX": 0.0,
-            "ParamAngleY": 0.0,
-            "ParamAngleZ": 0.0,
-            "ParamEyeLOpen": 1.0,
-            "ParamEyeROpen": 1.0,
-            "ParamEyeBallX": 0.0,
-            "ParamEyeBallY": 0.0,
-            "ParamMouthOpenY": 0.0,
-            "ParamMouthForm": 0.2,
-            "ParamBreath": 0.5,
-            "ParamPhysicsGain": 1.0,
-        },
-        "expressions": {
-            "default": {
-                "label": "默认",
-                "ParamEyeLOpen": 1.0,
-                "ParamEyeROpen": 1.0,
-                "ParamMouthForm": 0.2,
-            },
-            "happy": {
-                "label": "开心",
-                "ParamEyeLOpen": 0.72,
-                "ParamEyeROpen": 0.72,
-                "ParamMouthOpenY": 0.38,
-                "ParamMouthForm": 1.0,
-            },
-            "shy": {
-                "label": "害羞",
-                "ParamAngleZ": 9.0,
-                "ParamAngleY": -6.0,
-                "ParamEyeBallX": -0.35,
-                "ParamMouthForm": 0.5,
-            },
-            "surprised": {
-                "label": "惊讶",
-                "ParamEyeLOpen": 1.22,
-                "ParamEyeROpen": 1.22,
-                "ParamMouthOpenY": 0.65,
-                "ParamMouthForm": -0.2,
-            },
-            "focus": {
-                "label": "专注",
-                "ParamAngleY": 4.0,
-                "ParamEyeLOpen": 0.88,
-                "ParamEyeROpen": 0.88,
-                "ParamMouthForm": 0.0,
-            },
-        },
+        "uploaded_layers_count": uploaded_count,
+        "params": params,
+        "expressions": expressions,
     }
-    tmp = out_dir / "rig.json.tmp"
-    tmp.write_text(json.dumps(rig, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(out_dir / "rig.json")
+    _write_rig_json(out_dir, rig)
+    return rig
+
+
+def _normalize_layer_png(raw_bytes: bytes, target_size: tuple[int, int]) -> Image.Image:
+    im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+    if im.size != target_size:
+        im = im.resize(target_size, Image.Resampling.LANCZOS)
+    return im
+
+
+def _recomposite_character_from_layers(rig_dir: Path, rig: dict[str, Any]) -> None:
+    w, h = int(rig["width"]), int(rig["height"])
+    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    for ly in rig.get("layers") or []:
+        if ly.get("uploaded") and ly.get("file"):
+            fp = rig_dir / str(ly["file"])
+            if fp.is_file():
+                with Image.open(fp) as lim:
+                    canvas.alpha_composite(lim.convert("RGBA"))
+    canvas.save(rig_dir / "character.png", format="PNG", optimize=True)
+    # Also refresh icon if foreground exists
+    arr = np.asarray(canvas, dtype=np.uint8)
+    ys, xs = np.where(arr[:, :, 3] > 32)
+    if len(xs) >= 64:
+        bbox = {
+            "x0": float(xs.min()) / float(w),
+            "y0": float(ys.min()) / float(h),
+            "x1": float(xs.max()) / float(w),
+            "y1": float(ys.max()) / float(h),
+            "w": float(w),
+            "h": float(h),
+        }
+        (rig_dir / "icon.jpg").write_bytes(make_headshot_icon(canvas, bbox))
+
+
+def replace_rig2d_layer(
+    rig_dir: Path, slot_id: str, png_bytes: bytes
+) -> dict[str, Any]:
+    """Upload/replace a single transparent PNG into a semantic Live2D layer slot."""
+    if slot_id not in SLOT_BY_ID:
+        raise ValueError(f"不支持的图层槽位：{slot_id}")
+    rig_path = rig_dir / "rig.json"
+    if not rig_path.is_file():
+        # Initialize rig directly from the uploaded layer size
+        im0 = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+        forge_rig2d_from_image(png_bytes, rig_dir)
+        del im0
+    rig = json.loads(rig_path.read_text(encoding="utf-8"))
+    target_size = (int(rig["width"]), int(rig["height"]))
+    layers_dir = rig_dir / "layers"
+    layers_dir.mkdir(parents=True, exist_ok=True)
+
+    norm_im = _normalize_layer_png(png_bytes, target_size)
+    rel = f"layers/{slot_id}.png"
+    norm_im.save(rig_dir / rel, format="PNG", optimize=True)
+
+    uploaded_count = 0
+    for ly in rig.get("layers") or []:
+        if ly["id"] == slot_id:
+            ly["file"] = rel
+            ly["uploaded"] = True
+            ly["visible"] = True
+        if ly.get("uploaded"):
+            uploaded_count += 1
+
+    rig["uploaded_layers_count"] = uploaded_count
+    rig["render_mode"] = "multi_layer" if uploaded_count >= 2 else "single_mesh"
+    rig["updated_at"] = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
+    if uploaded_count >= 2:
+        _recomposite_character_from_layers(rig_dir, rig)
+    _write_rig_json(rig_dir, rig)
+    return rig
+
+
+def import_multilayer_zip(rig_dir: Path, zip_bytes: bytes) -> dict[str, Any]:
+    """Import a ZIP of named transparent PNG layers into true multi-layer Live2D mode."""
+    if len(zip_bytes) > 64 * 1024 * 1024:
+        raise ValueError("多图层压缩包不能超过 64 MB。")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("请上传包含透明 PNG 图层的 .zip 压缩包。") from exc
+
+    matched_files: dict[str, bytes] = {}
+    with zf:
+        for info in zf.infolist()[:120]:
+            if info.is_dir():
+                continue
+            rel = info.filename.replace("\\", "/")
+            if rel.startswith("__MACOSX/") or not rel.lower().endswith(".png"):
+                continue
+            slot_id = match_slot_from_filename(rel)
+            if slot_id and slot_id not in matched_files:
+                matched_files[slot_id] = zf.read(info)
+
+    if not matched_files:
+        expected = ", ".join(s["filename"] for s in LAYER_SLOTS[:6])
+        raise ValueError(f"压缩包中未匹配到标准图层命名（示例：{expected}）。")
+
+    # Determine unified canvas size from first uploaded layer (capped at MAX_FORGE_HEIGHT)
+    first_bytes = next(iter(matched_files.values()))
+    im0 = Image.open(io.BytesIO(first_bytes)).convert("RGBA")
+    w, h = im0.size
+    if h > MAX_FORGE_HEIGHT:
+        sc = MAX_FORGE_HEIGHT / float(h)
+        w = max(64, int(round(w * sc)))
+        h = MAX_FORGE_HEIGHT
+
+    rig_dir.mkdir(parents=True, exist_ok=True)
+    layers_dir = rig_dir / "layers"
+    layers_dir.mkdir(parents=True, exist_ok=True)
+
+    # Composite all matched layers to compute true anatomy landmarks & FK bones
+    comp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    layers_meta = _default_layer_entries()
+    for ly in layers_meta:
+        lid = str(ly["id"])
+        if lid in matched_files:
+            norm = _normalize_layer_png(matched_files[lid], (w, h))
+            rel = f"layers/{lid}.png"
+            norm.save(rig_dir / rel, format="PNG", optimize=True)
+            comp.alpha_composite(norm)
+            ly["file"] = rel
+            ly["uploaded"] = True
+            ly["visible"] = True
+
+    comp.save(rig_dir / "character.png", format="PNG", optimize=True)
+    rgba_arr = np.asarray(comp, dtype=np.uint8)
+    ys, xs = np.where(rgba_arr[:, :, 3] > 32)
+    if len(xs) >= 64:
+        bbox = {
+            "x0": round(float(xs.min()) / float(w), 4),
+            "y0": round(float(ys.min()) / float(h), 4),
+            "x1": round(float(xs.max()) / float(w), 4),
+            "y1": round(float(ys.max()) / float(h), 4),
+            "w": float(w),
+            "h": float(h),
+        }
+    else:
+        bbox = {"x0": 0.15, "y0": 0.05, "x1": 0.85, "y1": 0.95, "w": float(w), "h": float(h)}
+
+    (rig_dir / "icon.jpg").write_bytes(make_headshot_icon(comp, bbox))
+    lm = estimate_landmarks(rgba_arr, bbox, framing="auto")
+    params, expressions = _default_params_and_expressions()
+    rig: dict[str, Any] = {
+        "schema": RIG_SCHEMA_VERSION,
+        "render_mode": "multi_layer",
+        "generated_at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "width": w,
+        "height": h,
+        "base_image": "character.png",
+        "framing": lm["framing"],
+        "landmarks": lm,
+        "bones": build_fk_bone_tree(lm),
+        "layers": layers_meta,
+        "uploaded_layers_count": len(matched_files),
+        "matched_slots": sorted(matched_files.keys()),
+        "params": params,
+        "expressions": expressions,
+    }
+    _write_rig_json(rig_dir, rig)
     return rig
 
 
@@ -657,11 +923,12 @@ def update_rig2d_config(
     bones: list[dict[str, Any]] | None = None,
     layer_visibility: dict[str, bool] | None = None,
     params: dict[str, float] | None = None,
+    render_mode: str | None = None,
 ) -> dict[str, Any]:
     """Persist user edits to FK bone pivots/tips, physics, layer toggles, or base params."""
     rig_path = rig_dir / "rig.json"
     if not rig_path.is_file():
-        raise ValueError("尚未生成 Live2D 骨骼工程，请先点击「单图自动拆层与绑骨」。")
+        raise ValueError("尚未生成 Live2D 骨骼工程，请先进入工坊初始化。")
     rig = json.loads(rig_path.read_text(encoding="utf-8"))
     if isinstance(bones, list):
         by_id = {str(b.get("id") or ""): b for b in bones if isinstance(b, dict)}
@@ -693,15 +960,15 @@ def update_rig2d_config(
             if k in cur:
                 cur[k] = round(max(-30.0, min(30.0, float(v))), 3)
         rig["params"] = cur
+    if render_mode in ("single_mesh", "multi_layer"):
+        rig["render_mode"] = render_mode
     rig["updated_at"] = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
-    tmp = rig_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(rig, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(rig_path)
+    _write_rig_json(rig_dir, rig)
     return rig
 
 
 def export_rig2d_zip(rig_dir: Path) -> bytes:
-    """Package `rig.json`, clean foreground `character.png`, and all split PNG layers into a zip."""
+    """Package `rig.json`, clean foreground `character.png`, and uploaded PNG layers into a zip."""
     rig_path = rig_dir / "rig.json"
     if not rig_path.is_file():
         raise ValueError("该数字人尚未生成 Live2D 骨骼工程。")

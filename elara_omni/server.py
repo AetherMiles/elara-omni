@@ -1270,6 +1270,46 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
 
+            if path.startswith("/api/avatars/") and path.endswith("/rig2d/layer"):
+                aid = path.split("/")[3]
+                body_ly = self._read_json(max_bytes=24_000_000)
+                try:
+                    rig = engine.avatars.upload_rig2d_layer(
+                        aid,
+                        str(body_ly.get("slot_id") or "").strip(),
+                        str(body_ly.get("png_b64") or ""),
+                    )
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "rig": rig,
+                            "avatars": engine.avatars.list_avatars(),
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/rig2d/import-layers"):
+                aid = path.split("/")[3]
+                body_iz = self._read_json(max_bytes=90_000_000)
+                try:
+                    rig = engine.avatars.import_rig2d_layers_zip(
+                        aid, str(body_iz.get("zip_b64") or "")
+                    )
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "rig": rig,
+                            "avatars": engine.avatars.list_avatars(),
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
             if path.startswith("/api/avatars/") and path.endswith("/rig2d"):
                 aid = path.split("/")[3]
                 body_up = self._read_json()
@@ -1291,8 +1331,20 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                             if isinstance(body_up.get("params"), dict)
                             else None
                         ),
+                        render_mode=(
+                            str(body_up["render_mode"])
+                            if "render_mode" in body_up and body_up["render_mode"]
+                            else None
+                        ),
                     )
-                    self._send_json({"ok": True, "rig": rig})
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "rig": rig,
+                            "avatars": engine.avatars.list_avatars(),
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
                 except ValueError as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return

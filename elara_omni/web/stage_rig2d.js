@@ -1,7 +1,9 @@
-// ELARA Puppet2D Studio — Zero-SDK WebGL2 2.5D FFD Mesh, Hierarchical FK Bone Solver
-// & Coupled Spring-Pendulum Physics Renderer (inspired by LangCore Live2D Studio & live2d-forge).
-// Turns ANY single illustration's split RGBA layers + rig.json into a living 60fps Live2D avatar
-// with mouse gaze tracking, auto blink, 60fps WebAudio lip-sync, draggable FK bones & mesh overlay.
+// ELARA Live2D Studio WebGL2 Engine (v2.0) — Zero-SDK Dual-Mode Renderer:
+//   Mode A ("single_mesh"): Seamless 28x36 continuous Linear Blend Skinning (LBS) mesh
+//     on clean matted `character.png` -> ZERO seams, ZERO ghosting, ZERO sliced accessories!
+//   Mode B ("multi_layer"): True independent transparent RGBA layers (imported via ZIP or
+//     per-slot AI/Photoshop PNGs) with moving iris, eyelid blink, lip-sync mouth, brows &
+//     coupled damped spring-pendulum hair/skirt physics.
 window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts = {}) {
   const gl = canvas.getContext("webgl2", {
     alpha: true,
@@ -23,8 +25,9 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   let paused = false;
   let rafId = 0;
   let rig = null;
-  let imgW = 576;
-  let imgH = 768;
+  let renderMode = "single_mesh"; // "single_mesh" | "multi_layer"
+  let imgW = 768;
+  let imgH = 1024;
 
   // Interactive studio toggles
   let showBones = Boolean(opts.showBones);
@@ -34,7 +37,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   let panY = 0;
   let zoomMul = 1.0;
 
-  // Live parameters (Live2D Cubism / 52D compatible naming)
+  // Live parameters (Live2D / 52D compatible)
   const manualParams = {
     ParamAngleX: 0,
     ParamAngleY: 0,
@@ -68,7 +71,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
 
   // Auto natural blinking
   let nextBlinkAt = performance.now() + 2600;
-  let blinkPhase = 0; // 0 = open, >0 animating
+  let blinkPhase = 0;
 
   // Real-time 60fps WebAudio lip-sync
   let audioCtx = null;
@@ -78,14 +81,15 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   let externalMouth = 0;
   let smoothMouth = 0;
 
-  // Physics pendulum state per bone: { angle, vel }
+  // Physics pendulum state & FK world transforms
   const physState = new Map();
-  // Computed world FK transforms per bone: { px, py, tx, ty, angle, dx, dy }
   const boneWorld = new Map();
-  // Loaded layer records: { meta, tex, nx, ny, uvs, indices, posBuf, uvBuf, idxBuf, posArr, visible }
-  const layers = [];
 
-  // Overlay 2D canvas for crisp FK skeleton & mesh wireframe rendering
+  // Single continuous mesh record + multi-layer records
+  let singleMesh = null;
+  const multiLayers = [];
+
+  // Crisp 2D overlay canvas for thin hairline FK bones & wireframe mesh
   const ovCanvas = document.createElement("canvas");
   ovCanvas.className = "rig2d-overlay-canvas";
   ovCanvas.style.cssText =
@@ -174,6 +178,53 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     return { uvs, posArr, indices, uvBuf, posBuf, idxBuf };
   }
 
+  // Distance from point (u,v) to bone line segment (ax,ay)->(bx,by)
+  function pointToSegDistSq(u, v, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 > 1e-6 ? ((u - ax) * dx + (v - ay) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const px = ax + t * dx;
+    const py = ay + t * dy;
+    const ex = u - px;
+    const ey = v - py;
+    return ex * ex + ey * ey;
+  }
+
+  // Precompute smooth top-4 Linear Blend Skinning (LBS) weights per vertex for single_mesh!
+  function computeSingleMeshWeights(uvs, bones) {
+    const nVerts = uvs.length / 2;
+    const boneIds = bones.map((b) => b.id);
+    const idxOut = new Int16Array(nVerts * 4);
+    const wOut = new Float32Array(nVerts * 4);
+    for (let i = 0; i < nVerts; i++) {
+      const u = uvs[i * 2];
+      const v = uvs[i * 2 + 1];
+      const scored = [];
+      for (let bi = 0; bi < bones.length; bi++) {
+        const b = bones[bi];
+        const inf = Math.max(0.06, Number(b.influence || 0.16));
+        const d2 = pointToSegDistSq(u, v, b.pivot[0], b.pivot[1], b.tip[0], b.tip[1]);
+        // Smooth inverse-quartic Gaussian-like falloff (C2 smooth, zero seams!)
+        const w = Math.exp(-d2 / (inf * inf * 0.92)) + 0.002 / (d2 + 0.02);
+        scored.push([bi, w]);
+      }
+      scored.sort((a, b) => b[1] - a[1]);
+      let sum = 0;
+      for (let k = 0; k < 4; k++) {
+        const pair = scored[k] || [0, 0];
+        idxOut[i * 4 + k] = pair[0];
+        wOut[i * 4 + k] = pair[1];
+        sum += pair[1];
+      }
+      if (sum > 1e-6) {
+        for (let k = 0; k < 4; k++) wOut[i * 4 + k] /= sum;
+      }
+    }
+    return { boneIds, idxOut, wOut };
+  }
+
   function loadTexture(url) {
     return new Promise((resolve) => {
       const img = new Image();
@@ -213,17 +264,14 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     const ch = canvas.height || 420;
     const imgAspect = imgW / Math.max(1, imgH);
     const viewAspect = cw / Math.max(1, ch);
-    let baseScale = 1.0;
-    let focusY = 0.48;
+    let baseScale = 0.94;
+    let focusY = 0.49;
     if (cameraPreset === "portrait") {
-      baseScale = 1.48;
+      baseScale = 1.52;
       focusY = 0.27;
     } else if (cameraPreset === "closeup") {
-      baseScale = 2.32;
+      baseScale = 2.45;
       focusY = rig?.landmarks?.face_cy ?? 0.14;
-    } else {
-      baseScale = 0.94;
-      focusY = 0.49;
     }
     const s = baseScale * zoomMul;
     let sx, sy;
@@ -239,11 +287,8 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     return { sx, sy, offX, offY };
   }
 
-  // Convert normalized image coords [0..1]x[0..1] (y down) -> WebGL NDC [-1..1]x[-1..1] (y up)
   function imgToNdc(u, v, vt) {
-    const nx = (u - 0.5) * 2.0 * vt.sx + vt.offX;
-    const ny = -(v - 0.5) * 2.0 * vt.sy + vt.offY;
-    return [nx, ny];
+    return [(u - 0.5) * 2.0 * vt.sx + vt.offX, -(v - 0.5) * 2.0 * vt.sy + vt.offY];
   }
   function ndcToCanvasPx(nx, ny) {
     return [(nx * 0.5 + 0.5) * ovCanvas.width, (0.5 - ny * 0.5) * ovCanvas.height];
@@ -253,35 +298,32 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     const nx = ((clientX - rect.left) / Math.max(1, rect.width)) * 2.0 - 1.0;
     const ny = 1.0 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2.0;
     const vt = getViewTransform();
-    const u = (nx - vt.offX) / (2.0 * vt.sx) + 0.5;
-    const v = -(ny - vt.offY) / (2.0 * vt.sy) + 0.5;
-    return [u, v];
+    return [(nx - vt.offX) / (2.0 * vt.sx) + 0.5, -(ny - vt.offY) / (2.0 * vt.sy) + 0.5];
   }
 
   function stepFKAndPhysics(dt, nowSec) {
-    if (!rig || !Array.isArray(rig.bones)) return;
-    const breathWave = Math.sin(nowSec * 1.95) * (0.35 + manualParams.ParamBreath * 0.65);
-    const swayWave = Math.sin(nowSec * 0.85) * 0.6;
-    const physGain = Math.max(0, Math.min(2.5, manualParams.ParamPhysicsGain));
+    if (!rig || !Array.isArray(rig.bones)) return { headX: 0, headY: 0, headZ: 0, breathWave: 0 };
+    const breathWave = Math.sin(nowSec * 1.85) * (0.35 + manualParams.ParamBreath * 0.65);
+    const swayWave = Math.sin(nowSec * 0.82) * 0.55;
+    const physGain = Math.max(0, Math.min(2.2, manualParams.ParamPhysicsGain));
 
-    // Spring bounce impulse on tap
-    const bAcc = -38.0 * bounceImpulse - 6.5 * bounceVel;
+    const bAcc = -38.0 * bounceImpulse - 6.8 * bounceVel;
     bounceVel += bAcc * dt;
     bounceImpulse += bounceVel * dt;
 
-    // Combined head angles (gaze + sliders + expression)
-    const headX = Math.max(-30, Math.min(30, manualParams.ParamAngleX + smoothGX * 16));
-    const headY = Math.max(-30, Math.min(30, manualParams.ParamAngleY + expressionTarget.ParamAngleY + smoothGY * 12));
-    const headZ = Math.max(-30, Math.min(30, manualParams.ParamAngleZ + expressionTarget.ParamAngleZ + smoothGX * 6 + swayWave * 1.6));
+    const headX = Math.max(-30, Math.min(30, manualParams.ParamAngleX + smoothGX * 15));
+    const headY = Math.max(-30, Math.min(30, manualParams.ParamAngleY + expressionTarget.ParamAngleY + smoothGY * 11));
+    const headZ = Math.max(-25, Math.min(25, manualParams.ParamAngleZ + expressionTarget.ParamAngleZ + smoothGX * 5.2 + swayWave * 1.4));
 
     const headAccX = (headX - prevHeadAngleX) / Math.max(0.008, dt);
     const headAccZ = (headZ - prevHeadAngleZ) / Math.max(0.008, dt);
     prevHeadAngleX = headX;
     prevHeadAngleZ = headZ;
 
-    // Hierarchical FK solve (parents always precede children in build_fk_bone_tree)
     boneWorld.clear();
     const deg2rad = Math.PI / 180;
+    const singleScale = renderMode === "single_mesh" ? 0.68 : 1.0;
+
     for (const b of rig.bones) {
       const parentW = b.parent ? boneWorld.get(b.parent) : null;
       const p0x = b.pivot[0];
@@ -289,36 +331,34 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       const t0x = b.tip[0];
       const t0y = b.tip[1];
 
-      // Local target angle in radians
       let localAngle = 0;
       let localDy = 0;
       if (b.id === "root") {
-        localAngle = swayWave * 0.55 * deg2rad;
-        localDy = bounceImpulse * 0.012;
-      } else if (b.id === "pelvis") {
         localAngle = swayWave * 0.45 * deg2rad;
+        localDy = bounceImpulse * 0.009;
+      } else if (b.id === "pelvis") {
+        localAngle = swayWave * 0.4 * deg2rad;
       } else if (b.id === "chest") {
-        localAngle = (swayWave * 0.8 + headX * 0.06) * deg2rad;
-        localDy = -breathWave * 0.0045;
+        localAngle = (swayWave * 0.7 + headX * 0.05) * deg2rad;
+        localDy = -breathWave * 0.004;
       } else if (b.id === "neck") {
-        localAngle = headZ * 0.35 * deg2rad;
+        localAngle = headZ * 0.34 * deg2rad * singleScale;
       } else if (b.id === "head") {
-        localAngle = headZ * 0.65 * deg2rad;
-        localDy = -headY * 0.00045;
+        localAngle = headZ * 0.66 * deg2rad * singleScale;
+        localDy = -headY * 0.0004;
       } else if (b.physics) {
         let st = physState.get(b.id);
         if (!st) { st = { angle: 0, vel: 0 }; physState.set(b.id, st); }
         const k = Math.max(4, Number(b.stiffness || 18));
-        const damp = Math.max(1.2, Number(b.damping || 4));
-        const limit = (Number(b.angle_limit || 18) * deg2rad) * Math.max(0.4, physGain);
-        // Coupled inertial force from head motion, breathing & tap bounce
-        let drive = (-headAccZ * 0.0014 - headAccX * 0.0011 - bounceVel * 0.06) * physGain;
-        if (b.id === "hair_L") drive += Math.sin(nowSec * 2.1 + 0.4) * 0.04 * physGain;
-        if (b.id === "hair_R") drive += Math.sin(nowSec * 2.1 + 2.2) * 0.04 * physGain;
-        if (b.id === "hair_back") drive += Math.sin(nowSec * 1.45) * 0.055 * physGain;
-        if (b.id === "skirt_center") drive = (-swayWave * 0.045 - bounceVel * 0.04) * physGain;
-        if (b.id === "arm_L") drive = (breathWave * 0.035 + Math.sin(nowSec * 1.1) * 0.025) * physGain;
-        if (b.id === "arm_R") drive = (-breathWave * 0.035 - Math.sin(nowSec * 1.1 + 0.8) * 0.025) * physGain;
+        const damp = Math.max(1.4, Number(b.damping || 4.2));
+        const limit = (Number(b.angle_limit || 16) * deg2rad) * Math.max(0.35, physGain) * singleScale;
+        let drive = (-headAccZ * 0.0012 - headAccX * 0.0009 - bounceVel * 0.045) * physGain;
+        if (b.id === "hair_L") drive += Math.sin(nowSec * 2.0 + 0.4) * 0.032 * physGain;
+        if (b.id === "hair_R") drive += Math.sin(nowSec * 2.0 + 2.1) * 0.032 * physGain;
+        if (b.id === "hair_back") drive += Math.sin(nowSec * 1.4) * 0.042 * physGain;
+        if (b.id === "skirt_center") drive = (-swayWave * 0.036 - bounceVel * 0.03) * physGain;
+        if (b.id === "arm_L") drive = (breathWave * 0.025 + Math.sin(nowSec * 1.05) * 0.018) * physGain;
+        if (b.id === "arm_R") drive = (-breathWave * 0.025 - Math.sin(nowSec * 1.05 + 0.8) * 0.018) * physGain;
         const acc = -k * st.angle - damp * st.vel + drive * k;
         st.vel += acc * dt;
         st.angle = Math.max(-limit, Math.min(limit, st.angle + st.vel * dt));
@@ -328,8 +368,6 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       let px = p0x;
       let py = p0y + localDy;
       let worldAngle = localAngle;
-      let dx = 0;
-      let dy = localDy;
       if (parentW) {
         const ca = Math.cos(parentW.angle);
         const sa = Math.sin(parentW.angle);
@@ -338,39 +376,22 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
         px = parentW.px + rx * ca - ry * sa;
         py = parentW.py + rx * sa + ry * ca + localDy;
         worldAngle = parentW.angle + localAngle;
-        dx = px - p0x;
-        dy = py - p0y;
       }
       const c2 = Math.cos(worldAngle);
       const s2 = Math.sin(worldAngle);
       const bvx = t0x - p0x;
       const bvy = t0y - p0y;
-      const tx = px + bvx * c2 - bvy * s2;
-      const ty = py + bvx * s2 + bvy * c2;
-
       boneWorld.set(b.id, {
-        restPx: p0x, restPy: p0y, px, py, tx, ty, angle: worldAngle, dx, dy,
+        restPx: p0x, restPy: p0y, px, py,
+        tx: px + bvx * c2 - bvy * s2,
+        ty: py + bvx * s2 + bvy * c2,
+        angle: worldAngle, ca: c2, sa: s2,
       });
     }
     return { headX, headY, headZ, breathWave };
   }
 
-  function deformLayer(ly, vt, frameState) {
-    const lm = rig.landmarks || {};
-    const bw = boneWorld.get(ly.meta.bone_id) || {
-      restPx: 0.5, restPy: 0.5, px: 0.5, py: 0.5, angle: 0, dx: 0, dy: 0,
-    };
-    const zDepth = Number(ly.meta.z_depth || 0);
-    const { headX, headY, breathWave, blinkMul, mouthOpen } = frameState;
-    const parallaxX = (headX / 30.0) * 0.022 * zDepth;
-    const parallaxY = -(headY / 30.0) * 0.014 * zDepth;
-    const ca = Math.cos(bw.angle);
-    const sa = Math.sin(bw.angle);
-
-    const isHead = ly.meta.id === "head_face";
-    const isTorso = ly.meta.id === "torso";
-    const isSkirt = ly.meta.id === "legs_skirt";
-
+  function applyFacialFFD(u, v, lm, frameState) {
     const fcx = Number(lm.face_cx ?? 0.5);
     const fcy = Number(lm.face_cy ?? 0.14);
     const frx = Math.max(0.04, Number(lm.face_rx ?? 0.08));
@@ -385,10 +406,115 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     const mouthRx = Math.max(0.014, Number(lm.mouth_radius_x ?? 0.024));
     const mouthRy = Math.max(0.008, Number(lm.mouth_radius_y ?? 0.012));
 
+    const { headX, headY, blinkMul, mouthOpen } = frameState;
     const eyeLOpen = Math.max(0.05, Math.min(1.25, manualParams.ParamEyeLOpen * expressionTarget.ParamEyeLOpen * blinkMul));
     const eyeROpen = Math.max(0.05, Math.min(1.25, manualParams.ParamEyeROpen * expressionTarget.ParamEyeROpen * blinkMul));
-    const eyeBallX = Math.max(-1, Math.min(1, manualParams.ParamEyeBallX + expressionTarget.ParamEyeBallX + smoothGX * 0.55));
-    const eyeBallY = Math.max(-1, Math.min(1, manualParams.ParamEyeBallY + smoothGY * 0.45));
+    const eyeBallX = Math.max(-1, Math.min(1, manualParams.ParamEyeBallX + expressionTarget.ParamEyeBallX + smoothGX * 0.5));
+    const eyeBallY = Math.max(-1, Math.min(1, manualParams.ParamEyeBallY + smoothGY * 0.4));
+    const mForm = manualParams.ParamMouthForm + (expressionTarget.ParamMouthForm - 0.2);
+
+    // 2.5D head turn smooth dome shift
+    const du = (u - fcx) / frx;
+    const dv = (v - fcy) / fry;
+    const r2 = du * du + dv * dv;
+    if (r2 < 2.2) {
+      const dome = Math.exp(-r2 * 0.72);
+      u += (headX / 30.0) * 0.013 * dome;
+      v -= (headY / 30.0) * 0.009 * dome;
+    }
+    // Left & Right Eye Blink + subtle gaze
+    const dlx = (u - eyeLx) / eyeRxRad;
+    const dly = (v - eyeY) / eyeRyRad;
+    const el2 = dlx * dlx + dly * dly;
+    if (el2 < 2.2) {
+      const wE = Math.exp(-el2 * 1.15);
+      v += (eyeY - v) * (1.0 - eyeLOpen) * 0.68 * wE;
+      u += eyeBallX * eyeRxRad * 0.14 * wE;
+      v -= eyeBallY * eyeRyRad * 0.12 * wE;
+    }
+    const drx = (u - eyeRx) / eyeRxRad;
+    const dry = (v - eyeY) / eyeRyRad;
+    const er2 = drx * drx + dry * dry;
+    if (er2 < 2.2) {
+      const wE = Math.exp(-er2 * 1.15);
+      v += (eyeY - v) * (1.0 - eyeROpen) * 0.68 * wE;
+      u += eyeBallX * eyeRxRad * 0.14 * wE;
+      v -= eyeBallY * eyeRyRad * 0.12 * wE;
+    }
+    // 60fps Audio Lip-Sync Mouth Open
+    const dmx = (u - mouthX) / mouthRx;
+    const dmy = (v - mouthY) / mouthRy;
+    const m2 = dmx * dmx + dmy * dmy;
+    if (m2 < 2.4) {
+      const wM = Math.exp(-m2 * 1.0);
+      if (mouthOpen > 0.01) {
+        const signY = dmy >= 0 ? 1.0 : -0.4;
+        v += signY * mouthRy * mouthOpen * 0.82 * wM;
+      }
+      v -= mForm * mouthRy * 0.16 * (dmx * dmx) * wM;
+    }
+    return [u, v];
+  }
+
+  // Seamless Continuous LBS Skinning for Mode A (single_mesh) -> ZERO seams/ghosts!
+  function deformSingleMesh(vt, frameState) {
+    if (!singleMesh || !singleMesh.weights) return;
+    const lm = rig.landmarks || {};
+    const { boneIds, idxOut, wOut } = singleMesh.weights;
+    const uvs = singleMesh.uvs;
+    const pos = singleMesh.posArr;
+    const nVerts = uvs.length / 2;
+    const chestY = Number(lm.chest_y ?? 0.32);
+    const fcx = Number(lm.face_cx ?? 0.5);
+    const breathWave = frameState.breathWave;
+
+    for (let i = 0; i < nVerts; i++) {
+      let [u, v] = applyFacialFFD(uvs[i * 2], uvs[i * 2 + 1], lm, frameState);
+      // Gentle continuous chest breathing
+      const cNorm = (v - chestY) / 0.13;
+      const dtc = Math.exp(-(cNorm * cNorm));
+      u += (u - fcx) * breathWave * 0.011 * dtc;
+      v -= breathWave * 0.003 * dtc;
+
+      // Top-4 Bone Linear Blend Skinning (LBS)
+      let wu = 0;
+      let wv = 0;
+      const base4 = i * 4;
+      for (let k = 0; k < 4; k++) {
+        const w = wOut[base4 + k];
+        if (w <= 0) continue;
+        const bw = boneWorld.get(boneIds[idxOut[base4 + k]]);
+        if (!bw) { wu += u * w; wv += v * w; continue; }
+        const rx = u - bw.restPx;
+        const ry = v - bw.restPy;
+        wu += (bw.px + rx * bw.ca - ry * bw.sa) * w;
+        wv += (bw.py + rx * bw.sa + ry * bw.ca) * w;
+      }
+      const [ndcX, ndcY] = imgToNdc(wu, wv, vt);
+      pos[i * 2] = ndcX;
+      pos[i * 2 + 1] = ndcY;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, singleMesh.posBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+  }
+
+  // True Multi-Layer Deformation for Mode B (uploaded independent PNG layers!)
+  function deformMultiLayer(ly, vt, frameState) {
+    const lm = rig.landmarks || {};
+    const bw = boneWorld.get(ly.meta.bone_id) || {
+      restPx: 0.5, restPy: 0.5, px: 0.5, py: 0.5, ca: 1, sa: 0, angle: 0,
+    };
+    const lid = ly.meta.id;
+    const zDepth = Number(ly.meta.z_depth || 0);
+    const { headX, headY, breathWave, blinkMul, mouthOpen } = frameState;
+    const parallaxX = (headX / 30.0) * 0.022 * zDepth;
+    const parallaxY = -(headY / 30.0) * 0.014 * zDepth;
+
+    const eyeY = Number(lm.eye_y ?? 0.13);
+    const mouthY = Number(lm.mouth_y ?? 0.17);
+    const eyeOpen = Math.max(0.05, Math.min(1.25, manualParams.ParamEyeLOpen * expressionTarget.ParamEyeLOpen * blinkMul));
+    const eyeBallX = Math.max(-1, Math.min(1, manualParams.ParamEyeBallX + expressionTarget.ParamEyeBallX + smoothGX * 0.65));
+    const eyeBallY = Math.max(-1, Math.min(1, manualParams.ParamEyeBallY + smoothGY * 0.55));
     const mForm = manualParams.ParamMouthForm + (expressionTarget.ParamMouthForm - 0.2);
 
     const uvs = ly.uvs;
@@ -398,78 +524,51 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       let u = uvs[i * 2];
       let v = uvs[i * 2 + 1];
 
-      // 1. Local FFD deformations before world FK transform
-      if (isHead) {
-        // 2.5D head turn foreshortening (Cubic-like smooth dome shift)
-        const du = (u - fcx) / frx;
-        const dv = (v - fcy) / fry;
-        const r2 = du * du + dv * dv;
-        if (r2 < 2.2) {
-          const dome = Math.exp(-r2 * 0.65);
-          u += (headX / 30.0) * 0.015 * dome;
-          v -= (headY / 30.0) * 0.011 * dome;
-          // Subtle cheek squish on turn
-          u -= (headX / 30.0) * 0.006 * du * dome;
-        }
-        // Left & Right Eye Blink + Jelly Gaze Follow
-        const dlx = (u - eyeLx) / eyeRxRad;
-        const dly = (v - eyeY) / eyeRyRad;
-        const el2 = dlx * dlx + dly * dly;
-        if (el2 < 2.4) {
-          const wE = Math.exp(-el2 * 1.1);
-          v += (eyeY - v) * (1.0 - eyeLOpen) * 0.72 * wE;
-          u += eyeBallX * eyeRxRad * 0.16 * wE;
-          v -= eyeBallY * eyeRyRad * 0.14 * wE;
-        }
-        const drx = (u - eyeRx) / eyeRxRad;
-        const dry = (v - eyeY) / eyeRyRad;
-        const er2 = drx * drx + dry * dry;
-        if (er2 < 2.4) {
-          const wE = Math.exp(-er2 * 1.1);
-          v += (eyeY - v) * (1.0 - eyeROpen) * 0.72 * wE;
-          u += eyeBallX * eyeRxRad * 0.16 * wE;
-          v -= eyeBallY * eyeRyRad * 0.14 * wE;
-        }
-        // 60fps Audio Lip-Sync Mouth Open & Smile Form
-        const dmx = (u - mouthX) / mouthRx;
-        const dmy = (v - mouthY) / mouthRy;
-        const m2 = dmx * dmx + dmy * dmy;
-        if (m2 < 2.6) {
-          const wM = Math.exp(-m2 * 0.95);
-          if (mouthOpen > 0.01) {
-            const signY = dmy >= 0 ? 1.0 : -0.45;
-            v += signY * mouthRy * mouthOpen * 0.85 * wM;
-          }
-          // Subtle smile corners lift
-          v -= mForm * mouthRy * 0.18 * (dmx * dmx) * wM;
-        }
-      } else if (isTorso) {
-        // Gentle chest breathing expansion
+      if (lid === "eyes_iris") {
+        u += eyeBallX * 0.0085;
+        v -= eyeBallY * 0.0065;
+        v = eyeY + (v - eyeY) * Math.max(0.12, Math.min(1.1, eyeOpen));
+      } else if (lid === "eyes_lid" || lid === "eyes_sclera") {
+        v = eyeY + (v - eyeY) * Math.max(0.08, Math.min(1.18, eyeOpen));
+      } else if (lid === "brows") {
+        v -= (eyeOpen - 1.0) * 0.014 + mForm * 0.003;
+      } else if (lid === "mouth") {
+        const openScale = 0.72 + mouthOpen * 1.15;
+        v = mouthY + (v - mouthY) * openScale;
+      } else if (lid === "body_clothes") {
         const chestY = Number(lm.chest_y ?? 0.32);
-        const cNorm = (v - chestY) / 0.12;
+        const fcx = Number(lm.face_cx ?? 0.5);
+        const cNorm = (v - chestY) / 0.13;
         const dtc = Math.exp(-(cNorm * cNorm));
-        u += (u - fcx) * breathWave * 0.014 * dtc;
+        u += (u - fcx) * breathWave * 0.013 * dtc;
         v -= breathWave * 0.004 * dtc;
-      } else if (isSkirt) {
-        // Skirt hem sway weighted below waist
-        const waistY = Number(lm.waist_y ?? 0.46);
-        const wSk = Math.max(0, Math.min(1, (v - waistY) / 0.28));
-        u += Math.sin(bw.angle) * 0.09 * wSk * wSk;
       }
 
-      // 2. Hierarchical FK rotation around bound bone pivot
       const rx = u - bw.restPx;
       const ry = v - bw.restPy;
-      const wu = bw.px + rx * ca - ry * sa + parallaxX;
-      const wv = bw.py + rx * sa + ry * ca + parallaxY;
-
+      const wu = bw.px + rx * bw.ca - ry * bw.sa + parallaxX;
+      const wv = bw.py + rx * bw.sa + ry * bw.ca + parallaxY;
       const [ndcX, ndcY] = imgToNdc(wu, wv, vt);
       pos[i * 2] = ndcX;
       pos[i * 2 + 1] = ndcY;
     }
-
     gl.bindBuffer(gl.ARRAY_BUFFER, ly.posBuf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+  }
+
+  function drawMeshObj(m) {
+    if (!m || !m.tex) return;
+    gl.bindTexture(gl.TEXTURE_2D, m.tex);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.posBuf);
+    gl.enableVertexAttribArray(locPos);
+    gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.uvBuf);
+    gl.enableVertexAttribArray(locUv);
+    gl.vertexAttribPointer(locUv, 2, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.idxBuf);
+    gl.drawElements(gl.TRIANGLES, m.indices.length, gl.UNSIGNED_SHORT, 0);
   }
 
   function drawOverlay(vt) {
@@ -479,13 +578,15 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     if (showMesh) {
+      const targets = renderMode === "multi_layer"
+        ? multiLayers.filter((l) => l.visible)
+        : (singleMesh ? [singleMesh] : []);
       ovCtx.save();
-      ovCtx.strokeStyle = "rgba(84, 118, 220, 0.34)";
-      ovCtx.lineWidth = 0.8 * dpr;
-      for (const ly of layers) {
-        if (!ly.visible) continue;
-        const pos = ly.posArr;
-        const idx = ly.indices;
+      ovCtx.strokeStyle = "rgba(79, 70, 229, 0.24)";
+      ovCtx.lineWidth = 0.75 * dpr;
+      for (const m of targets) {
+        const pos = m.posArr;
+        const idx = m.indices;
         ovCtx.beginPath();
         for (let t = 0; t < idx.length; t += 3) {
           const i0 = idx[t] * 2;
@@ -504,6 +605,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       ovCtx.restore();
     }
 
+    // Ultra-refined Spine/LangCore hairline FK bone overlay (never obscures the face!)
     if (showBones && rig && Array.isArray(rig.bones)) {
       ovCtx.save();
       for (const b of rig.bones) {
@@ -514,45 +616,30 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
         const [x0, y0] = ndcToCanvasPx(nPx, nPy);
         const [x1, y1] = ndcToCanvasPx(nTx, nTy);
 
-        const isPhys = Boolean(b.physics);
-        const strokeCol = b.id === draggedBoneId
-          ? "#F59E0B"
-          : (isPhys ? "#14B8A6" : "#4F46E5");
-        const fillCol = b.id === draggedBoneId
-          ? "rgba(245, 158, 11, 0.28)"
-          : (isPhys ? "rgba(20, 184, 166, 0.22)" : "rgba(79, 70, 229, 0.22)");
+        const isActive = b.id === draggedBoneId || b.id === hoveredBoneId;
+        const col = isActive ? "#F59E0B" : (b.physics ? "rgba(14, 165, 233, 0.85)" : "rgba(79, 70, 229, 0.85)");
 
-        // Tapered Live2D-style FK bone diamond
-        const vx = x1 - x0;
-        const vy = y1 - y0;
-        const len = Math.hypot(vx, vy) || 1;
-        const perpX = (-vy / len) * Math.min(8 * dpr, len * 0.16);
-        const perpY = (vx / len) * Math.min(8 * dpr, len * 0.16);
-        const mx = x0 + vx * 0.22;
-        const my = y0 + vy * 0.22;
-
+        // Hairline bone stem
         ovCtx.beginPath();
         ovCtx.moveTo(x0, y0);
-        ovCtx.lineTo(mx + perpX, my + perpY);
         ovCtx.lineTo(x1, y1);
-        ovCtx.lineTo(mx - perpX, my - perpY);
-        ovCtx.closePath();
-        ovCtx.fillStyle = fillCol;
+        ovCtx.strokeStyle = col;
+        ovCtx.lineWidth = (isActive ? 2.2 : 1.35) * dpr;
+        ovCtx.stroke();
+
+        // Crisp pivot pin & subtle tip dot
+        ovCtx.beginPath();
+        ovCtx.arc(x0, y0, (isActive ? 5.2 : 3.8) * dpr, 0, Math.PI * 2);
+        ovCtx.fillStyle = "#FFFFFF";
         ovCtx.fill();
-        ovCtx.strokeStyle = strokeCol;
+        ovCtx.strokeStyle = col;
         ovCtx.lineWidth = 1.6 * dpr;
         ovCtx.stroke();
 
-        // Draggable pivot & tip joints
-        for (const [jx, jy, r] of [[x0, y0, 4.4 * dpr], [x1, y1, 3.2 * dpr]]) {
-          ovCtx.beginPath();
-          ovCtx.arc(jx, jy, r, 0, Math.PI * 2);
-          ovCtx.fillStyle = "#FFFFFF";
-          ovCtx.fill();
-          ovCtx.strokeStyle = strokeCol;
-          ovCtx.lineWidth = 1.8 * dpr;
-          ovCtx.stroke();
-        }
+        ovCtx.beginPath();
+        ovCtx.arc(x1, y1, 2.4 * dpr, 0, Math.PI * 2);
+        ovCtx.fillStyle = col;
+        ovCtx.fill();
       }
       ovCtx.restore();
     }
@@ -562,7 +649,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   function renderLoop(nowMs) {
     if (disposed) return;
     rafId = requestAnimationFrame(renderLoop);
-    if (paused || !rig || !layers.length) return;
+    if (paused || !rig) return;
 
     const dt = Math.min(0.05, Math.max(0.004, (nowMs - lastFrameMs) / 1000));
     lastFrameMs = nowMs;
@@ -572,11 +659,8 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     smoothGX += (pointerNX - smoothGX) * Math.min(1, dt * 7.5);
     smoothGY += (pointerNY - smoothGY) * Math.min(1, dt * 7.5);
 
-    // Natural blink curve
     let blinkMul = 1.0;
-    if (nowMs >= nextBlinkAt && blinkPhase === 0) {
-      blinkPhase = 0.001;
-    }
+    if (nowMs >= nextBlinkAt && blinkPhase === 0) blinkPhase = 0.001;
     if (blinkPhase > 0) {
       blinkPhase += dt * 6.5;
       if (blinkPhase >= 1.0) {
@@ -587,7 +671,6 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       }
     }
 
-    // 60fps WebAudio lip-sync sampler
     let targetMouth = Math.max(externalMouth, manualParams.ParamMouthOpenY, expressionTarget.ParamMouthOpenY || 0);
     if (audioAnalyser && audioData) {
       audioAnalyser.getByteTimeDomainData(audioData);
@@ -619,30 +702,25 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     gl.uniform1i(locTex, 0);
     gl.activeTexture(gl.TEXTURE0);
 
-    for (const ly of layers) {
-      if (!ly.visible || !ly.tex) continue;
-      deformLayer(ly, vt, frameState);
-
-      gl.bindTexture(gl.TEXTURE_2D, ly.tex);
-      gl.bindBuffer(gl.ARRAY_BUFFER, ly.posBuf);
-      gl.enableVertexAttribArray(locPos);
-      gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
-
-      gl.bindBuffer(gl.ARRAY_BUFFER, ly.uvBuf);
-      gl.enableVertexAttribArray(locUv);
-      gl.vertexAttribPointer(locUv, 2, gl.FLOAT, false, 0, 0);
-
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ly.idxBuf);
-      gl.drawElements(gl.TRIANGLES, ly.indices.length, gl.UNSIGNED_SHORT, 0);
+    if (renderMode === "multi_layer" && multiLayers.length) {
+      for (const ly of multiLayers) {
+        if (!ly.visible || !ly.tex) continue;
+        deformMultiLayer(ly, vt, frameState);
+        drawMeshObj(ly);
+      }
+    } else if (singleMesh && singleMesh.tex) {
+      deformSingleMesh(vt, frameState);
+      drawMeshObj(singleMesh);
     }
 
     drawOverlay(vt);
   }
 
-  // ── Pointer Interactions: Gaze Track, Tap Bounce, Drag Pan OR Drag FK Bone Joint ──
+  // ── Pointer Interactions ──
   let draggingPan = false;
   let draggedBoneId = "";
-  let draggedEnd = "pivot"; // "pivot" | "tip"
+  let hoveredBoneId = "";
+  let draggedEnd = "pivot";
   let downX = 0;
   let downY = 0;
   let lastPX = 0;
@@ -651,7 +729,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   function findHitBoneJoint(u, v) {
     if (!showBones || !rig || !Array.isArray(rig.bones)) return null;
     let best = null;
-    let bestD = 0.045;
+    let bestD = 0.04;
     for (const b of rig.bones) {
       for (const end of ["pivot", "tip"]) {
         const pt = b[end];
@@ -696,8 +774,15 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
           Math.round(Math.max(0.02, Math.min(0.98, u)) * 10000) / 10000,
           Math.round(Math.max(0.02, Math.min(0.98, v)) * 10000) / 10000,
         ];
+        if (singleMesh) singleMesh.weights = computeSingleMeshWeights(singleMesh.uvs, rig.bones);
       }
       return;
+    }
+    if (showBones && !draggingPan) {
+      const [u, v] = clientToImgCoords(ev.clientX, ev.clientY);
+      const hit = findHitBoneJoint(u, v);
+      hoveredBoneId = hit ? hit.bone.id : "";
+      canvas.style.cursor = hit ? "grab" : "default";
     }
     if (!draggingPan) return;
     const rect = canvas.getBoundingClientRect();
@@ -715,7 +800,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
     if (draggingPan) {
       draggingPan = false;
       if (Math.hypot(ev.clientX - downX, ev.clientY - downY) < 8) {
-        bounceVel += 4.2;
+        bounceVel += 3.8;
       }
     }
   }
@@ -723,7 +808,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   function onWheel(ev) {
     ev.preventDefault();
     const factor = ev.deltaY > 0 ? 0.92 : 1.09;
-    zoomMul = Math.max(0.65, Math.min(2.6, zoomMul * factor));
+    zoomMul = Math.max(0.65, Math.min(2.8, zoomMul * factor));
   }
 
   window.addEventListener("pointermove", onWinMove, { passive: true });
@@ -735,7 +820,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   const ro = typeof ResizeObserver !== "undefined" && wrapEl ? new ResizeObserver(resize) : null;
   if (ro && wrapEl) ro.observe(wrapEl);
 
-  // ── Load rig.json & all aligned split RGBA layer textures ──
+  // ── Load rig.json & textures (Single Continuous LBS Mesh + Optional Multi-Layer PNGs) ──
   (async () => {
     try {
       const r = await fetch(opts.rigUrl, { cache: "no-store" });
@@ -743,26 +828,47 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       const data = await r.json();
       if (disposed) return;
       rig = data;
-      imgW = Number(data.width || 576);
-      imgH = Number(data.height || 768);
+      imgW = Number(data.width || 768);
+      imgH = Number(data.height || 1024);
       if (data.params) Object.assign(manualParams, data.params);
 
       const baseDir = opts.baseUrl || opts.rigUrl.replace(/\/rig\.json(\?.*)?$/, "");
       const qs = opts.rigUrl.includes("?") ? opts.rigUrl.slice(opts.rigUrl.indexOf("?")) : "";
-      const loaded = await Promise.all(
-        (data.layers || []).map(async (ly) => {
-          const url = `${baseDir}/${ly.file}${qs}`;
-          const tex = await loadTexture(url);
-          const [nx, ny] = Array.isArray(ly.mesh_grid) ? ly.mesh_grid : [10, 10];
-          const mesh = buildMeshBuffers(nx, ny);
-          return { meta: ly, tex, nx, ny, visible: ly.visible !== false, ...mesh };
-        })
-      );
+      const cb = `${qs ? `${qs}&` : "?"}t=${Date.now()}`;
+
+      // Load seamless character.png for single_mesh LBS mode
+      const baseTex = await loadTexture(`${baseDir}/${data.base_image || "character.png"}${cb}`);
       if (disposed) return;
-      for (const item of loaded) {
-        if (item.tex) layers.push(item);
+      if (baseTex) {
+        const mesh = buildMeshBuffers(28, 36);
+        singleMesh = {
+          tex: baseTex,
+          weights: computeSingleMeshWeights(mesh.uvs, data.bones || []),
+          ...mesh,
+        };
       }
-      if (!layers.length) throw new Error("No textures loaded");
+
+      // Load any genuinely uploaded independent RGBA PNG layers
+      const uploadedMeta = (data.layers || []).filter((ly) => ly.uploaded && ly.file);
+      if (uploadedMeta.length >= 2) {
+        const loaded = await Promise.all(
+          uploadedMeta.map(async (ly) => {
+            const tex = await loadTexture(`${baseDir}/${ly.file}${cb}`);
+            const [nx, ny] = Array.isArray(ly.mesh_grid) ? ly.mesh_grid : [12, 12];
+            return { meta: ly, tex, visible: ly.visible !== false, ...buildMeshBuffers(nx, ny) };
+          })
+        );
+        if (disposed) return;
+        for (const it of loaded) {
+          if (it.tex) multiLayers.push(it);
+        }
+      }
+
+      renderMode = (data.render_mode === "multi_layer" && multiLayers.length >= 2)
+        ? "multi_layer"
+        : "single_mesh";
+
+      if (!singleMesh && !multiLayers.length) throw new Error("No textures loaded");
       if (wrapEl) wrapEl.dataset.rig2dState = "ready";
       if (opts.onRigLoaded) opts.onRigLoaded(rig);
       if (opts.onState) opts.onState("ready");
@@ -775,12 +881,8 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
   })();
 
   return {
-    setCamera(preset) {
-      cameraPreset = preset || "full";
-      panX = 0;
-      panY = 0;
-      zoomMul = 1.0;
-    },
+    setCamera(preset) { cameraPreset = preset || "full"; panX = 0; panY = 0; zoomMul = 1.0; },
+    setCameraPreset(preset) { this.setCamera(preset); },
     setExpression(key) {
       const exp = rig?.expressions?.[key] || rig?.expressions?.default || {};
       expressionTarget = {
@@ -792,32 +894,38 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
         ParamMouthOpenY: Number(exp.ParamMouthOpenY ?? 0),
         ParamMouthForm: Number(exp.ParamMouthForm ?? 0.2),
       };
-      bounceVel += 2.6;
+      bounceVel += 2.2;
+    },
+    setVowel(v) {
+      const map = { a: [0.85, 0.2], i: [0.35, 0.9], u: [0.55, -0.5], e: [0.5, 0.6], o: [0.75, -0.3] };
+      const pair = map[String(v || "").toLowerCase()];
+      if (!pair) { manualParams.ParamMouthOpenY = 0; manualParams.ParamMouthForm = 0.2; return; }
+      manualParams.ParamMouthOpenY = pair[0];
+      manualParams.ParamMouthForm = pair[1];
     },
     triggerMotion(kind) {
       if (kind === "happy") this.setExpression("happy");
-      else if (kind === "think") this.setExpression("focus");
-      else {
-        bounceVel += 4.6;
-        blinkPhase = 0.001;
-      }
+      else if (kind === "think" || kind === "thinking") this.setExpression("focus");
+      else { bounceVel += 4.2; blinkPhase = 0.001; }
     },
-    setParam(name, val) {
-      if (name in manualParams) manualParams[name] = Number(val);
-    },
+    setMood(kind) { this.triggerMotion(kind); },
+    setParam(name, val) { if (name in manualParams) manualParams[name] = Number(val); },
     getParams() { return Object.assign({}, manualParams); },
     setShowBones(v) { showBones = Boolean(v); },
     setShowMesh(v) { showMesh = Boolean(v); },
     setLayerVisible(layerId, visible) {
-      const hit = layers.find((l) => l.meta.id === layerId);
+      const hit = multiLayers.find((l) => l.meta.id === layerId);
       if (hit) hit.visible = Boolean(visible);
     },
     getRigData() { return rig; },
+    getRenderMode() { return renderMode; },
+    setRenderMode(m) {
+      if (m === "multi_layer" && multiLayers.length >= 2) renderMode = "multi_layer";
+      else if (m === "single_mesh" && singleMesh) renderMode = "single_mesh";
+      return renderMode;
+    },
     reset() {
-      cameraPreset = "full";
-      panX = 0;
-      panY = 0;
-      zoomMul = 1.0;
+      cameraPreset = "full"; panX = 0; panY = 0; zoomMul = 1.0;
       Object.assign(manualParams, {
         ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0,
         ParamEyeLOpen: 1.0, ParamEyeROpen: 1.0,
@@ -827,9 +935,7 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       });
       this.setExpression("default");
     },
-    setMouthOpen(v) {
-      externalMouth = Math.max(0, Math.min(1, Number(v) || 0));
-    },
+    setMouthOpen(v) { externalMouth = Math.max(0, Math.min(1, Number(v) || 0)); },
     attachAudioElement(audioEl) {
       if (!audioEl) return;
       try {
@@ -861,15 +967,17 @@ window.mountElaraRig2DStage = function mountElaraRig2DStage(canvas, wrapEl, opts
       canvas.removeEventListener("wheel", onWheel);
       if (ro) ro.disconnect();
       ovCanvas.remove();
-      for (const ly of layers) {
+      const allM = singleMesh ? [singleMesh, ...multiLayers] : multiLayers;
+      for (const m of allM) {
         try {
-          if (ly.tex) gl.deleteTexture(ly.tex);
-          gl.deleteBuffer(ly.posBuf);
-          gl.deleteBuffer(ly.uvBuf);
-          gl.deleteBuffer(ly.idxBuf);
+          if (m.tex) gl.deleteTexture(m.tex);
+          gl.deleteBuffer(m.posBuf);
+          gl.deleteBuffer(m.uvBuf);
+          gl.deleteBuffer(m.idxBuf);
         } catch {}
       }
-      layers.length = 0;
+      singleMesh = null;
+      multiLayers.length = 0;
     },
   };
 };

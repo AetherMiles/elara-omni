@@ -11,12 +11,12 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.26.0" />
-  <link rel="stylesheet" href="/voice.css?v=30" />
-  <link rel="stylesheet" href="/call.css?v=30" />
-  <link rel="stylesheet" href="/planner.css?v=30" />
+  <link rel="stylesheet" href="/styles.css?v=0.27.0" />
+  <link rel="stylesheet" href="/voice.css?v=31" />
+  <link rel="stylesheet" href="/call.css?v=31" />
+  <link rel="stylesheet" href="/planner.css?v=31" />
   <link rel="stylesheet" href="/hive.css?v=12" />
-  <link rel="stylesheet" href="/station.css?v=30" />
+  <link rel="stylesheet" href="/station.css?v=31" />
   <link rel="stylesheet" href="/lab.css?v=12" />
 </head>
 <body data-theme="mist_blue">
@@ -620,9 +620,6 @@
 
             <div id="av-hero-card" class="av-hero-card"></div>
 
-            <!-- Interactive Live2D Single-Image Auto-Split & FK Bone Rigging Studio -->
-            <div id="av-rig-studio" class="rig-studio-card hidden"></div>
-
             <!-- Refined 2-Column Split Studio Upload & Creation Workspace -->
             <div id="av-create-card" class="av-studio-drawer hidden">
               <div class="av-studio-head">
@@ -658,7 +655,7 @@
                     </div>
                     <label class="av-autoforge-opt">
                       <input type="checkbox" id="av-chk-autoforge" checked />
-                      <span>✨ 单图立绘自动拆 10 层并绑定 Live2D FK 骨骼</span>
+                      <span>✨ 上传单图自动生成无缝 LBS 蒙皮 + 12 骨 FK Live2D</span>
                     </label>
 
                     <div id="av-dz-l2d" class="av-dropzone" role="button" tabindex="0">
@@ -2252,6 +2249,9 @@
     </div>
   </div>
 
+  <!-- ── Fullscreen 3-Column LangCore-Style Live2D Rigging & Multi-Layer Studio ── -->
+  <div id="rig-studio-modal" class="rig-modal-backdrop hidden" role="dialog" aria-label="Live2D 拆层与 FK 绑骨工坊"></div>
+
   <!-- ── Quick Digital Human Picker Sheet (Usable inside Chat & Live Call) ── -->
   <div id="avatar-picker-sheet" class="sheet-backdrop hidden">
     <div class="sheet-panel" style="max-width:440px;">
@@ -2268,20 +2268,20 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=30"></script>
-  <script src="/ui_popovers.js?v=30"></script>
-  <script src="/stage3d.js?v=30"></script>
-  <script src="/stage_live2d.js?v=30"></script>
-  <script src="/stage_rig2d.js?v=30"></script>
-  <script src="/call_stage.js?v=30"></script>
-  <script src="/avatars_ui.js?v=30"></script>
-  <script src="/command.js?v=30"></script>
+  <script src="/mobile_local_backend.js?v=31"></script>
+  <script src="/ui_popovers.js?v=31"></script>
+  <script src="/stage3d.js?v=31"></script>
+  <script src="/stage_live2d.js?v=31"></script>
+  <script src="/stage_rig2d.js?v=31"></script>
+  <script src="/call_stage.js?v=31"></script>
+  <script src="/avatars_ui.js?v=31"></script>
+  <script src="/command.js?v=31"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=30"></script>
-  <script src="/skydive.js?v=30"></script>
-  <script src="/features.js?v=30"></script>
-  <script src="/evolve.js?v=30"></script>
-  <script src="/app.js?v=30"></script>
+  <script src="/planner.js?v=31"></script>
+  <script src="/skydive.js?v=31"></script>
+  <script src="/features.js?v=31"></script>
+  <script src="/evolve.js?v=31"></script>
+  <script src="/app.js?v=31"></script>
 </body>
 </html>
