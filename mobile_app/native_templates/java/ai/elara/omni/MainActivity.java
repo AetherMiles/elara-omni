@@ -63,9 +63,12 @@ import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
@@ -76,12 +79,14 @@ import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -428,6 +433,36 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    private static boolean isPrivateLanHost(String host) {
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(h) || "127.0.0.1".equals(h)
+                || h.startsWith("192.168.") || h.startsWith("10.")) {
+            return true;
+        }
+        if (h.startsWith("172.")) {
+            String[] parts = h.split("\\.");
+            if (parts.length >= 2) {
+                try {
+                    int sec = Integer.parseInt(parts[1]);
+                    return sec >= 16 && sec <= 31;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    private static HttpURLConnection openLanAwareConnection(String rawUrl) throws Exception {
+        URL u = new URL(rawUrl);
+        if (isPrivateLanHost(u.getHost())) {
+            return (HttpURLConnection) u.openConnection(Proxy.NO_PROXY);
+        }
+        return (HttpURLConnection) u.openConnection();
+    }
+
     private List<String> buildApkDownloadCandidates(String rawUrl) {
         List<String> list = new ArrayList<>();
         if (rawUrl == null || rawUrl.trim().isEmpty()) {
@@ -490,11 +525,11 @@ public class MainActivity extends BridgeActivity {
                 try {
                     String current = candUrl;
                     for (int hop = 0; hop < 6; hop++) {
-                        conn = (HttpURLConnection) new URL(current).openConnection();
+                        conn = openLanAwareConnection(current);
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(35000);
                         conn.setInstanceFollowRedirects(false);
-                        conn.setRequestProperty("User-Agent", "ELARA-Omni-Android/0.26");
+                        conn.setRequestProperty("User-Agent", "ELARA-Omni-Android/0.29");
                         int code = conn.getResponseCode();
                         if (code == 301 || code == 302 || code == 303
                                 || code == 307 || code == 308) {
@@ -700,7 +735,7 @@ public class MainActivity extends BridgeActivity {
                 HttpURLConnection conn = null;
                 int status = 0;
                 try {
-                    conn = (HttpURLConnection) new URL(rawUrl.trim()).openConnection();
+                    conn = openLanAwareConnection(rawUrl.trim());
                     activeStreams.put(reqId, conn);
                     conn.setRequestMethod("POST");
                     conn.setConnectTimeout(15000);
@@ -809,7 +844,7 @@ public class MainActivity extends BridgeActivity {
                         ? new JSONObject(headersJson) : new JSONObject();
                 int code = 0;
                 for (int hop = 0; hop < 6; hop++) {
-                    conn = (HttpURLConnection) new URL(current).openConnection();
+                    conn = openLanAwareConnection(current);
                     conn.setConnectTimeout(12000);
                     conn.setReadTimeout(20000);
                     conn.setInstanceFollowRedirects(false);
@@ -870,7 +905,7 @@ public class MainActivity extends BridgeActivity {
             JSONObject res = new JSONObject();
             HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(rawUrl.trim()).openConnection();
+                conn = openLanAwareConnection(rawUrl.trim());
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(45000);
@@ -1049,7 +1084,7 @@ public class MainActivity extends BridgeActivity {
                         safe = "elara_file.bin";
                     }
                     File dest = new File(dlDir, safe);
-                    conn = (HttpURLConnection) new URL(rawUrl.trim()).openConnection();
+                    conn = openLanAwareConnection(rawUrl.trim());
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(60000);
                     if (token != null && !token.isEmpty()) {
@@ -1577,10 +1612,13 @@ public class MainActivity extends BridgeActivity {
                     sock.close();
                 }
             }
-            // Fallback for Android hotspot (ap0/wlan1) where UDP 255.255.255.255 may be dropped:
-            // read active ARP peers and probe :8765/api/health concurrently (<500ms)!
+            // Fallback Tier 2 + 3 for Android 11+/MIUI/HyperOS hotspot (ap0/wlan1/swlan0)
+            // where UDP 255.255.255.255 AND /proc/net/arp are both blocked by SELinux:
+            // probe USB adb-reverse (127.0.0.1), ARP peers, AND fast 48-thread TCP :8765
+            // sweep across all active private IPv4 /24 subnets using Proxy.NO_PROXY!
             if (found.length() == 0) {
-                Set<String> peerIps = new HashSet<>();
+                LinkedHashSet<String> quickIps = new LinkedHashSet<>();
+                quickIps.add("127.0.0.1");
                 try (BufferedReader br = new BufferedReader(
                         new InputStreamReader(
                                 new FileInputStream("/proc/net/arp"), StandardCharsets.UTF_8
@@ -1592,21 +1630,63 @@ public class MainActivity extends BridgeActivity {
                         if (cols.length >= 4 && cols[0].contains(".")
                                 && !"00:00:00:00:00:00".equals(cols[3])
                                 && !"IP".equals(cols[0])) {
-                            peerIps.add(cols[0]);
-                            if (peerIps.size() >= 18) {
+                            quickIps.add(cols[0]);
+                            if (quickIps.size() >= 24) {
                                 break;
                             }
                         }
                     }
                 } catch (Exception ignored) {
                 }
-                List<Thread> probes = new ArrayList<>();
-                for (final String ip : peerIps) {
-                    Thread t = new Thread(() -> {
+
+                LinkedHashSet<String> sweepCandidates = new LinkedHashSet<>(quickIps);
+                try {
+                    Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+                    while (ifaces != null && ifaces.hasMoreElements()) {
+                        NetworkInterface ni = ifaces.nextElement();
+                        if (!ni.isUp() || ni.isLoopback()) {
+                            continue;
+                        }
+                        Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                        while (addrs.hasMoreElements()) {
+                            InetAddress ia = addrs.nextElement();
+                            if (!(ia instanceof Inet4Address)) {
+                                continue;
+                            }
+                            String myIp = ia.getHostAddress();
+                            if (myIp == null || !isPrivateLanHost(myIp)) {
+                                continue;
+                            }
+                            int lastDot = myIp.lastIndexOf('.');
+                            if (lastDot <= 0) {
+                                continue;
+                            }
+                            String prefix = myIp.substring(0, lastDot + 1);
+                            for (int hostNum = 1; hostNum <= 254; hostNum++) {
+                                String candIp = prefix + hostNum;
+                                if (!candIp.equals(myIp)) {
+                                    sweepCandidates.add(candIp);
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+
+                ExecutorService sweepPool = Executors.newFixedThreadPool(48);
+                for (final String ip : sweepCandidates) {
+                    sweepPool.execute(() -> {
+                        if (!"127.0.0.1".equals(ip)) {
+                            try (Socket tcp = new Socket()) {
+                                tcp.connect(new InetSocketAddress(ip, 8765), 240);
+                            } catch (Exception closed) {
+                                return;
+                            }
+                        }
                         HttpURLConnection c = null;
                         try {
                             String urlStr = "http://" + ip + ":8765/api/health";
-                            c = (HttpURLConnection) new URL(urlStr).openConnection();
+                            c = openLanAwareConnection(urlStr);
                             c.setConnectTimeout(450);
                             c.setReadTimeout(450);
                             if (c.getResponseCode() == 200) {
@@ -1623,11 +1703,14 @@ public class MainActivity extends BridgeActivity {
                                 );
                                 if (h.optBoolean("ok", false)) {
                                     String lanUrl = "http://" + ip + ":8765";
+                                    String label = "127.0.0.1".equals(ip)
+                                            ? "USB 直连电脑 (127.0.0.1)"
+                                            : ("电脑主机 (" + ip + ")");
                                     synchronized (seen) {
                                         if (seen.add(lanUrl)) {
                                             JSONObject item = new JSONObject();
                                             item.put("app", "elara-omni");
-                                            item.put("host", "电脑主机 (" + ip + ")");
+                                            item.put("host", label);
                                             item.put("lan_url", lanUrl);
                                             item.put("port", 8765);
                                             item.put("version", h.optString("version", ""));
@@ -1643,15 +1726,13 @@ public class MainActivity extends BridgeActivity {
                             }
                         }
                     });
-                    t.start();
-                    probes.add(t);
                 }
-                for (Thread t : probes) {
-                    try {
-                        t.join(550L);
-                    } catch (InterruptedException ignored) {
-                    }
+                sweepPool.shutdown();
+                try {
+                    sweepPool.awaitTermination(2400L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
                 }
+                sweepPool.shutdownNow();
             }
             return found.toString();
         }

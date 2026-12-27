@@ -145,7 +145,7 @@
 
   function setView(name) {
     state.view = name;
-    for (const v of ["home", "chat", "companion", "avatars", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
+    for (const v of ["home", "chat", "bots", "companion", "avatars", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
     document.querySelectorAll(".sb-nav-btn").forEach((b) => {
@@ -168,6 +168,7 @@
     }
     closeOverlays();
     if (name === "home") station.home();
+    if (name === "bots") botsHub?.show?.();
     if (name === "companion") { companionPlanner?.show?.(); renderCortexPanel(); }
     if (name === "avatars") avatarsHub?.show?.(); else avatarsHub?.pause?.();
     if (name === "hive") hive.show(); else hive.pause();
@@ -498,6 +499,7 @@
     updateEngineBadges();
     renderAccountUI(state.boot.account);
     syncActiveAvatarGlobally(state.boot.active_avatar);
+    botsHub?.renderSidebarBots?.();
     renderAgentPills();
     renderConversations();
     renderInspectorPlugins();
@@ -1067,6 +1069,7 @@
     }
     state.pinnedToBottom = true;
     renderConversations();
+    botsHub?.renderSidebarBots?.();
     renderCommittedMessages();
     renderApprovals();
     renderInspectorSession();
@@ -1568,6 +1571,24 @@
       toast(fresh.auth?.authenticated ? `${fresh.name} 认证已就绪 ✓` : "仍未检测到登录凭据", fresh.auth?.authenticated ? "ok" : "info");
     }
   };
+  $("btn-auth-sheet-verify")?.addEventListener("click", async () => {
+    if (!authSheetAgent) return;
+    const btn = $("btn-auth-sheet-verify");
+    btn.disabled = true; btn.textContent = "实测中…";
+    try {
+      const r = await api("/api/agents/verify-auth", {
+        method: "POST",
+        body: JSON.stringify({ agent_id: authSheetAgent.id }),
+      });
+      if (r.agents) state.boot.agents = r.agents;
+      const fresh = (state.boot.agents || []).find((x) => x.id === authSheetAgent.id) || authSheetAgent;
+      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
+      if (state.view === "agents") renderAgentsPage();
+      toast(r.message || (r.ok ? "实测连通成功 ✓" : "尚未完成 CLI 登录"), r.ok ? "ok" : "info");
+    } finally {
+      btn.disabled = false; btn.textContent = "🧪 实测连通";
+    }
+  });
   $("btn-auth-still-use").onclick = () => {
     $("agent-auth-sheet").classList.add("hidden");
     if (authSheetProceed) authSheetProceed();
@@ -1696,6 +1717,12 @@
 
   const companionPlanner = window.createCompanionPlanner
     ? window.createCompanionPlanner({ $, api, esc, state, toast, openDialog, saveSetting, sendPrompt, setView })
+    : null;
+
+  const botsHub = window.createBotsHub
+    ? window.createBotsHub({
+        $, api, esc, state, toast, openDialog, setView, selectConversation, refreshConversations,
+      })
     : null;
 
   function syncActiveAvatarGlobally(av) {
@@ -2015,6 +2042,18 @@
       const r = await api("/api/network/fix-firewall", { method: "POST", body: "{}" });
       toast(r.message || r.error || "已发起放行", r.ok ? "ok" : "err");
       if (r.ok) setTimeout(() => refreshLanDoctor().catch(() => {}), 3800);
+    };
+  }
+  if ($("btn-lan-adb-reverse")) {
+    $("btn-lan-adb-reverse").onclick = async () => {
+      const btn = $("btn-lan-adb-reverse");
+      btn.disabled = true; btn.textContent = "桥接中…";
+      try {
+        const r = await api("/api/network/adb-reverse", { method: "POST", body: "{}" });
+        toast(r.message || r.error || "USB 直连已处理", r.ok ? "ok" : "info");
+      } finally {
+        btn.disabled = false; btn.textContent = "🔌 USB 直连 (adb)";
+      }
     };
   }
 

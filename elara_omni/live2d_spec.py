@@ -46,11 +46,15 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "01_hair_back",
             "hair_back",
             "back_hair",
+            "back hair",
             "backhair",
             "rear_hair",
             "long_hair",
             "twintail",
             "ponytail",
+            "tail",
+            "wings",
+            "wing",
             "后发",
             "長髪",
             "长发",
@@ -87,6 +91,13 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "legs",
             "lower_body",
             "upper_body",
+            "topwear",
+            "bottomwear",
+            "legwear",
+            "footwear",
+            "neckwear",
+            "shoe",
+            "shoes",
             "身体",
             "躯干",
             "服装",
@@ -117,6 +128,8 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "l_arm",
             "hand_left",
             "left_hand",
+            "handwear-l",
+            "glove-l",
             "左臂",
             "左手",
             "左腕",
@@ -142,6 +155,12 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "r_arm",
             "hand_right",
             "right_hand",
+            "handwear-r",
+            "handwear",
+            "glove-r",
+            "glove",
+            "objects",
+            "object",
             "staff",
             "weapon",
             "右臂",
@@ -183,6 +202,10 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "head",
             "skin_face",
             "ears",
+            "ear",
+            "ears-l",
+            "ears-r",
+            "nose",
             "cheek",
             "blush",
             "脸部",
@@ -211,6 +234,8 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "sclera",
             "eye_white",
             "eyewhite",
+            "eyewhite-l",
+            "eyewhite-r",
             "white_eye",
             "sclera_l",
             "sclera_r",
@@ -233,6 +258,9 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
         "aliases": (
             "08_eyes_iris",
             "eyes_iris",
+            "irides",
+            "irides-l",
+            "irides-r",
             "iris",
             "pupil",
             "eye_iris",
@@ -341,6 +369,10 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "hair_left",
             "hair_right",
             "hair_ornament",
+            "headwear",
+            "earwear",
+            "eyewear",
+            "glasses",
             "accessory",
             "ribbon",
             "earring",
@@ -367,6 +399,7 @@ CANONICAL_LAYER_SPEC: tuple[dict[str, Any], ...] = (
             "13_hair_front",
             "hair_front",
             "front_hair",
+            "front hair",
             "fronthair",
             "bangs",
             "bang",
@@ -785,8 +818,14 @@ def build_standard_template_zip() -> bytes:
 def _find_local_comfy_dirs() -> tuple[Path | None, Path | None]:
     app_dir: Path | None = None
     models_dir: Path | None = None
-    for cand in (Path(r"D:\AI_Studio\ComfyUI"), Path(r"E:\ComfyUI"), Path(r"D:\ComfyUI")):
-        if cand.is_dir():
+    for cand in (
+        Path(r"D:\AI_Studio\ComfyUI\ComfyUI"),
+        Path(r"D:\AI_Studio\ComfyUI"),
+        Path(r"E:\ComfyUI\ComfyUI"),
+        Path(r"E:\ComfyUI"),
+        Path(r"D:\ComfyUI"),
+    ):
+        if cand.is_dir() and (cand / "custom_nodes").is_dir():
             app_dir = cand
             break
     for mcand in (
@@ -823,27 +862,96 @@ def inspect_workstation_pipeline(comfyui_url: str = "http://127.0.0.1:8188") -> 
             if nd.is_dir():
                 custom_nodes.add(nd.name.lower())
 
-    # Quick non-blocking ComfyUI online probe (1.5s)
+    # Quick non-blocking ComfyUI online probe (1.5s) + SeeThrough weights & node check
     comfy_online = False
+    seethrough_node_loaded = False
     has_seethrough_node = any("see-through" in n or "seethrough" in n for n in custom_nodes)
     has_qwen_layered_model = any("qwen_image_layered" in f for f in diff_files)
     has_anima = "anima-aesthetic-v1.1.safetensors" in diff_files
     has_krea2 = any("krea2" in f for f in diff_files)
+
+    seethrough_models_found: list[str] = []
+    st_bases: list[Path] = []
+    if models_dir:
+        st_bases.append(models_dir / "SeeThrough")
+    if app_dir:
+        st_bases.append(app_dir / "models" / "SeeThrough")
+    for base in st_bases:
+        if not base.is_dir():
+            continue
+        for d1 in sorted(base.iterdir()):
+            if not d1.is_dir():
+                continue
+            if (d1 / "model_index.json").is_file() and d1.name not in seethrough_models_found:
+                seethrough_models_found.append(d1.name)
+                continue
+            for d2 in sorted(d1.iterdir()):
+                if d2.is_dir() and (d2 / "model_index.json").is_file():
+                    rel = f"{d1.name}/{d2.name}"
+                    if rel not in seethrough_models_found:
+                        seethrough_models_found.append(rel)
+
+    st_low = " ".join(seethrough_models_found).lower()
+    seethrough_layerdiff_ready = "layerdiff" in st_low
+    seethrough_depth_ready = "marigold" in st_low
+    has_seethrough_weights = seethrough_layerdiff_ready and seethrough_depth_ready
 
     try:
         op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with op.open(f"{comfyui_url.rstrip('/')}/queue", timeout=1.5) as r:
             if r.status == 200:
                 comfy_online = True
+        if comfy_online and has_seethrough_node:
+            with op.open(
+                f"{comfyui_url.rstrip('/')}/object_info/SeeThrough_GenerateLayers", timeout=1.5
+            ) as r2:
+                if r2.status == 200:
+                    obj2 = json.loads(r2.read().decode("utf-8", errors="ignore"))
+                    seethrough_node_loaded = "SeeThrough_GenerateLayers" in obj2
     except Exception:  # noqa: BLE001
         pass
 
-    decompose_ready = has_seethrough_node or has_qwen_layered_model
+    decompose_ready = (has_seethrough_node and has_seethrough_weights) or has_qwen_layered_model
     active_decomposer = (
         "see_through"
         if has_seethrough_node
         else ("qwen_image_layered" if has_qwen_layered_model else "none")
     )
+
+    if has_seethrough_node and has_seethrough_weights:
+        if comfy_online and seethrough_node_loaded:
+            decomp_detail = (
+                "ComfyUI-See-through 插件与双权重已就绪，"
+                "点「⚡ 工作站自动拆层」一键生成 24 层透明 Live2D"
+            )
+        elif comfy_online:
+            decomp_detail = (
+                "插件与权重已就绪，请重启一次 ComfyUI 窗口加载 SeeThrough 节点，"
+                "随后即可一键自动拆层"
+            )
+        else:
+            decomp_detail = (
+                "插件与权重已就绪（E:\\AI_Models\\ComfyUI\\SeeThrough），"
+                "启动 ComfyUI (8188) 后即可一键自动拆层"
+            )
+    elif has_seethrough_node:
+        missing_w = []
+        if not seethrough_layerdiff_ready:
+            missing_w.append("seethroughv0.0.2_layerdiff3d")
+        if not seethrough_depth_ready:
+            missing_w.append("seethroughv0.0.1_marigold")
+        decomp_detail = (
+            f"已安装 ComfyUI-See-through 节点，权重待就绪：{', '.join(missing_w)}"
+            "（目标目录 E:\\AI_Models\\ComfyUI\\SeeThrough）"
+        )
+    elif has_qwen_layered_model:
+        decomp_detail = "本机已就绪 Qwen-Image-Layered FP8 自动拆层模型"
+    else:
+        decomp_detail = (
+            "推荐安装 jtydhr88/ComfyUI-See-through（二次元 24 层补全，16GB 显存直跑）"
+            "或下载 qwen_image_layered_fp8mixed.safetensors；"
+            "安装前可先用外部 AI 拆好 .zip/.psd 导入"
+        )
 
     stages = [
         {
@@ -862,7 +970,7 @@ def inspect_workstation_pipeline(comfyui_url: str = "http://127.0.0.1:8188") -> 
             "title": "2. AI 语义拆层与遮挡补全（核心）",
             "ready": decompose_ready,
             "engine": (
-                "ComfyUI-See-through (24层二次元PSD)"
+                "ComfyUI-See-through (24层二次元补全)"
                 if has_seethrough_node
                 else (
                     "Qwen-Image-Layered FP8 (RGBA拆层)"
@@ -870,15 +978,7 @@ def inspect_workstation_pipeline(comfyui_url: str = "http://127.0.0.1:8188") -> 
                     else "待安装 ComfyUI-See-through 或 Qwen-Image-Layered FP8"
                 )
             ),
-            "detail": (
-                "本机已就绪自动拆层引擎，可在工坊一键将单张立绘拆出透明分层"
-                if decompose_ready
-                else (
-                    "推荐安装 jtydhr88/ComfyUI-See-through（二次元 24 层补全，16GB 显存直跑）"
-                    "或下载 qwen_image_layered_fp8mixed.safetensors；"
-                    "安装前可先用外部 AI 拆好 .zip/.psd 导入"
-                )
-            ),
+            "detail": decomp_detail,
         },
         {
             "id": "standardize_qa",
@@ -907,6 +1007,11 @@ def inspect_workstation_pipeline(comfyui_url: str = "http://127.0.0.1:8188") -> 
         "decompose_ready": decompose_ready,
         "active_decomposer": active_decomposer,
         "has_seethrough_node": has_seethrough_node,
+        "has_seethrough_weights": has_seethrough_weights,
+        "seethrough_layerdiff_ready": seethrough_layerdiff_ready,
+        "seethrough_depth_ready": seethrough_depth_ready,
+        "seethrough_node_loaded": seethrough_node_loaded,
+        "seethrough_models_found": seethrough_models_found,
         "has_qwen_layered_model": has_qwen_layered_model,
         "stages": stages,
         "install_hints": {

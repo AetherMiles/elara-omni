@@ -14,6 +14,7 @@ from typing import Any
 
 from elara_omni.acp_hub import AcpAgentHub
 from elara_omni.avatars import AvatarHub
+from elara_omni.bots import BotStore
 from elara_omni.capabilities import CapabilityLab, profile
 from elara_omni.config import ChannelStore, ModelChannel, SettingsStore
 from elara_omni.cortex_memory import CortexMemory
@@ -73,6 +74,7 @@ class OmniEngine:
         self.store = OmniStore()
         self.account = DeepSeekAccountManager()
         self.avatars = AvatarHub()
+        self.bots = BotStore()
         self.cortex = CortexMemory()
         self.evolution = EvolutionEngine()
         self.registry = build_omni_registry()
@@ -389,7 +391,13 @@ class OmniEngine:
         self.bus.publish("__global__", {"type": "emergency_stop", "reason": reason})
 
     def _build_general_system_prompt(
-        self, workspace: str, ch: ModelChannel, *, user_goal: str = "", is_call: bool = False
+        self,
+        workspace: str,
+        ch: ModelChannel,
+        *,
+        user_goal: str = "",
+        is_call: bool = False,
+        conv_id: str = "",
     ) -> str:
         ws_note = ""
         if workspace:
@@ -434,9 +442,17 @@ class OmniEngine:
         }
         preset_note = preset_map.get(s.agent_preset, "")
         active_av = self.avatars.get_active()
-        cname = str(active_av.get("name") or getattr(s, "companion_name", "") or "艾拉拉").strip()
-        av_role = str(active_av.get("role") or "").strip()
-        av_persona = str(active_av.get("persona_prompt") or "").strip()
+        active_bot = self.bots.find_by_conv(conv_id) if conv_id else None
+        cname = str(
+            (active_bot or {}).get("name")
+            or active_av.get("name")
+            or getattr(s, "companion_name", "")
+            or "艾拉拉"
+        ).strip()
+        av_role = str((active_bot or {}).get("role") or active_av.get("role") or "").strip()
+        av_persona = str(
+            (active_bot or {}).get("persona_prompt") or active_av.get("persona_prompt") or ""
+        ).strip()
         ucall = str(getattr(s, "user_callname", "") or "").strip()
         cstyle = str(getattr(s, "companion_style", "") or "dot_warm").strip()
         style_hint = {
@@ -973,7 +989,7 @@ class OmniEngine:
             if not ch.supports_vision:
                 ch = dataclasses.replace(ch, supports_vision=True)
         sys_prompt = self._build_general_system_prompt(
-            workspace, ch, user_goal=user_goal, is_call=is_call
+            workspace, ch, user_goal=user_goal, is_call=is_call, conv_id=conv_id
         )
         schemas = self.registry.schemas()
         policy_key = profile(ch, eff_route)

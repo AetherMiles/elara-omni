@@ -25,12 +25,22 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Proxy;
+import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.Enumeration;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
@@ -174,6 +184,15 @@ public class ElaraAccessibilityService extends AccessibilityService {
                     Thread.sleep(1150L);
                 } else {
                     failStreak = Math.min(8, failStreak + 1);
+                    if (failStreak == 3 || failStreak == 6) {
+                        String healed = tryHealDriftedOrigin(token);
+                        if (healed != null && !healed.isEmpty() && !healed.equals(origin)) {
+                            prefs.edit().putString(KEY_ORIGIN, healed).apply();
+                            lastHbMs = 0L;
+                            failStreak = 0;
+                            continue;
+                        }
+                    }
                     long backoff = Math.min(10000L, 1500L * failStreak);
                     Thread.sleep(backoff);
                 }
@@ -189,10 +208,103 @@ public class ElaraAccessibilityService extends AccessibilityService {
         }
     }
 
+    private static boolean isPrivateLanHost(String host) {
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(h) || "127.0.0.1".equals(h)
+                || h.startsWith("192.168.") || h.startsWith("10.")) {
+            return true;
+        }
+        if (h.startsWith("172.")) {
+            String[] p = h.split("\\.");
+            if (p.length >= 2) {
+                try {
+                    int sec = Integer.parseInt(p[1]);
+                    return sec >= 16 && sec <= 31;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    private String tryHealDriftedOrigin(String token) {
+        if (token == null || token.isEmpty()) {
+            return "";
+        }
+        LinkedHashSet<String> cands = new LinkedHashSet<>();
+        cands.add("127.0.0.1");
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface ni = ifaces.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) {
+                    continue;
+                }
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress ia = addrs.nextElement();
+                    if (!(ia instanceof Inet4Address)) {
+                        continue;
+                    }
+                    String myIp = ia.getHostAddress();
+                    if (myIp == null || !isPrivateLanHost(myIp)) {
+                        continue;
+                    }
+                    int dot = myIp.lastIndexOf('.');
+                    if (dot <= 0) {
+                        continue;
+                    }
+                    String pref = myIp.substring(0, dot + 1);
+                    for (int i = 1; i <= 254; i++) {
+                        String ip = pref + i;
+                        if (!ip.equals(myIp)) {
+                            cands.add(ip);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        final AtomicReference<String> hit = new AtomicReference<>("");
+        ExecutorService pool = Executors.newFixedThreadPool(36);
+        for (final String ip : cands) {
+            pool.execute(() -> {
+                if (!hit.get().isEmpty()) {
+                    return;
+                }
+                if (!"127.0.0.1".equals(ip)) {
+                    try (Socket s = new Socket()) {
+                        s.connect(new InetSocketAddress(ip, 8765), 220);
+                    } catch (Exception ignored) {
+                        return;
+                    }
+                }
+                String base = "http://" + ip + ":8765";
+                String okResp = httpRequest("GET", base + "/api/phone/status", token, null);
+                if (okResp != null && okResp.contains("connected")) {
+                    hit.compareAndSet("", base);
+                }
+            });
+        }
+        pool.shutdown();
+        try {
+            pool.awaitTermination(2200L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        pool.shutdownNow();
+        return hit.get();
+    }
+
     private String httpRequest(String method, String rawUrl, String token, String body) {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(rawUrl).openConnection();
+            URL u = new URL(rawUrl);
+            conn = isPrivateLanHost(u.getHost())
+                    ? (HttpURLConnection) u.openConnection(Proxy.NO_PROXY)
+                    : (HttpURLConnection) u.openConnection();
             conn.setRequestMethod(method);
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);

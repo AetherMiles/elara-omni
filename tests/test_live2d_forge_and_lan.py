@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import struct
 import tempfile
 import unittest
@@ -14,12 +15,14 @@ from PIL import Image, ImageDraw
 
 from elara_omni.apk_relay import OTA_MIRROR_PREFIXES, _mirror_candidates, diagnose_lan_connectivity
 from elara_omni.avatars import AvatarHub
+from elara_omni.bots import BotStore
 from elara_omni.live2d_forge import (
     LAYER_SLOTS,
     export_rig2d_zip,
     forge_rig2d_from_image,
     import_multilayer_archive,
     import_multilayer_zip,
+    import_seethrough_layers_json,
     make_headshot_icon,
     match_slot_from_filename,
     replace_rig2d_layer,
@@ -330,6 +333,90 @@ class Live2DForgeAndLanTests(unittest.TestCase):
         self.assertTrue(bool(diag["lan_ip"]))
         self.assertIsInstance(diag["issues"], list)
         self.assertIsInstance(diag["firewall_allowed"], bool)
+
+    def test_seethrough_layers_json_importer_and_bot_store_and_android_lan_fixes(self) -> None:
+        # 1. See-Through JSON manifest -> 13 canonical slots with square-padding trim & S-grade QA
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "st_out"
+            out_dir.mkdir()
+            layers_spec = [
+                ("back hair", (55, 65, 115, 255), 0.90),
+                ("topwear", (220, 228, 244, 255), 0.70),
+                ("bottomwear", (65, 80, 140, 255), 0.68),
+                ("neck", (245, 215, 195, 255), 0.60),
+                ("face", (252, 226, 208, 255), 0.50),
+                ("eyewhite-l", (255, 255, 255, 255), 0.45),
+                ("eyewhite-r", (255, 255, 255, 255), 0.44),
+                ("irides-l", (72, 96, 215, 255), 0.42),
+                ("irides-r", (72, 96, 215, 255), 0.41),
+                ("eyelash-l", (38, 38, 56, 255), 0.39),
+                ("mouth", (220, 108, 120, 255), 0.38),
+                ("eyebrow-l", (60, 55, 80, 255), 0.36),
+                ("headwear", (90, 105, 180, 255), 0.30),
+                ("front hair", (70, 80, 138, 255), 0.20),
+            ]
+            manifest_layers = []
+            for tag, color, dm in layers_spec:
+                fname = f"elara_st_test_{tag}.png"
+                im = Image.new("RGBA", (180, 260), color)
+                im.save(out_dir / fname, format="PNG")
+                manifest_layers.append(
+                    {
+                        "name": tag,
+                        "filename": fname,
+                        "left": 110,
+                        "top": 60,
+                        "right": 290,
+                        "bottom": 320,
+                        "depth_median": dm,
+                    }
+                )
+            info_json = out_dir / "elara_st_test_layers.json"
+            info_json.write_text(
+                json.dumps({"width": 400, "height": 400, "layers": manifest_layers}),
+                encoding="utf-8",
+            )
+            rdir = Path(td) / "rig_st"
+            rig = import_seethrough_layers_json(rdir, info_json)
+            self.assertEqual(rig["source_pipeline"], "comfyui_see_through")
+            self.assertEqual(rig["render_mode"], "multi_layer")
+            self.assertEqual(rig["qa_report"]["grade"], "S")
+            self.assertTrue(rig["qa_report"]["has_eye_clip_mask"])
+            self.assertLess(rig["width"], 400)  # empty square sidebars cleanly trimmed
+
+            # 2. BotStore persistence & conversation binding
+            bstore = BotStore(Path(td) / "bots.json")
+            created = bstore.create_bot(
+                name="代码周报 Bot",
+                goal_category="work",
+                agent_id="workbuddy",
+                conv_id="conv_abc",
+            )
+            self.assertEqual(created["agent_id"], "workbuddy")
+            found_bot = bstore.find_by_conv("conv_abc")
+            assert found_bot is not None
+            self.assertEqual(found_bot["id"], created["id"])
+            self.assertEqual(len(bstore.list_bots()), 1)
+            self.assertTrue(bstore.delete_bot(created["id"]))
+            self.assertEqual(len(bstore.list_bots()), 0)
+
+        # 3. Verify Android native hotspot subnet sweep & Proxy.NO_PROXY bypass exist
+        java_root = (
+            Path(__file__).resolve().parent.parent
+            / "mobile_app"
+            / "native_templates"
+            / "java"
+            / "ai"
+            / "elara"
+            / "omni"
+        )
+        main_java = (java_root / "MainActivity.java").read_text(encoding="utf-8")
+        svc_java = (java_root / "ElaraAccessibilityService.java").read_text(encoding="utf-8")
+        self.assertIn("Proxy.NO_PROXY", main_java)
+        self.assertIn("openLanAwareConnection", main_java)
+        self.assertIn("Executors.newFixedThreadPool(48)", main_java)
+        self.assertIn("Proxy.NO_PROXY", svc_java)
+        self.assertIn("tryHealDriftedOrigin", svc_java)
 
 
 if __name__ == "__main__":

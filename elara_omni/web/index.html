@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.28.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.29.0" />
   <link rel="stylesheet" href="/voice.css?v=31" />
   <link rel="stylesheet" href="/call.css?v=33" />
   <link rel="stylesheet" href="/planner.css?v=31" />
@@ -42,6 +42,9 @@
         <button class="sb-nav-btn" data-nav="chat">
           <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>对话
         </button>
+        <button class="sb-nav-btn" data-nav="bots">
+          <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="13" rx="4"/><path d="M12 2v4M9 12h.01M15 12h.01M9.5 16c1.5 1 3.5 1 5 0"/></svg>专属 Bot
+        </button>
         <button class="sb-nav-btn" data-nav="companion">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>伴侣与规划
         </button>
@@ -64,6 +67,8 @@
           <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>自主进化
         </button>
       </nav>
+
+      <div id="sb-bots-strip" class="sb-bots-strip"></div>
 
       <div class="search-pill">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -268,6 +273,23 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ══ VIEW 1.2: CONVERSATIONAL GUIDED BOT STUDIO (Multi-Bot Workspace) ══ -->
+      <section id="view-bots" class="view-pane hidden">
+        <div class="bots-shell">
+          <aside class="bots-left-pane">
+            <div class="bots-left-head">
+              <div class="bots-search-box">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="bots-search-in" type="search" placeholder="搜索 Bot" />
+              </div>
+              <button type="button" id="btn-bots-plus" class="bots-plus-btn" title="创建新 Bot">＋</button>
+            </div>
+            <div id="bots-left-list" class="bots-left-list"></div>
+          </aside>
+          <div id="bots-main-stage" class="bots-main-stage"></div>
         </div>
       </section>
 
@@ -1559,6 +1581,7 @@
                   <div id="lan-diag-title" class="row-title" style="font-size:13.5px;">局域网连通体检</div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button id="btn-fix-lan-fw" class="act-pill primary hidden" style="height:28px;font-size:12px;">🔧 一键放行局域网端口 (8765/8769)</button>
+                    <button id="btn-lan-adb-reverse" class="act-pill soft" style="height:28px;font-size:12px;" title="插上 USB 数据线一键打通 127.0.0.1:8765，彻底绕开 Wi-Fi/热点隔离">🔌 USB 直连 (adb)</button>
                     <button id="btn-lan-recheck" class="act-pill neutral" style="height:28px;font-size:12px;">↻ 重新检测</button>
                   </div>
                 </div>
@@ -1979,7 +2002,10 @@
         <button id="btn-auth-sheet-close" class="icon-circle sm" title="返回">
           <svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
         </button>
-        <button id="btn-auth-sheet-refresh" class="act-pill soft" style="height:30px;font-size:12px;">↻ 刷新认证状态</button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button id="btn-auth-sheet-verify" class="act-pill primary" style="height:30px;font-size:12px;">🧪 实测连通</button>
+          <button id="btn-auth-sheet-refresh" class="act-pill soft" style="height:30px;font-size:12px;">↻ 刷新认证状态</button>
+        </div>
       </div>
       <h2 id="auth-sheet-title" class="auth-sheet-title">登录 Claude Agent</h2>
       <div class="auth-sheet-meta-line">
@@ -2281,13 +2307,14 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=33"></script>
+  <script src="/mobile_local_backend.js?v=34"></script>
   <script src="/ui_popovers.js?v=31"></script>
   <script src="/stage3d.js?v=31"></script>
   <script src="/stage_live2d.js?v=31"></script>
   <script src="/stage_rig2d.js?v=33"></script>
   <script src="/call_stage.js?v=32"></script>
-  <script src="/avatars_ui.js?v=33"></script>
+  <script src="/avatars_ui.js?v=34"></script>
+  <script src="/bots_ui.js?v=34"></script>
   <script src="/command.js?v=31"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
@@ -2295,6 +2322,6 @@
   <script src="/skydive.js?v=31"></script>
   <script src="/features.js?v=31"></script>
   <script src="/evolve.js?v=31"></script>
-  <script src="/app.js?v=32"></script>
+  <script src="/app.js?v=34"></script>
 </body>
 </html>

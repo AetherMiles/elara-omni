@@ -604,20 +604,68 @@ window.createAvatarsHub = function ({
     };
     $("btn-rig-t-guide").onclick = toggleGuide;
     $("btn-rig-toggle-guide").onclick = toggleGuide;
+    let decompPollTimer = null;
+    const stopDecompPoll = () => {
+      if (decompPollTimer) { clearInterval(decompPollTimer); decompPollTimer = null; }
+    };
+    const origClose = $("btn-rig-close").onclick;
+    $("btn-rig-close").onclick = () => { stopDecompPoll(); origClose(); };
+
     $("btn-rig-auto-decomp").onclick = async () => {
       if (window.__ELARA_STANDALONE__) {
         toast("工作站 AI 自动拆层需连接电脑端 RTX 主机运行", "info");
         return;
       }
-      const r = await api(`/api/avatars/${encodeURIComponent(av.id)}/auto-decompose`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      if (r.needs_setup) {
-        if (!studioGuideOpen) toggleGuide();
-        toast(r.error || "请先在工作站安装 ComfyUI-See-through 或 Qwen-Image-Layered", "info");
-      } else {
-        toast(r.error || "已检测工作站拆层环境", r.ok ? "ok" : "info");
+      const btn = $("btn-rig-auto-decomp");
+      const qaBox = $("rig-qa-banner");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ 启动 See-Through…"; }
+      try {
+        const r = await api(`/api/avatars/${encodeURIComponent(av.id)}/auto-decompose`, {
+          method: "POST",
+          body: JSON.stringify({ resolution: 1280, steps: 28 }),
+        });
+        if (!r.ok) {
+          if (r.needs_setup && !studioGuideOpen) toggleGuide();
+          if (qaBox) qaBox.innerHTML = `<b>工作站拆层提示</b>：${esc(r.error || "请检查 ComfyUI-See-through 状态")}`;
+          toast(r.error || "无法启动自动拆层", "info");
+          if (btn) { btn.disabled = false; btn.textContent = "⚡ 工作站自动拆层"; }
+          return;
+        }
+        toast("🚀 已提交 See-Through 24 层透明补全任务至 RTX 显卡！", "ok");
+        stopDecompPoll();
+        const pollOnce = async () => {
+          try {
+            const st = await api(`/api/avatars/${encodeURIComponent(av.id)}/auto-decompose`);
+            const job = st?.job || {};
+            if (qaBox && job.message) {
+              qaBox.className = "rig-qa-banner";
+              qaBox.innerHTML = `<b>⚡ See-Through 自动拆层（${Number(job.progress || 0)}%）</b> · ${esc(job.message)}`;
+            }
+            if (btn) btn.textContent = `⏳ 拆层中 ${Number(job.progress || 0)}%`;
+            if (job.status === "done") {
+              stopDecompPoll();
+              if (btn) { btn.disabled = false; btn.textContent = "⚡ 工作站自动拆层"; }
+              if (Array.isArray(st.avatars)) state.boot.avatars = st.avatars;
+              if (st.active_avatar) state.boot.active_avatar = st.active_avatar;
+              if (job.rig) activeRigData = job.rig;
+              const freshAv = (state.boot.avatars || []).find((x) => x.id === av.id) || av;
+              studioActiveAv = freshAv;
+              updateStudioSlotList(freshAv, activeRigData);
+              updateStudioModeBadge(activeRigData);
+              mountStudioCanvas(freshAv);
+              toast(job.message || "✨ See-Through 自动拆层与绑骨完成！", "ok");
+            } else if (job.status === "error") {
+              stopDecompPoll();
+              if (btn) { btn.disabled = false; btn.textContent = "⚡ 工作站自动拆层"; }
+              toast(job.error || "自动拆层失败", "err");
+            }
+          } catch {}
+        };
+        await pollOnce();
+        decompPollTimer = setInterval(pollOnce, 2000);
+      } catch {
+        if (btn) { btn.disabled = false; btn.textContent = "⚡ 工作站自动拆层"; }
+        toast("启动自动拆层失败", "err");
       }
     };
     $("btn-rig-copy-prompt").onclick = async () => {

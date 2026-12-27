@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.28.0";
+  const APP_VER = "0.29.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const OTA_MIRRORS = [
     "https://gh-proxy.com/",
@@ -724,6 +724,7 @@
   }
 
   let conversations = load("convs", []);
+  let botsList = load("bots", []);
   let messagesByConv = load("msgs", {});
   const hydratedConvs = new Set(Object.keys(messagesByConv));
 
@@ -1765,12 +1766,15 @@
     const steps = [];
     const t0 = Date.now();
     const activeAv = getActiveAvatarLocal();
+    const activeBot = botsList.find((b) => b.conv_id === convId) || null;
     const lessonNote = lessons.length ? `\n历史避坑经验：\n${lessons.slice(0, 8).map((l) => `- ${l.lesson}`).join("\n")}` : "";
     const memNote = memoryText ? `\n用户长期记忆：\n${memoryText}` : "";
     const cortexNote = cortexBuildPromptContext();
     const planNote = settings.plan_mode ? "\n当前为计划模式：先输出结构化分步方案再执行。" : "";
-    const cname = activeAv?.name || settings.companion_name || "艾拉拉";
-    const avPersona = activeAv?.persona_prompt ? `\n[当前数字人人设 · ${activeAv.role || ""}]\n${activeAv.persona_prompt}` : "";
+    const cname = activeBot?.name || activeAv?.name || settings.companion_name || "艾拉拉";
+    const avPersona = activeBot?.persona_prompt
+      ? `\n[当前专属 Bot 人设 · ${activeBot.role || ""}]\n${activeBot.persona_prompt}`
+      : (activeAv?.persona_prompt ? `\n[当前数字人人设 · ${activeAv.role || ""}]\n${activeAv.persona_prompt}` : "");
     const callNote = isCall
       ? "\n[实时语音/视频通话中] 请用自然口语化中文直接回复（2–4 句，生动简洁，不要输出长表格或大段代码；如果附带实时画面，请结合看到的细节自然互动）。"
       : "";
@@ -2038,16 +2042,51 @@
     { repo: "Deyweaver/DeyWeaver", category: "自然语言日程", description: "用自然语言自动拆解排程与动态调整节奏", url: "https://github.com/Deyweaver/DeyWeaver" },
   ];
 
+  async function tryAutoHealPcHost(pc) {
+    if (!window.ElaraSystemBars?.discoverLanHostsAsync) return null;
+    const hosts = await new Promise((resolve) => {
+      const reqId = uid("lanh");
+      const timer = setTimeout(() => resolve([]), 3200);
+      const prev = window.__elaraLanCb;
+      window.__elaraLanCb = (id, raw) => {
+        if (id === reqId) {
+          clearTimeout(timer);
+          window.__elaraLanCb = prev;
+          try { resolve(JSON.parse(raw || "[]")); } catch { resolve([]); }
+        } else if (prev) prev(id, raw);
+      };
+      try { window.ElaraSystemBars.discoverLanHostsAsync(reqId); }
+      catch { clearTimeout(timer); window.__elaraLanCb = prev; resolve([]); }
+    });
+    for (const h of hosts) {
+      const candOrigin = String(h?.lan_url || "").replace(/\/+$/, "");
+      if (!candOrigin || candOrigin === pc.origin) continue;
+      try {
+        const hdrs = pc.token ? { "X-Elara-Token": pc.token } : {};
+        const check = await realFetch(`${candOrigin}/api/phone/status`, { headers: hdrs });
+        if (check.ok) {
+          const list = JSON.parse(localStorage.getItem("elara_saved_hosts") || "[]");
+          const nextUrl = pc.token ? `${candOrigin}/?token=${encodeURIComponent(pc.token)}` : candOrigin;
+          const updated = [{ url: nextUrl, label: h.host || candOrigin, ts: Date.now() }, ...list.filter((x) => x.url !== nextUrl)].slice(0, 6);
+          localStorage.setItem("elara_saved_hosts", JSON.stringify(updated));
+          try { window.ElaraPhone?.configurePcBridge?.(candOrigin, pc.token || ""); } catch {}
+          return { origin: candOrigin, token: pc.token || "" };
+        }
+      } catch {}
+    }
+    return null;
+  }
+
   // ── Relay Transfer & Brain Sync to Paired PC Host (from Standalone Mode!) ──
   async function proxyToPairedPc(path, method, bodyObj) {
-    const pc = savedPcHost();
+    let pc = savedPcHost();
     if (!pc?.origin) {
       return jsonResp({ ok: false, error: "尚未配对电脑主机。请点左下角「手机独立版」扫码或搜局域网完成一次配对。" }, 400);
     }
-    const hdrs = { "Content-Type": "application/json" };
-    if (pc.token) hdrs["X-Elara-Token"] = pc.token;
-    try {
-      const resp = await realFetch(`${pc.origin}${path}`, {
+    const callOnce = async (target) => {
+      const hdrs = { "Content-Type": "application/json" };
+      if (target.token) hdrs["X-Elara-Token"] = target.token;
+      const resp = await realFetch(`${target.origin}${path}`, {
         method, headers: hdrs,
         body: (method === "POST" || method === "PUT") ? JSON.stringify(bodyObj || {}) : undefined,
       });
@@ -2059,8 +2098,15 @@
         if (Array.isArray(data.plans)) { plans = data.plans; save("plans", plans); }
       }
       return jsonResp(data, resp.status);
+    };
+    try {
+      return await callOnce(pc);
     } catch {
-      return jsonResp({ ok: false, error: `无法连接已配对电脑 (${pc.origin})，请确认同 Wi-Fi 或先更新配对。` }, 502);
+      const healed = await tryAutoHealPcHost(pc);
+      if (healed) {
+        try { return await callOnce(healed); } catch {}
+      }
+      return jsonResp({ ok: false, error: `无法连接已配对电脑 (${pc.origin})，已自动扫描热点子网仍未找到主机，请确认电脑端已启动。` }, 502);
     }
   }
 
@@ -2121,8 +2167,41 @@
         schedules, tool_count: FULL_MOBILE_TOOLS.length, mcp_servers: [], pending_approvals: [],
         avatars: listAvatarsLocal(),
         active_avatar: getActiveAvatarLocal(),
+        bots: botsList,
         cortex: cortexSnapshot(),
       });
+    }
+    if (path === "/api/bots" && method === "GET") {
+      return jsonResp({ bots: botsList });
+    }
+    if (path === "/api/bots" && method === "POST") {
+      const bName = String(body.name || "").trim() || "专属 Bot";
+      const goalTxt = String(body.custom_goal || body.goal_category || "全能协作").trim();
+      const conv = { id: uid("c"), title: bName, agent_id: body.agent_id || "elara", workspace: body.workspace || "", status: "idle", unread: 0, created_at: nowIso(), updated_at: nowIso() };
+      conversations.unshift(conv);
+      const bot = {
+        id: uid("bot"), name: bName, goal_category: body.goal_category || "chat",
+        goal_summary: goalTxt, role: body.role || "专属智能体",
+        persona_prompt: body.persona_prompt || `你是用户的专属「${bName}」，专注完成：${goalTxt}。`,
+        avatar_id: body.avatar_id || "builtin_elara", icon_url: body.icon_url || "/vendor/posters/elara_head.jpg?v=2",
+        agent_id: body.agent_id || "elara", workspace: body.workspace || "", conv_id: conv.id,
+        created_at: nowIso(), updated_at: nowIso(),
+      };
+      botsList.unshift(bot);
+      messagesByConv[conv.id] = [{
+        id: uid("m"), role: "assistant",
+        content: `Hi！我是你的专属 **${bot.name}**。现在直接告诉我你的第一项任务吧！`,
+        steps: [], meta: { bot_id: bot.id }, created_at: nowIso(),
+      }];
+      hydratedConvs.add(conv.id);
+      save("bots", botsList); save("convs", conversations); persistConvMessages(conv.id);
+      return jsonResp({ ok: true, bot, bots: botsList, conversation: conv });
+    }
+    if (path.startsWith("/api/bots/") && method === "DELETE") {
+      const bid = path.split("/")[3];
+      botsList = botsList.filter((x) => x.id !== bid);
+      save("bots", botsList);
+      return jsonResp({ ok: true, bots: botsList });
     }
     if (path === "/api/cortex/memory" && method === "GET") {
       return jsonResp(cortexSnapshot());

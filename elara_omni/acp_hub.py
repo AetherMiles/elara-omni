@@ -97,7 +97,23 @@ class AgentCredentialStore:
             ),
             "region": region,
             "transport": transport,
+            "verified_auth": bool(rec.get("verified_auth", False)),
+            "verified_label": str(rec.get("verified_label") or ""),
+            "verified_at": float(rec.get("verified_at") or 0.0),
         }
+
+    def record_verified_auth(self, agent_id: str, ok: bool, label: str = "") -> None:
+        aid = agent_id.strip()
+        if not aid:
+            return
+        with self._lock:
+            data = self._load()
+            rec = dict(data.get(aid) or {})
+            rec["verified_auth"] = bool(ok)
+            rec["verified_label"] = label.strip()[:80] if ok else ""
+            rec["verified_at"] = time.time() if ok else 0.0
+            data[aid] = rec
+            self._save(data)
 
     def upsert(
         self,
@@ -288,6 +304,15 @@ def _dir_has_any_file(d: Path, names: tuple[str, ...]) -> bool:
     return any(_file_nonempty(d / name) for name in names)
 
 
+def _dir_has_glob_nonempty(d: Path, pattern: str) -> bool:
+    if not d.is_dir():
+        return False
+    try:
+        return any(p.is_file() and p.stat().st_size > 20 for p in d.glob(pattern))
+    except OSError:
+        return False
+
+
 def _json_has_key(p: Path, keys: tuple[str, ...]) -> bool:
     try:
         if not p.is_file() or p.stat().st_size > 256 * 1024:
@@ -362,7 +387,10 @@ def probe_agent_auth(
             reg_txt = "国内版" if cred_pub["region"] == "internal" else "国际版"
             authenticated, method, label = True, "pat", f"已配官方 API Key（{reg_txt}）"
         elif (
-            _dir_has_any_file(
+            _dir_has_glob_nonempty(home / ".codebuddy" / "local_storage", "*.info")
+            or _dir_has_glob_nonempty(home / ".workbuddy" / "local_storage", "*.info")
+            or _json_has_key(home / ".codebuddy" / "settings.json", ("codebuddy", "account"))
+            or _dir_has_any_file(
                 home / ".codebuddy",
                 ("auth.json", "credentials.json", "session.json", "models.json", "config.json"),
             )
@@ -378,7 +406,9 @@ def probe_agent_auth(
                 )
             )
         ):
-            authenticated, method, label = True, "local_cli", "已登录 WorkBuddy 官方账号"
+            reg_txt = "国内版" if cred_pub["region"] == "internal" else "国际版"
+            authenticated, method = True, "local_cli"
+            label = f"已登录 WorkBuddy 官方账号（{reg_txt}）"
         elif has_ch_key(
             lambda c: c.id == "agent_workbuddy" or "hunyuan" in (c.base_url + c.model).lower()
         ):
@@ -404,6 +434,17 @@ def probe_agent_auth(
                 ),
             )
             or _dir_has_any_file(
+                home / ".qoder-cn",
+                (
+                    "auth.json",
+                    "credentials.json",
+                    ".credentials.json",
+                    "token.json",
+                    "session.json",
+                    "user.json",
+                ),
+            )
+            or _dir_has_any_file(
                 home / ".qodercn",
                 (
                     "auth.json",
@@ -416,6 +457,10 @@ def probe_agent_auth(
             )
             or _json_has_key(
                 home / ".qoder" / "settings.json",
+                ("accessToken", "token", "refreshToken", "user", "account"),
+            )
+            or _json_has_key(
+                home / ".qoder-cn" / "settings.json",
                 ("accessToken", "token", "refreshToken", "user", "account"),
             )
         ):
@@ -443,7 +488,9 @@ def probe_agent_auth(
             lambda c: "generativelanguage" in c.base_url.lower() or "gemini" in c.model.lower()
         ):
             authenticated, method, label = True, "api_key", "已配 Gemini Key"
-        elif _file_nonempty(home / ".gemini" / "oauth_creds.json"):
+        elif _file_nonempty(home / ".gemini" / "oauth_creds.json") or _json_has_key(
+            home / ".gemini" / "google_accounts.json", ("active", "accounts")
+        ):
             authenticated, method, label = True, "local_cli", "已登录 Google 账号"
     elif agent_id == "qwen":
         if bool(os.environ.get("DASHSCOPE_API_KEY", "").strip()) or has_ch_key(
@@ -460,6 +507,11 @@ def probe_agent_auth(
     else:
         if has_ch_key(lambda _c: True):
             authenticated, method, label = True, "api_key", "已配置共享渠道"
+
+    if not authenticated and cred_pub.get("verified_auth"):
+        authenticated = True
+        method = "local_cli"
+        label = str(cred_pub.get("verified_label") or "本机 CLI 实测已登录")
 
     return {
         "authenticated": authenticated,
@@ -522,7 +574,7 @@ BUILTIN_AGENTS: list[AgentDescriptor] = [
         npm_package="@tencent-ai/codebuddy-code",
         subtitle="腾讯 WorkBuddy / CodeBuddy CLI（官方账号 · API Key · ACP/MCP）",
         supports_acp=True,
-        exec_template=["codebuddy", "-p", "{prompt}"],
+        exec_template=["codebuddy", "-p", "--output-format", "text", "{prompt}"],
         transport="cli_headless+acp",
         transport_label="CLI 无头 · 支持 ACP & MCP",
         acp_args=("--acp",),
@@ -1142,7 +1194,11 @@ class AcpAgentHub:
             "opencode": [bin_path, "auth", "login"],
             "qwen": [bin_path],
             "workbuddy": [bin_path],
-            "qoder": [bin_path, "login"],
+            "qoder": (
+                [bin_path, "--config-dir", str(Path.home() / ".qoder-cn"), "login"]
+                if cred_pub["region"] == "cn"
+                else [bin_path, "login"]
+            ),
         }
         argv = login_cmds.get(agent_id, [bin_path])
         env = _build_cli_env(self.creds.env_vars_for(agent_id))
@@ -1169,6 +1225,136 @@ class AcpAgentHub:
             return True, f"已在主机打开 {desc.name} 登录终端，完成登录后点击「刷新认证状态」。"
         except Exception as exc:  # noqa: BLE001
             return False, f"启动主机终端失败：{exc}"
+
+    def verify_agent_auth_live(self, agent_id: str) -> tuple[bool, str]:
+        """Run a real, read-only CLI probe on this host to verify live authentication."""
+        desc = self.get_descriptor(agent_id)
+        if desc is None:
+            return False, f"未找到引擎：{agent_id}"
+        if desc.builtin:
+            return True, "ELARA Omni 内置引擎已就绪。"
+        cred_pub = self.creds.public_get(agent_id)
+        bin_path = _find_binary_for_desc(desc, region=cred_pub["region"])
+        if not bin_path:
+            return False, f"{desc.name} CLI 尚未安装。"
+
+        env = _build_cli_env(self.creds.env_vars_for(agent_id))
+        for clash_k in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "DEEPSEEK_API_KEY"):
+            env.pop(clash_k, None)
+        cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        try:
+            if agent_id == "workbuddy":
+                proc = subprocess.run(  # noqa: S603
+                    [bin_path, "-p", "--output-format", "text", "只回复两个字：正常"],
+                    capture_output=True,
+                    timeout=20,
+                    check=False,
+                    env=env,
+                    creationflags=cf,
+                )
+                out = _decode_output(proc.stdout or proc.stderr).strip()
+                low = out.lower()
+                bad = any(
+                    k in low
+                    for k in ("not logged in", "please login", "unauthorized", "auth required")
+                )
+                ok = proc.returncode == 0 and bool(out) and not bad
+                reg_txt = "国内版" if cred_pub["region"] == "internal" else "国际版"
+                lbl = f"实测已登录 WorkBuddy（{reg_txt}）"
+                self.creds.record_verified_auth(agent_id, ok, lbl)
+                return (
+                    ok,
+                    f"✓ WorkBuddy CLI 实测连通正常（返回：{out[:40]}）"
+                    if ok
+                    else f"WorkBuddy CLI 尚未完成登录（{out[:120] or f'exit={proc.returncode}'}）",
+                )
+
+            if agent_id == "qoder":
+                cmd = [bin_path]
+                if cred_pub["region"] == "cn":
+                    cmd.extend(["--config-dir", str(Path.home() / ".qoder-cn")])
+                cmd.append("status")
+                proc = subprocess.run(  # noqa: S603
+                    cmd, capture_output=True, timeout=10, check=False, env=env, creationflags=cf
+                )
+                out = _decode_output(proc.stdout or proc.stderr).strip()
+                low = out.lower()
+                ok = (
+                    proc.returncode == 0
+                    and "not logged in" not in low
+                    and "未登录" not in out
+                    and ("account:" in low or "logged in" in low or "@" in out)
+                )
+                reg_txt = "中国区 CN" if cred_pub["region"] == "cn" else "国际版"
+                lbl = f"实测已登录 Qoder（{reg_txt}）"
+                self.creds.record_verified_auth(agent_id, ok, lbl)
+                return (
+                    ok,
+                    f"✓ Qoder CLI 实测已登录（{reg_txt}）"
+                    if ok
+                    else (
+                        "Qoder CLI 尚未登录（请在主机终端运行 qodercli login；"
+                        f"当前输出：{out[:100]}）"
+                    ),
+                )
+
+            if agent_id == "claude":
+                proc = subprocess.run(  # noqa: S603
+                    [bin_path, "auth", "status"],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                    env=env,
+                    creationflags=cf,
+                )
+                out = _decode_output(proc.stdout or proc.stderr).strip()
+                ok = False
+                try:
+                    j = json.loads(out)
+                    ok = bool(j.get("loggedIn"))
+                except ValueError:
+                    ok = proc.returncode == 0 and '"loggedIn": true' in out.lower()
+                self.creds.record_verified_auth(agent_id, ok, "实测已登录 Claude 账号")
+                return (
+                    ok,
+                    "✓ Claude Code 实测已登录"
+                    if ok
+                    else "Claude Code 尚未登录（请点「打开终端」运行 claude 完成授权或填 API Key）",
+                )
+
+            if agent_id == "codex":
+                proc = subprocess.run(  # noqa: S603
+                    [bin_path, "login", "status"],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                    env=env,
+                    creationflags=cf,
+                )
+                out = _decode_output(proc.stdout or proc.stderr).strip()
+                low = out.lower()
+                ok = proc.returncode == 0 and "not logged in" not in low and bool(out)
+                self.creds.record_verified_auth(agent_id, ok, "实测已登录 Codex 账号")
+                return (
+                    ok,
+                    f"✓ Codex CLI 实测已登录（{out[:60]}）"
+                    if ok
+                    else f"Codex CLI 尚未登录（请点「打开终端」运行 codex login；{out[:80]}）",
+                )
+
+            # Fallback for gemini / qwen / opencode / dsh / custom
+            auth_info = probe_agent_auth(agent_id, creds=self.creds)
+            if auth_info.get("authenticated"):
+                return True, f"✓ {desc.name} 凭据已就绪（{auth_info.get('label', '')}）"
+            return (
+                False,
+                f"{desc.name} 尚未检测到本机 CLI 凭据，请点「打开终端」登录后再试。",
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"探测 {desc.name} 登录状态超时（可能正在等待交互登录）。"
+        except Exception as exc:  # noqa: BLE001
+            return False, f"探测 {desc.name} 失败：{exc}"
 
     def active_runs_snapshot(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -1295,9 +1481,28 @@ class AcpAgentHub:
         if not bin_path:
             return False, f"{desc.name} 尚未安装，请先在「Agent 中心」点击一键安装。"
 
-        merged_extra = dict(channel.shared_env_vars())
+        # Only inject generic channel env vars when the agent relies on shared/custom API Key
+        # (never hijack official CLI OAuth accounts like WorkBuddy / Qoder / Claude / Codex!)
+        auth_info = probe_agent_auth(agent_id, channels=[channel], creds=self.creds)
+        merged_extra: dict[str, str] = {}
+        if agent_id in ("dsh", "opencode") or auth_info["method"] == "api_key":
+            merged_extra.update(channel.shared_env_vars())
         merged_extra.update(self.creds.env_vars_for(agent_id))
         env = _build_cli_env(merged_extra)
+        if auth_info["method"] in ("local_cli", "pat") and agent_id in (
+            "workbuddy",
+            "qoder",
+            "claude",
+            "codex",
+            "gemini",
+            "qwen",
+        ):
+            for clash_k in (
+                "OPENAI_BASE_URL",
+                "ANTHROPIC_BASE_URL",
+                "DEEPSEEK_API_KEY",
+            ):
+                env.pop(clash_k, None)
         for key in (
             "GIT_DIR",
             "GIT_WORK_TREE",
@@ -1326,6 +1531,8 @@ class AcpAgentHub:
         for i, part in enumerate(tpl):
             if i == 0:
                 cmd.append(bin_path)
+                if agent_id == "qoder" and cred_pub["region"] == "cn":
+                    cmd.extend(["--config-dir", str(Path.home() / ".qoder-cn")])
             elif part == "{prompt}":
                 if extra_args:
                     cmd.extend(extra_args)

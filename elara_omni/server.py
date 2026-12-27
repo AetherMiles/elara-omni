@@ -34,6 +34,7 @@ from elara_omni.apk_relay import (
     launch_firewall_fixer,
     list_local_lan_ips,
     render_apk_download_page,
+    run_adb_reverse,
 )
 from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
@@ -342,6 +343,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/stage_live2d.js",
                 "/stage_rig2d.js",
                 "/avatars_ui.js",
+                "/bots_ui.js",
                 "/hive.js",
                 "/command.js",
                 "/planner.js",
@@ -674,6 +676,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "pending_approvals": engine.list_pending_approvals(),
                         "avatars": engine.avatars.list_avatars(),
                         "active_avatar": engine.avatars.get_active(),
+                        "bots": engine.bots.list_bots(),
                         "cortex": engine.cortex.snapshot(devhub_memories=devhub_mems),
                     }
                 )
@@ -711,6 +714,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
+            if path == "/api/bots":
+                self._send_json({"bots": engine.bots.list_bots()})
+                return
+
             if path == "/api/avatars":
                 self._send_json(
                     {
@@ -738,6 +745,19 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         },
                     )
                     return
+
+            if path.startswith("/api/avatars/") and path.endswith("/auto-decompose"):
+                aid = path.split("/")[3]
+                try:
+                    job = engine.avatars.get_decompose_job(aid)
+                    payload_j: dict[str, Any] = {"ok": True, "job": job}
+                    if job.get("status") == "done":
+                        payload_j["avatars"] = engine.avatars.list_avatars()
+                        payload_j["active_avatar"] = engine.avatars.get_active()
+                    self._send_json(payload_j)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
 
             if path.startswith("/api/avatars/") and path.endswith("/icon"):
                 aid = path.split("/")[3]
@@ -1258,6 +1278,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
+            if path == "/api/bots":
+                self._send_json({"bots": engine.bots.list_bots()})
+                return
+
             if path == "/api/avatars":
                 body_av = self._read_json(max_bytes=90_000_000)
                 try:
@@ -1288,6 +1312,19 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         }
                     )
                 except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/auto-decompose"):
+                aid = path.split("/")[3]
+                try:
+                    job = engine.avatars.get_decompose_job(aid)
+                    payload_j: dict[str, Any] = {"ok": True, "job": job}
+                    if job.get("status") == "done":
+                        payload_j["avatars"] = engine.avatars.list_avatars()
+                        payload_j["active_avatar"] = engine.avatars.get_active()
+                    self._send_json(payload_j)
+                except ValueError as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
 
@@ -1395,51 +1432,18 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 return
 
             if path.startswith("/api/avatars/") and path.endswith("/auto-decompose"):
-                spec_info = engine.avatars.get_live2d_spec_and_pipeline(
-                    comfyui_url=engine.settings.get().comfyui_url
-                )
-                pipe = spec_info["pipeline"]
-                if not pipe.get("decompose_ready"):
-                    self._send_json(
-                        {
-                            "ok": False,
-                            "needs_setup": True,
-                            "error": (
-                                "本机尚未安装 AI 语义拆层引擎（ComfyUI-See-through 或 "
-                                "Qwen-Image-Layered FP8）。安装后可一键拆出 13–24 层透明 PSD；"
-                                "现在也可先用外部 AI 拆好按 13 层规范打包 .zip / .psd 导入。"
-                            ),
-                            "pipeline": pipe,
-                        },
-                        status=503,
+                aid = path.split("/")[3]
+                body_ad = self._read_json()
+                try:
+                    st_code, payload_ad = engine.avatars.start_seethrough_decompose(
+                        aid,
+                        comfyui_url=engine.settings.get().comfyui_url,
+                        resolution=int(body_ad.get("resolution") or 1280),
+                        steps=int(body_ad.get("steps") or 28),
                     )
-                    return
-                if not pipe.get("comfyui_online"):
-                    self._send_json(
-                        {
-                            "ok": False,
-                            "needs_setup": False,
-                            "error": (
-                                "本机 ComfyUI（127.0.0.1:8188）未响应，"
-                                "请先启动或恢复 ComfyUI 窗口。"
-                            ),
-                            "pipeline": pipe,
-                        },
-                        status=503,
-                    )
-                    return
-                self._send_json(
-                    {
-                        "ok": False,
-                        "needs_setup": False,
-                        "error": (
-                            f"已检测到本机拆层引擎（{pipe.get('active_decomposer')}），"
-                            "请在 ComfyUI 输出 .psd 后直接拖入「导入 .zip / .psd」自动绑骨。"
-                        ),
-                        "pipeline": pipe,
-                    },
-                    status=200,
-                )
+                    self._send_json(payload_ad, status=st_code)
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
 
             if path.startswith("/api/avatars/") and path.endswith("/rig2d"):
@@ -2030,6 +2034,87 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json({"ok": inst_ok, "message": inst_msg})
                 return
 
+            if path == "/api/bots":
+                s_cur = engine.settings.get()
+                bot_agent = str(body.get("agent_id") or s_cur.default_agent or "elara").strip()
+                bot_ws = str(body.get("workspace") or s_cur.default_workspace).strip()
+                goal_cat = str(body.get("goal_category") or "work").strip()
+                custom_goal = str(body.get("custom_goal") or "").strip()
+                av_id = str(body.get("avatar_id") or "").strip()
+                ico_url = str(body.get("icon_url") or "").strip()
+                if av_id and not ico_url:
+                    av_match = next(
+                        (a for a in engine.avatars.list_avatars() if a["id"] == av_id), None
+                    )
+                    if av_match:
+                        ico_url = str(av_match.get("icon_url") or "")
+                conv = engine.store.create_conversation(
+                    title=str(body.get("name") or custom_goal[:24] or "专属 Bot"),
+                    agent_id=bot_agent,
+                    workspace=bot_ws,
+                )
+                bot = engine.bots.create_bot(
+                    name=str(body.get("name") or ""),
+                    goal_category=goal_cat,
+                    custom_goal=custom_goal,
+                    role=str(body.get("role") or ""),
+                    persona_prompt=str(body.get("persona_prompt") or ""),
+                    avatar_id=av_id,
+                    icon_url=ico_url,
+                    agent_id=bot_agent,
+                    workspace=bot_ws,
+                    conv_id=str(conv["id"]),
+                )
+                engine.store.update_conversation(str(conv["id"]), title=str(bot["name"]))
+                greeting = (
+                    f"Hi！我是你的专属 **{bot['name']}**（{bot['role']}）。\n\n"
+                    f"已就绪目标方向：**{bot['goal_summary']}**，"
+                    f"当前由 `{bot['agent_id']}` 引擎驱动。"
+                    "现在直接告诉我你的第一项任务吧！"
+                )
+                engine.store.add_message(
+                    str(conv["id"]),
+                    "assistant",
+                    greeting,
+                    meta={"bot_id": bot["id"], "agent_id": bot_agent},
+                )
+                self._send_json(
+                    {
+                        "ok": True,
+                        "bot": bot,
+                        "bots": engine.bots.list_bots(),
+                        "conversation": engine.store.get_conversation(str(conv["id"])),
+                    }
+                )
+                return
+
+            if path.startswith("/api/bots/") and path.count("/") == 3:
+                bid = path.split("/")[3]
+                upd = engine.bots.update_bot(bid, **body)
+                if upd is None:
+                    self._send_json({"ok": False, "error": "未找到该 Bot"}, status=404)
+                    return
+                if upd.get("conv_id") and upd.get("name"):
+                    engine.store.update_conversation(
+                        str(upd["conv_id"]),
+                        title=str(upd["name"]),
+                        agent_id=str(upd.get("agent_id") or "elara"),
+                    )
+                self._send_json({"ok": True, "bot": upd, "bots": engine.bots.list_bots()})
+                return
+
+            if path == "/api/agents/verify-auth":
+                aid = str(body.get("agent_id") or "").strip()
+                ok_v, msg_v = engine.hub.verify_agent_auth_live(aid)
+                self._send_json(
+                    {
+                        "ok": ok_v,
+                        "message": msg_v,
+                        "agents": engine.list_agents_status(force_refresh=True),
+                    }
+                )
+                return
+
             if path == "/api/agents/auth-terminal":
                 aid = str(body.get("agent_id") or "").strip()
                 auth_ok, auth_msg = engine.hub.launch_auth_terminal(aid)
@@ -2439,6 +2524,17 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json(PHONE_BRIDGE.emergency_stop())
                 return
 
+            if path == "/api/network/adb-reverse":
+                client_ip = str(self.client_address[0] or "")
+                if client_ip not in ("127.0.0.1", "::1"):
+                    self._send_json(
+                        {"ok": False, "error": "仅允许在电脑本机界面触发 USB 调试桥接"}, status=403
+                    )
+                    return
+                ok_adb, msg_adb = run_adb_reverse(http_port=port)
+                self._send_json({"ok": ok_adb, "message": msg_adb}, status=200 if ok_adb else 400)
+                return
+
             if path == "/api/network/fix-firewall":
                 client_ip = str(self.client_address[0] or "")
                 if client_ip not in ("127.0.0.1", "::1"):
@@ -2495,6 +2591,11 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
             path = parsed.path
             if not self._check_auth(parsed):
                 self._send_json({"error": "Unauthorized"}, status=401)
+                return
+            if path.startswith("/api/bots/"):
+                bid = path.split("/")[3]
+                ok_del = engine.bots.delete_bot(bid)
+                self._send_json({"ok": ok_del, "bots": engine.bots.list_bots()})
                 return
             if path.startswith("/api/conversations/"):
                 cid = path.split("/")[3]

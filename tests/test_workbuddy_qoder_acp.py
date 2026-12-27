@@ -172,6 +172,38 @@ for line in sys.stdin:
                 wb_auth = probe_agent_auth("workbuddy", creds=creds)
                 self.assertFalse(wb_auth["authenticated"])
 
+    def test_workbuddy_codebuddy_local_storage_and_verified_auth_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            ls_dir = home / ".codebuddy" / "local_storage"
+            ls_dir.mkdir(parents=True)
+            (ls_dir / "entry_session.info").write_text(
+                '{"account":"tencent_user_ok","token":"redacted_session_blob"}',
+                encoding="utf-8",
+            )
+            creds = AgentCredentialStore(home / "agent_credentials.json")
+            with (
+                mock.patch.dict(os.environ, {}, clear=True),
+                mock.patch("pathlib.Path.home", return_value=home),
+            ):
+                wb_auth = probe_agent_auth("workbuddy", creds=creds)
+                self.assertTrue(wb_auth["authenticated"])
+                self.assertEqual(wb_auth["method"], "local_cli")
+                self.assertIn("WorkBuddy", wb_auth["label"])
+
+            # Verified auth cache fallback works even without local files
+            home2 = Path(td) / "empty_home"
+            home2.mkdir()
+            creds2 = AgentCredentialStore(home2 / "agent_credentials.json")
+            creds2.record_verified_auth("codex", True, "实测已登录 Codex 账号")
+            with (
+                mock.patch.dict(os.environ, {}, clear=True),
+                mock.patch("pathlib.Path.home", return_value=home2),
+            ):
+                cx_auth = probe_agent_auth("codex", creds=creds2)
+                self.assertTrue(cx_auth["authenticated"])
+                self.assertEqual(cx_auth["label"], "实测已登录 Codex 账号")
+
 
 if __name__ == "__main__":
     unittest.main()

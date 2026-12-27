@@ -227,8 +227,9 @@ async function main() {
       const hasPatRow = !document.getElementById("auth-opt-pat").classList.contains("hidden");
       const hasRegionBar = !document.getElementById("auth-region-wrap").classList.contains("hidden");
       const hasAcpBar = !document.getElementById("auth-transport-wrap").classList.contains("hidden");
+      const hasVerifyBtn = !!document.getElementById("btn-auth-sheet-verify");
       document.getElementById("btn-auth-sheet-close")?.click();
-      return { opts, meta, hasCompare, hasWorkBuddy, hasQoder, authOpen, hasPatRow, hasRegionBar, hasAcpBar };
+      return { opts, meta, hasCompare, hasWorkBuddy, hasQoder, authOpen, hasPatRow, hasRegionBar, hasAcpBar, hasVerifyBtn };
     })()`);
     console.log("[3/5] Capability Lab & Agents:", JSON.stringify(labCheck));
     assert.ok(labCheck.opts.includes("bugfix-v1") && labCheck.opts.includes("addtests-v1"));
@@ -239,16 +240,26 @@ async function main() {
     assert.equal(labCheck.hasPatRow, true, "Qoder PAT option must be visible");
     assert.equal(labCheck.hasRegionBar, true, "Qoder region toggle must be visible");
     assert.equal(labCheck.hasAcpBar, true, "ACP vs CLI transport toggle must be visible");
+    assert.equal(labCheck.hasVerifyBtn, true, "Real CLI verify auth button must exist in Auth Sheet");
     assert.ok(labCheck.meta.includes("Bug 修复"), `Unexpected lab meta: ${labCheck.meta}`);
 
     // 4) Switch across Chat, Companion Planner (NLP live test!), Avatars Hub, API Hub, Skydive, Self-Evolve, Settings
     const navCheck = await client.eval(`(async () => {
       const seen = {};
-      for (const v of ["chat", "companion", "avatars", "apihub", "skydive", "evolve"]) {
+      for (const v of ["chat", "bots", "companion", "avatars", "apihub", "skydive", "evolve"]) {
         document.querySelector('[data-nav="' + v + '"]').click();
         await new Promise(r => setTimeout(r, 320));
         seen[v] = !document.getElementById("view-" + v).classList.contains("hidden");
       }
+      document.querySelector('[data-nav="bots"]').click();
+      await new Promise(r => setTimeout(r, 220));
+      const hasBotOnboardCta = !!document.getElementById("btn-bot-create-cta");
+      document.getElementById("btn-bot-create-cta")?.click();
+      await new Promise(r => setTimeout(r, 200));
+      const botWizardOpts = document.querySelectorAll(".bot-wiz-opt").length;
+      document.querySelector('[data-wiz-goal="work"]')?.click();
+      await new Promise(r => setTimeout(r, 180));
+      const hasBotStep2Create = !!document.getElementById("btn-bot-wiz-create");
       document.querySelector('[data-nav="avatars"]').click();
       await new Promise(r => setTimeout(r, 900));
       const avCards = document.querySelectorAll("#av-grid .av-card").length;
@@ -295,8 +306,9 @@ async function main() {
       await new Promise(r => setTimeout(r, 350));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
       const hasLanDiag = !!document.getElementById("lan-diag-box");
+      const hasAdbBtn = !!document.getElementById("btn-lan-adb-reverse");
       return {
-        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, hasAdbBtn, hasBotOnboardCta, botWizardOpts, hasBotStep2Create, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -304,7 +316,11 @@ async function main() {
       };
     })()`);
     console.log("[4/5] Multi-View Navigation:", JSON.stringify(navCheck));
-    assert.deepEqual(navCheck.seen, { chat: true, companion: true, avatars: true, apihub: true, skydive: true, evolve: true, settings: true });
+    assert.deepEqual(navCheck.seen, { chat: true, bots: true, companion: true, avatars: true, apihub: true, skydive: true, evolve: true, settings: true });
+    assert.equal(navCheck.hasBotOnboardCta, true, "Bot onboarding CTA button must render");
+    assert.equal(navCheck.botWizardOpts, 4, "Conversational Bot wizard must show 4 quick choices");
+    assert.equal(navCheck.hasBotStep2Create, true, "Bot wizard Step 2 creation button must render");
+    assert.equal(navCheck.hasAdbBtn, true, "Settings LAN Doctor USB adb reverse button must render");
     assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.ok(navCheck.avCards >= 3, `Expected built-in Digital Humans, got ${navCheck.avCards}`);
     assert.equal(navCheck.brandUsesHeadshot, true, "Sidebar brand icon must use crisp close-up headshot");

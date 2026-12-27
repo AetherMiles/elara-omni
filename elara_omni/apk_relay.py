@@ -577,4 +577,54 @@ def launch_firewall_fixer(http_port: int = 8765, udp_port: int = 8769) -> tuple[
         return False, f"启动防火墙放行脚本失败：{exc}"
 
 
+def run_adb_reverse(http_port: int = 8765) -> tuple[bool, str]:
+    """Bind USB-connected Android phone `127.0.0.1:<port>` directly to PC host via adb reverse."""
+    import shutil
+
+    adb = shutil.which("adb")
+    if not adb:
+        return (
+            False,
+            "未检测到 adb 命令。请先安装 Android Platform-Tools，或改用同一 Wi-Fi / 热点扫码直连。",
+        )
+    cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        dev = subprocess.run(  # noqa: S603
+            [adb, "devices"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+            creationflags=cf,
+        )
+        lines = [
+            ln.strip()
+            for ln in (dev.stdout or "").splitlines()[1:]
+            if ln.strip() and "\tdevice" in ln
+        ]
+        if not lines:
+            return (
+                False,
+                "未检测到已授权 USB 调试的手机。请插上数据线并在手机弹窗中点击「允许 USB 调试」。",
+            )
+        rev = subprocess.run(  # noqa: S603
+            [adb, "reverse", f"tcp:{int(http_port)}", f"tcp:{int(http_port)}"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+            creationflags=cf,
+        )
+        if rev.returncode != 0:
+            err = (rev.stderr or rev.stdout or "").strip()[:160]
+            return False, f"adb reverse 失败：{err}"
+        return (
+            True,
+            f"✓ USB 零延迟直连已打通！在手机端填 http://127.0.0.1:{int(http_port)} "
+            "即可绕过所有 Wi-Fi / 热点防火墙稳定连接电脑。",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return False, f"执行 adb reverse 异常：{exc}"
+
+
 APK_RELAY = ApkRelay()

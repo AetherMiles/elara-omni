@@ -18,6 +18,7 @@ import os
 import random
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -32,6 +33,7 @@ from elara_omni.live2d_forge import (
     export_rig2d_zip,
     forge_rig2d_from_image,
     import_multilayer_archive,
+    import_seethrough_layers_json,
     make_headshot_icon,
     replace_rig2d_layer,
     update_rig2d_config,
@@ -46,6 +48,8 @@ from elara_omni.live2d_spec import (
 AVATARS_DIR = DATA_DIR / "avatars"
 ACTIVE_FILE = DATA_DIR / "active_avatar.json"
 WEB_ICON = Path(__file__).resolve().parent / "web" / "elara-icon.png"
+_DECOMPOSE_LOCK = threading.Lock()
+_DECOMPOSE_JOBS: dict[str, dict[str, Any]] = {}
 DEFAULT_LIVE2D_MODEL_URL = "/vendor/live2d/hiyori/Hiyori.model3.json"
 _LIVE2D_ALLOWED_EXTS = {
     ".json",
@@ -588,6 +592,282 @@ class AvatarHub:
 
     def build_live2d_template_zip(self) -> bytes:
         return build_standard_template_zip()
+
+    def get_decompose_job(self, avatar_id: str) -> dict[str, Any]:
+        safe_id = self._safe_avatar_id(avatar_id)
+        with _DECOMPOSE_LOCK:
+            job = dict(_DECOMPOSE_JOBS.get(safe_id) or {})
+        if not job:
+            return {"status": "idle", "progress": 0, "message": "未运行拆层任务"}
+        return job
+
+    def start_seethrough_decompose(
+        self,
+        avatar_id: str,
+        *,
+        comfyui_url: str = "http://127.0.0.1:8188",
+        resolution: int = 1280,
+        steps: int = 28,
+    ) -> tuple[int, dict[str, Any]]:
+        """Run end-to-end local ComfyUI-See-through 24-layer AI decomposition asynchronously."""
+        safe_id = self._safe_avatar_id(avatar_id)
+        pipe = inspect_workstation_pipeline(comfyui_url=comfyui_url)
+        if not pipe.get("has_seethrough_node"):
+            return (
+                503,
+                {
+                    "ok": False,
+                    "needs_setup": True,
+                    "error": (
+                        "本机尚未安装 ComfyUI-See-through 插件。"
+                        "请先安装插件，或先用外部 AI 拆好 .zip / .psd 导入。"
+                    ),
+                    "pipeline": pipe,
+                },
+            )
+        if not pipe.get("has_seethrough_weights"):
+            return (
+                503,
+                {
+                    "ok": False,
+                    "needs_setup": True,
+                    "error": (
+                        "ComfyUI-See-through 插件已安装，但模型权重尚未就绪"
+                        "（需在 E:\\AI_Models\\ComfyUI\\SeeThrough 下就绪 "
+                        "seethroughv0.0.2_layerdiff3d 与 seethroughv0.0.1_marigold）。"
+                    ),
+                    "pipeline": pipe,
+                },
+            )
+        if not pipe.get("comfyui_online"):
+            return (
+                503,
+                {
+                    "ok": False,
+                    "needs_setup": False,
+                    "error": (
+                        "本机 ComfyUI（127.0.0.1:8188）未启动或未响应，"
+                        "请启动 ComfyUI 窗口后点击一键拆层。"
+                    ),
+                    "pipeline": pipe,
+                },
+            )
+        if not pipe.get("seethrough_node_loaded"):
+            return (
+                503,
+                {
+                    "ok": False,
+                    "needs_setup": False,
+                    "error": (
+                        "ComfyUI-See-through 插件与权重均已就绪！请重启一次 ComfyUI 窗口"
+                        "以加载新安装的 SeeThrough 节点，随后即可一键自动拆 24 层。"
+                    ),
+                    "pipeline": pipe,
+                },
+            )
+
+        with _DECOMPOSE_LOCK:
+            cur = _DECOMPOSE_JOBS.get(safe_id)
+            if cur and cur.get("status") == "running":
+                return 200, {"ok": True, "job": dict(cur), "pipeline": pipe}
+            job_rec: dict[str, Any] = {
+                "job_id": uuid.uuid4().hex[:10],
+                "avatar_id": safe_id,
+                "status": "running",
+                "progress": 8,
+                "message": "正在上传立绘至本机 ComfyUI-See-through…",
+                "started_at": _now_iso(),
+                "error": "",
+            }
+            _DECOMPOSE_JOBS[safe_id] = job_rec
+
+        raw_portrait, _ = self.read_portrait(safe_id)
+        if not raw_portrait:
+            with _DECOMPOSE_LOCK:
+                _DECOMPOSE_JOBS[safe_id].update(
+                    status="error", progress=0, error="该数字人缺少可用立绘图片。"
+                )
+            return 400, {"ok": False, "error": "该数字人缺少可用立绘图片。"}
+
+        comfy_app_dir = Path(str(pipe.get("comfyui_app_dir") or r"D:\AI_Studio\ComfyUI\ComfyUI"))
+        comfy_out_dir = comfy_app_dir / "output"
+        models_found = list(pipe.get("seethrough_models_found") or [])
+        ld_model = next(
+            (m for m in models_found if "layerdiff" in m.lower()),
+            "layerdifforg/seethroughv0.0.2_layerdiff3d",
+        )
+        dm_model = next(
+            (m for m in models_found if "marigold" in m.lower()),
+            "layerdifforg/seethroughv0.0.1_marigold",
+        )
+
+        def _set_job(**patch: Any) -> None:
+            with _DECOMPOSE_LOCK:
+                if safe_id in _DECOMPOSE_JOBS:
+                    _DECOMPOSE_JOBS[safe_id].update(patch)
+
+        def _worker() -> None:
+            try:
+                from PIL import Image
+
+                im_buf = io.BytesIO()
+                Image.open(io.BytesIO(raw_portrait)).convert("RGBA").save(im_buf, format="PNG")
+                png_bytes = im_buf.getvalue()
+
+                base = comfyui_url.rstrip("/")
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                boundary = f"----ElaraSeeThrough{uuid.uuid4().hex[:10]}"
+                fname = f"st_in_{safe_id}_{int(time.time())}.png"
+                body = (
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="image"; filename="{fname}"\r\n'
+                    f"Content-Type: image/png\r\n\r\n"
+                ).encode() + png_bytes + f"\r\n--{boundary}--\r\n".encode()
+                up_req = urllib.request.Request(
+                    f"{base}/upload/image",
+                    data=body,
+                    headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                )
+                up_res = json.loads(opener.open(up_req, timeout=25).read().decode("utf-8"))
+                uploaded_name = str(up_res.get("name") or fname)
+
+                prefix = f"elara_st_{safe_id}_{uuid.uuid4().hex[:6]}"
+                seed = random.SystemRandom().randint(1000, 99999999)
+                res_clamped = max(768, min(1536, int(resolution)))
+                steps_clamped = max(16, min(40, int(steps)))
+                graph = {
+                    "load_img": {"class_type": "LoadImage", "inputs": {"image": uploaded_name}},
+                    "load_ld": {
+                        "class_type": "SeeThrough_LoadLayerDiffModel",
+                        "inputs": {
+                            "model": ld_model,
+                            "vae_ckpt": "",
+                            "unet_ckpt": "",
+                            "quant_mode": "none",
+                            "cache_tag_embeds": True,
+                            "group_offload": True,
+                            "auto_download": False,
+                        },
+                    },
+                    "load_dm": {
+                        "class_type": "SeeThrough_LoadDepthModel",
+                        "inputs": {
+                            "model": dm_model,
+                            "quant_mode": "none",
+                            "cache_tag_embeds": True,
+                            "group_offload": True,
+                            "auto_download": False,
+                        },
+                    },
+                    "gen_layers": {
+                        "class_type": "SeeThrough_GenerateLayers",
+                        "inputs": {
+                            "image": ["load_img", 0],
+                            "layerdiff_model": ["load_ld", 0],
+                            "seed": seed,
+                            "resolution": res_clamped,
+                            "num_inference_steps": steps_clamped,
+                        },
+                    },
+                    "gen_depth": {
+                        "class_type": "SeeThrough_GenerateDepth",
+                        "inputs": {
+                            "layers": ["gen_layers", 0],
+                            "depth_model": ["load_dm", 0],
+                            "seed": seed,
+                            "resolution_depth": 768,
+                        },
+                    },
+                    "post": {
+                        "class_type": "SeeThrough_PostProcess",
+                        "inputs": {
+                            "layers_depth": ["gen_depth", 0],
+                            "tblr_split": True,
+                            "use_lama": False,
+                        },
+                    },
+                    "save": {
+                        "class_type": "SeeThrough_SavePSD",
+                        "inputs": {
+                            "parts": ["post", 0],
+                            "filename_prefix": prefix,
+                        },
+                    },
+                }
+                _set_job(
+                    progress=24,
+                    message="已提交 See-Through 24 层补全任务到 RTX 显卡（约需 60–150 秒）…",
+                )
+                p_req = urllib.request.Request(
+                    f"{base}/prompt",
+                    data=json.dumps({"prompt": graph}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                pid = str(
+                    json.loads(opener.open(p_req, timeout=25).read().decode("utf-8"))["prompt_id"]
+                )
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < 480.0:
+                    elapsed = time.monotonic() - t0
+                    pct = min(84, 24 + int(elapsed * 0.42))
+                    _set_job(
+                        progress=pct,
+                        message=(
+                            f"RTX 显卡正在生成 24 层透明补全与深度排序… 已耗时 {int(elapsed)}s"
+                        ),
+                    )
+                    hist = json.loads(
+                        opener.open(f"{base}/history/{pid}", timeout=20).read().decode("utf-8")
+                    )
+                    if pid in hist:
+                        st_obj = hist[pid].get("status") or {}
+                        if st_obj.get("status_str") == "error":
+                            msgs = st_obj.get("messages") or []
+                            raise RuntimeError(f"ComfyUI See-Through 执行报错：{str(msgs)[:240]}")
+                        break
+                    time.sleep(2.0)
+                else:
+                    raise TimeoutError(
+                        "See-Through 拆层超时（超过 8 分钟），请查看 ComfyUI 控制台。"
+                    )
+
+                _set_job(progress=90, message="正在对齐 13 标准槽位、去透明毛边并自动绑骨…")
+                info_matches = sorted(
+                    comfy_out_dir.glob(f"{prefix}_*_layers.json"),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                if not info_matches:
+                    raise FileNotFoundError(
+                        f"未在 {comfy_out_dir} 中找到 {prefix}_*_layers.json 输出清单。"
+                    )
+                rig = import_seethrough_layers_json(self._rig2d_dir(safe_id), info_matches[0])
+                qa = rig.get("qa_report") or {}
+                _set_job(
+                    status="done",
+                    progress=100,
+                    message=(
+                        f"✨ 已自动拆出 {rig.get('raw_seethrough_layers', 0)} 个原始部件，"
+                        f"映射 {rig.get('uploaded_layers_count', 0)}/13 标准层"
+                        f"（质检 {qa.get('grade', 'A')} 级）！"
+                    ),
+                    rig=rig,
+                    qa_report=qa,
+                    finished_at=_now_iso(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                _set_job(
+                    status="error",
+                    progress=0,
+                    error=str(exc),
+                    message=f"自动拆层失败：{exc}",
+                    finished_at=_now_iso(),
+                )
+
+        threading.Thread(
+            target=_worker, name=f"seethrough-{safe_id}", daemon=True
+        ).start()
+        return 202, {"ok": True, "job": self.get_decompose_job(safe_id), "pipeline": pipe}
 
     def export_rig2d(self, avatar_id: str) -> bytes:
         return export_rig2d_zip(self._rig2d_dir(avatar_id))

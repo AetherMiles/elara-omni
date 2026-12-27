@@ -908,6 +908,99 @@ def import_multilayer_archive(
     return import_multilayer_zip(rig_dir, raw_bytes)
 
 
+def import_seethrough_layers_json(rig_dir: Path, info_json_path: Path) -> dict[str, Any]:
+    """Import ComfyUI-See-through `*_layers.json` + cropped layer PNGs into 13-slot Live2D.
+
+    Places each layer onto the shared `(width, height)` canvas at `(left, top)`, trims the
+    padded square back to the unified tight portrait bounding box (+6% clean margin) so every
+    slot stays 1:1 pixel-aligned with zero empty sidebars, then runs alpha decontamination,
+    13-slot canonical mapping, S-grade QA audit, and WebGL2 v3 FK rigging.
+    """
+    if not info_json_path.is_file():
+        raise ValueError(f"未找到 See-Through 输出清单：{info_json_path.name}")
+    meta = json.loads(info_json_path.read_text(encoding="utf-8"))
+    canvas_w = int(meta.get("width") or 1280)
+    canvas_h = int(meta.get("height") or 1280)
+    raw_layers = list(meta.get("layers") or [])
+    if not raw_layers:
+        raise ValueError("See-Through 输出图层列表为空。")
+
+    out_dir = info_json_path.parent
+    placed: list[tuple[str, Image.Image]] = []
+    # Keep See-Through back-to-front depth order (largest depth_median first)
+    raw_layers.sort(key=lambda x: float(x.get("depth_median", 1.0)), reverse=True)
+    union_alpha = np.zeros((canvas_h, canvas_w), dtype=bool)
+
+    for entry in raw_layers:
+        tag = str(entry.get("name") or "").strip()
+        fname = str(entry.get("filename") or "").strip()
+        if not tag or not fname:
+            continue
+        fp = (out_dir / fname).resolve()
+        if not fp.is_file():
+            continue
+        with Image.open(fp) as patch:
+            patch_rgba = patch.convert("RGBA")
+        full = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        left = int(entry.get("left") or 0)
+        top = int(entry.get("top") or 0)
+        src_x0 = max(0, -left)
+        src_y0 = max(0, -top)
+        dst_x0 = max(0, left)
+        dst_y0 = max(0, top)
+        cw = min(patch_rgba.width - src_x0, canvas_w - dst_x0)
+        ch = min(patch_rgba.height - src_y0, canvas_h - dst_y0)
+        if cw <= 0 or ch <= 0:
+            continue
+        cropped_patch = patch_rgba.crop((src_x0, src_y0, src_x0 + cw, src_y0 + ch))
+        full.alpha_composite(cropped_patch, dest=(dst_x0, dst_y0))
+        arr_a = np.asarray(full, dtype=np.uint8)[:, :, 3] > 16
+        union_alpha |= arr_a
+        placed.append((tag, full))
+
+    if not placed:
+        raise ValueError("未能从 See-Through 输出目录读取任何有效图层 PNG。")
+
+    # Trim See-Through's square center-padding uniformly across ALL layers to restore crisp framing
+    ys, xs = np.where(union_alpha)
+    crop_box = (0, 0, canvas_w, canvas_h)
+    if len(xs) >= 128:
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        pad_x = max(16, int((x1 - x0) * 0.08))
+        pad_y = max(16, int((y1 - y0) * 0.05))
+        crop_box = (
+            max(0, x0 - pad_x),
+            max(0, y0 - pad_y),
+            min(canvas_w, x1 + pad_x),
+            min(canvas_h, y1 + pad_y),
+        )
+    final_size = (crop_box[2] - crop_box[0], crop_box[3] - crop_box[1])
+
+    matched_lists: dict[str, list[Image.Image]] = {}
+    original_sizes: dict[str, tuple[int, int]] = {}
+    unmatched: list[str] = []
+    for tag, full in placed:
+        trimmed = full.crop(crop_box) if crop_box != (0, 0, canvas_w, canvas_h) else full
+        slot_id = match_slot_from_filename(tag)
+        if slot_id:
+            matched_lists.setdefault(slot_id, []).append(trimmed)
+            original_sizes[tag] = final_size
+        else:
+            unmatched.append(tag)
+
+    if not matched_lists:
+        raise ValueError("See-Through 图层未能映射到标准 13 槽位。")
+
+    rig = _commit_matched_layer_images(
+        rig_dir, matched_lists, original_sizes=original_sizes, unmatched_names=unmatched
+    )
+    rig["source_pipeline"] = "comfyui_see_through"
+    rig["raw_seethrough_layers"] = len(placed)
+    _write_rig_json(rig_dir, rig)
+    return rig
+
+
 def update_rig2d_config(
     rig_dir: Path,
     *,
