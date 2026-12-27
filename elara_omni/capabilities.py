@@ -585,8 +585,11 @@ def recommend_members(
         elif bench_samples >= 1:
             confidence, confidence_label = "medium", f"中置信 (实测 n={bench_samples})"
             basis_type = "benchmark"
-        elif exec_total >= 5:
-            confidence, confidence_label = "medium", f"仅历史统计 (n={exec_total})"
+        elif exec_total >= 10:
+            confidence, confidence_label = "medium", f"高样本历史 (n={exec_total})"
+            basis_type = "history_only"
+        elif exec_total >= 3:
+            confidence, confidence_label = "medium", f"中样本历史 (n={exec_total})"
             basis_type = "history_only"
         elif exec_total >= 1:
             confidence, confidence_label = "low", f"低样本 (n={exec_total} · 仅供参考)"
@@ -595,15 +598,14 @@ def recommend_members(
             confidence, confidence_label = "none", "待实测"
             basis_type = "default"
 
-        # Composite score (0..100): benchmarks dominate when measured; shrink low-sample history
+        # Composite score (0..100): benchmarks dominate; prior m=6 stops n=1 beating n=40
         if bench_score is not None:
             comp = bench_score * 0.72
             comp += (exec_rate if exec_rate is not None else 75.0) * 0.18
             speed_bonus = max(0.0, 10.0 - ((avg_ms or 10000) / 15000.0) * 10.0)
             comp += speed_bonus
         elif exec_rate is not None:
-            # Bayesian shrinkage toward 55 so 1/1 never gets overstated as 75+
-            shrunk_rate = (done_n + 2.0 * 0.55) / (exec_total + 2.0) * 100.0
+            shrunk_rate = (done_n + 6.0 * 0.50) / (exec_total + 6.0) * 100.0
             comp = 35.0 + shrunk_rate * 0.35
         else:
             comp = 52.0 if a.get("builtin") else 46.0
@@ -652,7 +654,17 @@ def recommend_members(
             }
         )
 
-    ranked.sort(key=lambda r: (not r["busy"], r["rank_score"], r["builtin"]), reverse=True)
+    conf_rank = {"high": 3, "medium": 2, "low": 1, "none": 0}
+    ranked.sort(
+        key=lambda r: (
+            not r["busy"],
+            conf_rank.get(str(r.get("confidence")), 0) >= 2,
+            r["rank_score"],
+            r["sample_count"],
+            r["builtin"],
+        ),
+        reverse=True,
+    )
     pick_limit = 1 if mode == "single" else min(3 if mode == "command" else 2, len(ranked))
     picked = 0
     for item in ranked:

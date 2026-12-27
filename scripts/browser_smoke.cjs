@@ -193,6 +193,15 @@ async function main() {
       document.getElementById("btn-open-hive-sheet").click();
       await new Promise(r => setTimeout(r, 450));
       const sheetOpen = !document.getElementById("hive-sheet").classList.contains("hidden");
+      const emptyGoalDisabled = Boolean(document.getElementById("btn-run-hive")?.disabled);
+      const goalHintText = document.getElementById("hv-goal-hint")?.textContent || "";
+      const goalEl = document.getElementById("hive-goal");
+      goalEl.value = "对比两套方案并输出报告";
+      goalEl.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(r => setTimeout(r, 80));
+      const filledGoalEnabled = !document.getElementById("btn-run-hive")?.disabled;
+      goalEl.value = "";
+      goalEl.dispatchEvent(new Event("input", { bubbles: true }));
       const hasBrowse = !!document.getElementById("btn-hv-browse");
       const hasCleanup = !!document.getElementById("hv-cleanup");
       const hasPreflight = (document.getElementById("hv-preflight-card")?.textContent || "").includes("启动前预检摘要");
@@ -200,10 +209,13 @@ async function main() {
       const presets = document.querySelectorAll("#hv-source-presets .hv-preset-chip").length;
       document.getElementById("btn-hive-sheet-close")?.click();
       const sheetClosed = document.getElementById("hive-sheet").classList.contains("hidden");
-      return { sheetOpen, sheetClosed, hasBrowse, hasCleanup, hasPreflight, hasStickyCancel, presets };
+      return { sheetOpen, sheetClosed, emptyGoalDisabled, filledGoalEnabled, goalHintText, hasBrowse, hasCleanup, hasPreflight, hasStickyCancel, presets };
     })()`);
     console.log("[2/5] Hive Sheet:", JSON.stringify(hiveCheck));
     assert.equal(hiveCheck.sheetOpen, true);
+    assert.equal(hiveCheck.emptyGoalDisabled, true, "Hive submit button must be disabled when goal is empty");
+    assert.equal(hiveCheck.filledGoalEnabled, true, "Hive submit button must enable once goal is filled");
+    assert.ok(hiveCheck.goalHintText.includes("必填"), `Missing required goal hint: ${hiveCheck.goalHintText}`);
     assert.equal(hiveCheck.sheetClosed, true, "Hive sheet close button must dismiss sheet");
     assert.equal(hiveCheck.hasPreflight, true, "Hive sheet must show preflight summary before start");
     assert.equal(hiveCheck.hasStickyCancel, true, "Hive sheet must pin Cancel button in sticky footer");
@@ -269,6 +281,10 @@ async function main() {
       document.querySelector('[data-wiz-goal="work"]')?.click();
       await new Promise(r => setTimeout(r, 180));
       const hasBotStep2Create = !!document.getElementById("btn-bot-wiz-create");
+      const hasBotWsBrowse = !!document.getElementById("btn-bot-wiz-browse");
+      const hasBotNameMsg = !!document.getElementById("bot-wiz-name-msg");
+      const hasBotWsMsg = !!document.getElementById("bot-wiz-ws-msg");
+      document.getElementById("btn-bot-wiz-cancel2")?.click();
       // Live POST /api/bots + DELETE cleanup regression test
       const botCreated = await fetch("/api/bots", {
         method: "POST",
@@ -332,7 +348,7 @@ async function main() {
       const hasLanDiag = !!document.getElementById("lan-diag-box");
       const hasAdbBtn = !!document.getElementById("btn-lan-adb-reverse");
       return {
-        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, hasAdbBtn, noDoubleBotSidebar, hasMoreToggle, hasRealJsQr, botCreateOk, hasEngineModelsWrap, hasBotOnboardCta, botWizardOpts, hasBotStep2Create, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, hasAdbBtn, noDoubleBotSidebar, hasMoreToggle, hasRealJsQr, botCreateOk, hasEngineModelsWrap, hasBotOnboardCta, botWizardOpts, hasBotStep2Create, hasBotWsBrowse, hasBotNameMsg, hasBotWsMsg, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -349,6 +365,9 @@ async function main() {
     assert.equal(navCheck.hasBotOnboardCta, true, "Bot onboarding CTA button must render");
     assert.equal(navCheck.botWizardOpts, 4, "Conversational Bot wizard must show 4 quick choices");
     assert.equal(navCheck.hasBotStep2Create, true, "Bot wizard Step 2 creation button must render");
+    assert.equal(navCheck.hasBotWsBrowse, true, "Bot wizard Step 2 must include visual folder picker button");
+    assert.equal(navCheck.hasBotNameMsg, true, "Bot wizard Step 2 must include live duplicate-name check container");
+    assert.equal(navCheck.hasBotWsMsg, true, "Bot wizard Step 2 must include live workspace validity check container");
     assert.equal(navCheck.hasAdbBtn, true, "Settings LAN Doctor USB adb reverse button must render");
     assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.ok(navCheck.avCards >= 3, `Expected built-in Digital Humans, got ${navCheck.avCards}`);
@@ -389,26 +408,61 @@ async function main() {
       const watchRect = document.getElementById("btn-sky-watch")?.getBoundingClientRect();
       const estopRect = document.getElementById("btn-sky-estop")?.getBoundingClientRect();
       const skyAboveFold = Boolean(watchRect && estopRect && watchRect.bottom <= 640 && estopRect.bottom <= 640);
-      // Verify Model Sheet opens & closes via Escape key
+      // Verify Model Sheet opens, has unified 1M context (no 1.05M dup), & closes via Escape key
       document.querySelector('[data-nav="chat"]').click();
       await new Promise(r => setTimeout(r, 200));
+      // Open right inspector at 1024x640 and check stacked permission explanation width >= 200px
+      document.getElementById("btn-inspector-toggle")?.click();
+      await new Promise(r => setTimeout(r, 220));
+      const permExplainRect = document.getElementById("insp-perm-explain")?.getBoundingClientRect();
+      const permExplainWidth = permExplainRect ? Math.round(permExplainRect.width) : 0;
+      const permExplainHasDetail = (document.getElementById("insp-perm-explain")?.textContent || "").includes("读写");
+      document.getElementById("drawer-backdrop")?.click();
+      await new Promise(r => setTimeout(r, 150));
       document.getElementById("btn-model-capsule")?.click();
       await new Promise(r => setTimeout(r, 150));
       const modelOpened = !document.getElementById("model-sheet").classList.contains("hidden");
+      const dsModelsTxt = document.getElementById("sheet-ds-models")?.textContent || "";
+      const no105Dup = !dsModelsTxt.includes("1.05M");
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await new Promise(r => setTimeout(r, 120));
       const modelClosedByEsc = document.getElementById("model-sheet").classList.contains("hidden");
+      // Verify Goal preview sheet opens & closes via Esc without creating orphan goal
+      document.querySelector('[data-nav="companion"]').click();
+      await new Promise(r => setTimeout(r, 220));
+      const compScrollTop = Math.round(document.querySelector("#view-companion .scroll-view")?.scrollTop || 0);
+      document.querySelector('#cmp-tab-bar [data-cmp-tab="goals"]')?.click();
+      await new Promise(r => setTimeout(r, 180));
+      document.querySelector('#cmp-goal-areas [data-new-area="career"]')?.click();
+      await new Promise(r => setTimeout(r, 180));
+      const goalSheetOpened = !document.getElementById("goal-preview-sheet").classList.contains("hidden");
+      const goalHasMilestones = (document.getElementById("gp-milestones")?.value || "").length > 10;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      const goalSheetClosedByEsc = document.getElementById("goal-preview-sheet").classList.contains("hidden");
+      // Verify fresh entry to Agents resets scrollTop to 0
+      document.querySelector('[data-nav="agents"]').click();
+      await new Promise(r => setTimeout(r, 260));
+      const agentsScrollTop = Math.round(document.querySelector("#view-agents .scroll-view")?.scrollTop || 0);
       // Verify Avatars always shows Cubism requirement hint
       document.querySelector('[data-nav="avatars"]').click();
       await new Promise(r => setTimeout(r, 250));
       const hasCubismHint = !!document.querySelector(".av-cubism-hint");
       const overflow1024 = document.documentElement.scrollWidth - window.innerWidth;
-      return { skyAboveFold, modelOpened, modelClosedByEsc, hasCubismHint, overflow1024 };
+      return { skyAboveFold, permExplainWidth, permExplainHasDetail, modelOpened, no105Dup, modelClosedByEsc, goalSheetOpened, goalHasMilestones, goalSheetClosedByEsc, compScrollTop, agentsScrollTop, hasCubismHint, overflow1024 };
     })()`);
     console.log("[4.5/5] Laptop 1024x640 Audit:", JSON.stringify(laptopCheck));
     assert.equal(laptopCheck.skyAboveFold, true, "Skydive watch & E-stop must be visible above 640px fold");
+    assert.ok(laptopCheck.permExplainWidth >= 200, `Right inspector permission block must be full-width (>=200px) at 1024x640, got ${laptopCheck.permExplainWidth}px`);
+    assert.equal(laptopCheck.permExplainHasDetail, true, "Permission explanation must clearly state 读写/命令/联网 boundaries");
     assert.equal(laptopCheck.modelOpened, true, "Model sheet must open");
+    assert.equal(laptopCheck.no105Dup, true, "DeepSeek Flash model row must display unified 1M instead of 1.05M");
     assert.equal(laptopCheck.modelClosedByEsc, true, "Escape key must close Model sheet");
+    assert.equal(laptopCheck.goalSheetOpened, true, "Long-term goal preview sheet must open on clicking an area card");
+    assert.equal(laptopCheck.goalHasMilestones, true, "Goal preview sheet must prefill milestone breakdown before saving");
+    assert.equal(laptopCheck.goalSheetClosedByEsc, true, "Escape key must close Goal preview sheet");
+    assert.equal(laptopCheck.compScrollTop, 0, "Fresh nav into Companion Planner must start at scrollTop=0");
+    assert.equal(laptopCheck.agentsScrollTop, 0, "Fresh nav into Agent Center must start at scrollTop=0");
     assert.equal(laptopCheck.hasCubismHint, true, "Avatars hero must always display Cubism prerequisite & import entry");
     assert.ok(laptopCheck.overflow1024 <= 2, `1024px horizontal overflow: ${laptopCheck.overflow1024}px`);
 

@@ -1,7 +1,7 @@
 // Keep observed execution, multi-suite benchmarks, A/B policy compare and recommendations clear.
-window.createCapabilityLab=function({$,api,esc,toast,openDialog,state}){
+window.createCapabilityLab=function({$,api,esc,toast,openDialog,state,openConversation}){
   const lab=$("agent-lab");
-  let agents=[],data=null,epoch=0,timer,posting=false,suite="files-v1";
+  let agents=[],data=null,epoch=0,timer,posting=false,suite="files-v1",loadedAt="";
   const selected=new Set();
   const names={auto:"自动调整",standard:"标准执行",assisted:"辅助复读"};
   const stratLabels={standard:"标准",assisted:"辅助",cli:"CLI",auto:"自动"};
@@ -86,7 +86,7 @@ window.createCapabilityLab=function({$,api,esc,toast,openDialog,state}){
     const open=new Set([...lab.querySelectorAll("details[data-member][open]")].map(d=>d.dataset.member));
     const available=agents.filter(a=>a.installed&&!a.installing&&!a.running_count);
     const latest=agents.map(a=>measured(a,suite)).filter(Boolean);
-    $("lab-meta").textContent=agents.filter(a=>a.installed).length+" 位已安装 · "+latest.length+" 位有「"+curSuite.name+"」实测";
+    $("lab-meta").textContent=agents.filter(a=>a.installed).length+" 位已安装 · "+latest.length+" 位有「"+curSuite.name+"」实测"+(loadedAt?" · "+loadedAt+" 同步":"");
     $("lab-stop").hidden=!busy;
     $("lab-stop").disabled=!!job.stopping;
     $("lab-all").disabled=busy||posting||!available.length;
@@ -129,11 +129,19 @@ window.createCapabilityLab=function({$,api,esc,toast,openDialog,state}){
           (x.score==null?(x.hint?esc(x.hint):noResult(x)):x.score+" 分"+(x.status==="incomplete"?" · 执行异常":""))+
           '　'+(x.ms/1000).toFixed(1)+' 秒</b></div>';
       }).join("");
+      const latestConv=(state.boot?.conversations||[]).find(c=>(c.agent_id||"elara")===a.id);
+      const sourceLine=t
+        ? `数据来源：专项基准实测（最近记录 ${t.date.replace("T"," ")}）`
+        : (r.total ? `数据来源：日常/蜂巢历史统计（共 ${r.total} 次，尚未跑专项实测）` : "数据来源：暂无专项实测与历史任务");
+      const convJumpHtml=latestConv && openConversation
+        ? `<div style="margin:4px 0 6px;"><button type="button" class="busy-jump-btn" data-lab-conv="${esc(latestConv.id)}">查看最近执行记录「${esc(String(latestConv.title||"对话").slice(0,20))}」↗</button></div>`
+        : "";
       return '<div class="lab-line"><input type="checkbox" aria-label="选择 '+esc(a.name)+'" data-pick="'+id+'" '+
         (selected.has(a.id)?"checked ":"")+(!a.installed||a.running_count||a.installing||busy||posting?"disabled":"")+'>'+
         '<details data-member="'+id+'" '+(open.has(a.id)?"open":"")+'><summary><div><b>'+esc(a.name)+'</b>'+recBadge+'<small>'+stateText+' · '+basisTag+' · '+rateText+(rec?.reason?" · "+esc(rec.reason):"")+'</small></div>'+
         '<div class="lab-bar" title="当前题集最近一次有效实测"><i style="width:'+(t?t.score:0)+'%"></i></div><span class="lab-score">'+(pending||score)+'</span></summary>'+
-        '<div class="lab-body"><p>普通任务完成 '+(h.chat?.done||0)+' · 蜂巢工位完成 '+(h.hive?.done||0)+' · 失败 '+r.fail+' · 停止或中断 '+r.stopped+'</p>'+
+        '<div class="lab-body"><p><b>'+esc(sourceLine)+'</b>'+(loadedAt?' · '+esc(loadedAt)+' 核对':"")+'</p>'+convJumpHtml+
+        '<p>普通任务完成 '+(h.chat?.done||0)+' · 蜂巢工位完成 '+(h.hive?.done||0)+' · 失败 '+r.fail+' · 停止或中断 '+r.stopped+'</p>'+
         (otherSuites?'<div class="lab-other-suites">其他题型：'+otherSuites+'</div>':"")+
         (hints?'<p>后台错误线索（按关键词归类） · '+hints+'</p>':"")+
         (t?'<p>当前题集（'+esc(curSuite.name)+'）最近可评分结果 · '+score+(t.status==="incomplete"?" · 进程未正常完成":"")+'</p><div class="lab-checks">'+Object.entries(checksMap).map(([key,name])=>'<span class="'+(t.checks[key]?"pass":"miss")+'">'+(t.checks[key]?"✓ ":"× ")+esc(name)+'</span>').join("")+'</div>':"<p>当前题集尚无可评分交付。</p>")+
@@ -157,7 +165,7 @@ window.createCapabilityLab=function({$,api,esc,toast,openDialog,state}){
         if(!active()||seq!==epoch)return;
         if(roster.agents)agents=roster.agents;
       }
-      data=snapshot;render();
+      data=snapshot;loadedAt=new Date().toTimeString().slice(0,8);render();
       if(data.job.running)timer=setTimeout(load,2300);
     }catch{
       if(seq===epoch){note("测评信息暂时不可用，正在重连。");timer=setTimeout(load,8000);}
@@ -172,6 +180,13 @@ window.createCapabilityLab=function({$,api,esc,toast,openDialog,state}){
     }catch{toast("连接中断，请先刷新确认状态");}
     finally{posting=false;load();}
   }
+  lab.addEventListener("click",e=>{
+    const jb=e.target.closest("[data-lab-conv]");
+    if(jb && openConversation){
+      e.preventDefault();
+      openConversation(jb.dataset.labConv);
+    }
+  });
   lab.onchange=e=>{
     if(e.target.id==="lab-suite"){
       suite=e.target.value||"files-v1";

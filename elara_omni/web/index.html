@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.31.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.32.0" />
   <link rel="stylesheet" href="/voice.css?v=31" />
   <link rel="stylesheet" href="/call.css?v=34" />
   <link rel="stylesheet" href="/planner.css?v=31" />
@@ -190,7 +190,7 @@
           </div>
           <div class="st-metrics">
             <button id="st-team"><span>就绪成员</span><b id="st-count">—</b><small id="st-agents"></small></button>
-            <button id="st-work"><span>蜂巢运行中</span><b id="st-live">—</b><small>进入可视化总部 ↗</small></button>
+            <button id="st-work"><span>蜂巢运行中</span><b id="st-live">—</b><small id="st-live-sub">进入可视化总部 ↗</small></button>
             <button id="st-billing"><span>模型路由</span><b id="st-model">—</b><small id="st-model-id"></small></button>
             <button id="st-approval"><span>待我审批</span><b id="st-approvals">—</b><small id="st-approvals-sub">查看请求 ↗</small></button>
           </div>
@@ -1786,7 +1786,7 @@
           </div>
           <div class="ctx-head">
             <b>上下文</b>
-            <span id="tele-ctx-nums" class="ctx-nums">0% · 0 / 1.05M</span>
+            <span id="tele-ctx-nums" class="ctx-nums">0% · 0 / 1M</span>
           </div>
           <div class="ctx-track"><div id="tele-ctx-fill" class="ctx-fill" style="width:2%;"></div></div>
           <div id="tele-ctx-foot" class="ctx-foot">已用 0 tokens · 命中 0%</div>
@@ -1809,16 +1809,17 @@
             <div class="row-body"><div class="row-title" style="font-size:14px;">最大执行步数</div></div>
             <div class="row-tail"><span id="insp-steps-val">24 步</span><span class="chev">›</span></div>
           </div>
-          <div class="group-row no-ico">
-            <div class="row-body">
-              <div class="row-title" style="font-size:14px;">权限</div>
-              <div class="row-sub" style="font-size:11.5px;">控制文件写入前是否弹窗确认</div>
+          <div class="group-row no-ico is-stacked">
+            <div class="stacked-head">
+              <div class="row-title" style="font-size:14px;">权限与生效范围</div>
+              <span id="insp-perm-scope-tag" class="tag-pill active" style="font-size:11px;">本会话生效</span>
             </div>
             <select id="insp-perm-sel" class="clean-select" style="font-size:13px;">
-              <option value="confirm_writes" data-sub="工作区内修改：读自动，写文件/高危命令前弹窗确认">工作区内修改（写前确认）</option>
+              <option value="confirm_writes" data-sub="读自动，修改/写文件/高危命令前弹窗确认">工作区内修改（写前确认）</option>
               <option value="auto_safe" data-sub="工作区内安全读写自动执行，系统高危仍拦截">安全自动（免逐次确认）</option>
               <option value="read_only" data-sub="仅只读不修改任何文件">仅只读（禁止写入）</option>
             </select>
+            <div id="insp-perm-explain" class="insp-perm-explain"></div>
           </div>
           <div class="group-row no-ico">
             <div class="row-body"><div class="row-title" style="font-size:14px;">计划模式</div></div>
@@ -1961,7 +1962,8 @@
         <button id="btn-hive-sheet-close" type="button" class="sheet-close-x" title="关闭 (Esc)" aria-label="关闭">✕</button>
       </div>
       <div class="sheet-scroll-body">
-        <textarea id="hive-goal" maxlength="12000" class="clean-input" rows="3" placeholder="想做成什么？"></textarea>
+        <textarea id="hive-goal" maxlength="12000" class="clean-input" rows="3" placeholder="必填：想做成什么？（例如：对比两套方案并输出测试报告）"></textarea>
+        <div id="hv-goal-hint" class="hv-goal-hint">必填 · 请输入协作目标（至少 2 个字）</div>
         <details id="hv-lessons"><summary>技能与经验 · <span id="cr-chosen"></span></summary>
           <input type="search" id="cr-query" class="clean-input" placeholder="筛选方法、版本或经验">
           <div id="cr-options"></div></details>
@@ -2355,6 +2357,45 @@
   <!-- ── Fullscreen 3-Column LangCore-Style Live2D Rigging & Multi-Layer Studio ── -->
   <div id="rig-studio-modal" class="rig-modal-backdrop hidden" role="dialog" aria-label="Live2D 拆层与 FK 绑骨工坊"></div>
 
+  <!-- ── Long-Term Goal Preview & Structured Breakdown Sheet (v0.32.0) ── -->
+  <div id="goal-preview-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel has-sticky" style="max-width:480px;">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title">
+        <span id="gp-sheet-title">预览并确认长期目标</span>
+        <button id="btn-gp-close" type="button" class="sheet-close-x" title="关闭 (Esc)" aria-label="关闭">✕</button>
+      </div>
+      <div class="sheet-scroll-body">
+        <div class="goal-preview-field">
+          <label>目标名称（必填）</label>
+          <input id="gp-title" class="clean-input" maxlength="80" placeholder="例如：30 天内完成 ELARA 作品集发布" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="goal-preview-field">
+            <label>所属领域</label>
+            <input id="gp-area-lbl" class="clean-input" readonly />
+          </div>
+          <div class="goal-preview-field">
+            <label>目标截止期限</label>
+            <input id="gp-deadline" type="date" class="clean-input" />
+          </div>
+        </div>
+        <div class="goal-preview-field">
+          <label>阶段拆解预览（每行 1 步，保存前可自由调整）</label>
+          <textarea id="gp-milestones" class="clean-input" rows="4" placeholder="1. 明确范围与基线&#10;2. 完成核心交付&#10;3. 验收与复盘"></textarea>
+        </div>
+        <div class="goal-preview-field">
+          <label>量化衡量标准（如何判定达成）</label>
+          <input id="gp-metric" class="clean-input" maxlength="120" placeholder="例如：核心功能全部实测通过并输出复盘文档" />
+        </div>
+      </div>
+      <div class="sheet-sticky-foot">
+        <button type="button" id="btn-gp-cancel" class="act-pill neutral" style="height:38px;padding:0 16px;">取消</button>
+        <button type="button" id="btn-gp-save" class="act-pill primary" style="flex:1;height:38px;">✓ 确认保存目标</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ── Quick Digital Human Picker Sheet (Usable inside Chat & Live Call) ── -->
   <div id="avatar-picker-sheet" class="sheet-backdrop hidden">
     <div class="sheet-panel" style="max-width:440px;">
@@ -2371,21 +2412,21 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js?v=1.4.0"></script>
-  <script src="/mobile_local_backend.js?v=36"></script>
+  <script src="/mobile_local_backend.js?v=37"></script>
   <script src="/ui_popovers.js?v=31"></script>
   <script src="/stage3d.js?v=31"></script>
   <script src="/stage_live2d.js?v=31"></script>
   <script src="/stage_rig2d.js?v=33"></script>
   <script src="/call_stage.js?v=32"></script>
   <script src="/avatars_ui.js?v=36"></script>
-  <script src="/bots_ui.js?v=36"></script>
-  <script src="/command.js?v=36"></script>
-  <script src="/hive.js?v=18"></script>
-  <script src="/lab.js?v=18"></script>
-  <script src="/planner.js?v=36"></script>
+  <script src="/bots_ui.js?v=37"></script>
+  <script src="/command.js?v=37"></script>
+  <script src="/hive.js?v=20"></script>
+  <script src="/lab.js?v=20"></script>
+  <script src="/planner.js?v=37"></script>
   <script src="/skydive.js?v=36"></script>
   <script src="/features.js?v=36"></script>
   <script src="/evolve.js?v=36"></script>
-  <script src="/app.js?v=36"></script>
+  <script src="/app.js?v=37"></script>
 </body>
 </html>

@@ -922,7 +922,9 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
                 <div class="row-title"><span class="ico-badge ${ar.cls}" style="width:28px;height:28px;border-radius:9px;"><svg class="pln-ico" viewBox="0 0 24 24">${ar.svg}</svg></span>${esc(g.title)}</div>
                 <span class="tag-pill active">${g.progress}%</span>
               </div>
-              <div class="ctx-track" style="margin-bottom:10px;"><div class="ctx-fill" style="width:${Math.max(4, Math.min(100, g.progress))}%;"></div></div>
+              <div class="ctx-track" style="margin-bottom:8px;"><div class="ctx-fill" style="width:${Math.max(4, Math.min(100, g.progress))}%;"></div></div>
+              ${(g.rawMeta?.deadline || g.rawMeta?.metric) ? `<div class="row-sub" style="margin-bottom:6px;line-height:1.5;">${g.rawMeta.deadline ? `截止：<b>${esc(g.rawMeta.deadline)}</b>` : ""}${g.rawMeta.deadline && g.rawMeta.metric ? " · " : ""}${g.rawMeta.metric ? `衡量：${esc(g.rawMeta.metric)}` : ""}</div>` : ""}
+              ${Array.isArray(g.rawMeta?.milestones) && g.rawMeta.milestones.length ? `<div class="row-sub" style="margin-bottom:8px;line-height:1.55;">拆解：${g.rawMeta.milestones.slice(0, 4).map((m, mi) => `${mi + 1}. ${esc(m)}`).join(" ／ ")}</div>` : ""}
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="act-pill soft" style="height:28px;font-size:12px;" data-goal-step="${esc(g.id)}">＋ 推进 20%</button>
                 <button type="button" class="act-pill primary" style="height:28px;font-size:12px;" data-goal-break="${esc(g.id)}">AI 拆解今日行动</button>
@@ -960,6 +962,95 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
       };
     });
 
+    const GOAL_TEMPLATES = {
+      health: {
+        milestones: ["确定每周运动/作息固定时段", "连续打卡 14 天并记录精力变化", "复盘调整强度形成稳定习惯"],
+        metric: "每周达标 ≥ 4 天且平均睡眠 ≥ 7 小时",
+      },
+      career: {
+        milestones: ["梳理目标交付清单与核心难点", "每周完成 1 个可验证里程碑并提交测试", "形成完整文档与作品集复盘"],
+        metric: "核心交付全部通过验证并归档复盘",
+      },
+      focus: {
+        milestones: ["每天早晨排定 3 件最重要时间块", "使用番茄专注完成核心深度工作", "每日晚间 5 分钟收尾复盘"],
+        metric: "连续 21 天完成每日收尾与专注记录",
+      },
+      creative: {
+        milestones: ["完成选题大纲与素材收集", "产出初稿/原型并做一轮打磨", "正式发布作品并沉淀可复用模板"],
+        metric: "完成至少 1 份可公开展示的完整作品",
+      },
+      finance: {
+        milestones: ["盘点月度收支与固定账单", "设定分类预算与强制储蓄比例", "月末核对偏差并优化支出项"],
+        metric: "月度预算偏差 ≤ 10% 且按计划储蓄",
+      },
+      social: {
+        milestones: ["列出重要纪念日与常联系名单", "每月主动安排 2 次高质量交流", "记录重要约定避免遗忘"],
+        metric: "关键节点 100% 提前提醒并完成互动",
+      },
+    };
+    let pendingGoalArea = GOAL_AREAS[2];
+    const closeGoalSheet = () => $("goal-preview-sheet")?.classList.add("hidden");
+    const openGoalPreviewSheet = (ar) => {
+      pendingGoalArea = ar || GOAL_AREAS[2];
+      const tpl = GOAL_TEMPLATES[pendingGoalArea.id] || GOAL_TEMPLATES.focus;
+      const d30 = new Date(Date.now() + 30 * 86400000);
+      if ($("gp-sheet-title")) $("gp-sheet-title").textContent = `新建「${pendingGoalArea.name}」目标 · 保存前预览`;
+      if ($("gp-area-lbl")) $("gp-area-lbl").value = pendingGoalArea.name;
+      if ($("gp-title")) {
+        $("gp-title").value = "";
+        $("gp-title").placeholder = `例如：${pendingGoalArea.hint}`;
+      }
+      if ($("gp-deadline")) $("gp-deadline").value = fmtYmd(d30);
+      if ($("gp-milestones")) $("gp-milestones").value = tpl.milestones.map((m, i) => `${i + 1}. ${m}`).join("\n");
+      if ($("gp-metric")) $("gp-metric").value = tpl.metric;
+      $("goal-preview-sheet")?.classList.remove("hidden");
+      setTimeout(() => $("gp-title")?.focus(), 40);
+    };
+    if ($("btn-gp-close") && !$("btn-gp-close").dataset.bound) {
+      $("btn-gp-close").dataset.bound = "1";
+      $("btn-gp-close").onclick = closeGoalSheet;
+      if ($("btn-gp-cancel")) $("btn-gp-cancel").onclick = closeGoalSheet;
+      $("goal-preview-sheet")?.addEventListener("click", (ev) => {
+        if (ev.target === $("goal-preview-sheet")) closeGoalSheet();
+      });
+      if ($("btn-gp-save")) {
+        $("btn-gp-save").onclick = async () => {
+          const title = ($("gp-title")?.value || "").trim();
+          if (!title) {
+            toast("请先填写目标名称", "err");
+            $("gp-title")?.focus();
+            return;
+          }
+          const deadline = ($("gp-deadline")?.value || "").trim();
+          const metric = ($("gp-metric")?.value || "").trim();
+          const milestones = String($("gp-milestones")?.value || "")
+            .split(/\r?\n/)
+            .map((l) => l.replace(/^\s*\d+[.、)\s]+/, "").trim())
+            .filter(Boolean)
+            .slice(0, 8);
+          const r = await api("/api/plans", {
+            method: "POST",
+            body: JSON.stringify({
+              title,
+              notes: JSON.stringify({
+                kind: "goal",
+                area: pendingGoalArea.id,
+                progress: 0,
+                deadline,
+                milestones,
+                metric,
+              }),
+            }),
+          });
+          state.boot.plans = r.plans || [];
+          closeGoalSheet();
+          window.__elaraPlaySound?.("check");
+          renderAll();
+          toast(`已保存目标「${title}」（含 ${milestones.length} 步拆解）`, "ok");
+        };
+      }
+    }
+
     const tmplBox = $("cmp-goal-areas");
     if (tmplBox && !tmplBox.childElementCount) {
       tmplBox.innerHTML = GOAL_AREAS.map((a) => `
@@ -969,19 +1060,9 @@ window.createCompanionPlanner = function ({ $, api, esc, state, toast, openDialo
           <span class="chev">＋</span>
         </button>`).join("");
       tmplBox.querySelectorAll("[data-new-area]").forEach((b) => {
-        b.onclick = async () => {
+        b.onclick = () => {
           const ar = areaMap[b.dataset.newArea] || GOAL_AREAS[2];
-          const title = await openDialog({
-            title: `新建「${ar.name}」目标`,
-            body: "写下你想达成的一件具体事，伴侣会陪你拆解并持续追踪：",
-            input: true, placeholder: `例如：${ar.hint}`, confirmText: "创建目标",
-          });
-          if (!title) return;
-          const r = await api("/api/plans", { method: "POST", body: JSON.stringify({ title, notes: JSON.stringify({ kind: "goal", area: ar.id, progress: 0 }) }) });
-          state.boot.plans = r.plans || [];
-          window.__elaraPlaySound?.("check");
-          renderAll();
-          toast(`已开启目标「${title}」`, "ok");
+          openGoalPreviewSheet(ar);
         };
       });
     }

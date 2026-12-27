@@ -235,7 +235,15 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
     stats();
     try{
       const [d,r]=await Promise.all([api("/api/hive/dashboard"),api("/api/hive/recipes")]);
-      $("st-live").textContent=d.recent.filter(m=>m.status==="running").length;
+      const hiveCnt=Number(d.running_hive_count??(d.recent||[]).filter(m=>m.status==="running").length);
+      const singleCnt=Array.isArray(d.active_runs)?d.active_runs.filter(x=>!x.is_hive).length:0;
+      const syncAt=d.checked_at||new Date().toTimeString().slice(0,8);
+      $("st-live").textContent=String(hiveCnt);
+      if($("st-live-sub")){
+        $("st-live-sub").textContent=singleCnt
+          ? `蜂巢 ${hiveCnt} · 另 ${singleCnt} 单会话（${syncAt}）↗`
+          : `蜂巢口径 · ${syncAt} 同步 ↗`;
+      }
       const skillTotal=(state.boot?.skills?.length||0)+(r.recipes?.length||0);
       $("st-skills").textContent=String(skillTotal);
       $("st-feed").innerHTML=d.recent.slice(0,4).map(t=>'<button data-mission="'+esc(t.id)+'"><b>'+esc(t.title.slice(5))+'</b><small>'+

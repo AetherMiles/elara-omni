@@ -504,8 +504,15 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 data = engine.store.hive_dashboard(
                     qs.get("id", [""])[0], qs.get("revision", [""])[0]
                 )
+                active_runs = engine.hub.active_runs_snapshot()
+                hive_ids = set(engine.store.running_hive_ids())
                 data["roles"] = ROLES
-                data["active"] = [a["agent_id"] for a in engine.hub.active_runs_snapshot()]
+                data["active"] = [a["agent_id"] for a in active_runs]
+                data["active_runs"] = [
+                    {**r, "is_hive": r.get("conv_id") in hive_ids} for r in active_runs
+                ]
+                data["running_hive_count"] = len(hive_ids)
+                data["checked_at"] = datetime.datetime.now().strftime("%H:%M:%S")
                 data["recommendations"] = engine.lab.recommendations(
                     mode=(qs.get("mode") or ["divide"])[0],
                     has_code_workspace=(qs.get("has_source") or ["0"])[0] in ("1", "true"),
@@ -972,10 +979,17 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if path == "/api/agents":
                 force_a = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+                hive_ids = set(engine.store.running_hive_ids())
+                runs = [
+                    {**r, "is_hive": r.get("conv_id") in hive_ids}
+                    for r in engine.hub.active_runs_snapshot()
+                ]
                 self._send_json(
                     {
                         "agents": engine.list_agents_status(force_refresh=force_a),
-                        "active_runs": engine.hub.active_runs_snapshot(),
+                        "active_runs": runs,
+                        "running_hive_count": len(hive_ids),
+                        "checked_at": datetime.datetime.now().strftime("%H:%M:%S"),
                     }
                 )
                 return

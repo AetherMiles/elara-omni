@@ -2,6 +2,8 @@
   const state = {
     boot: null,
     view: "home",
+    viewScrollMap: {},
+    viewHistory: [],
     filterStatus: "all",
     filterAgent: "",
     activeConvId: "",
@@ -90,9 +92,19 @@
 
   function fmtTok(n) {
     const v = Number(n || 0);
-    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
-    if (v >= 1000) return `${(v / 1000).toFixed(1)}K`;
+    if (v >= 1_000_000 && v <= 1_055_000) return "1M";
+    if (v > 1_055_000) return `${(v / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
+    if (v === 131_072) return "128K";
+    if (v === 262_144) return "256K";
+    if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, "")}K`;
     return String(v);
+  }
+
+  function stripCtxDup(text) {
+    return String(text || "")
+      .replace(/(?:1\.05M|1M|128K|200K|256K)\s*上下文(?:\s*[·•|/]\s*)?/gi, "")
+      .replace(/^[·•|/\s]+|[·•|/\s]+$/g, "")
+      .trim();
   }
 
   const AGENT_SVG = {
@@ -144,7 +156,18 @@
   const ICO_REFRESH = '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>';
   const ICO_PLUS = '<path d="M12 5v14M5 12h14"/>';
 
-  function setView(name) {
+  function setView(name, opts = {}) {
+    const prev = state.view;
+    if (prev) {
+      const prevScroll = prev === "chat"
+        ? $("messages-scroll")
+        : $(`view-${prev}`)?.querySelector(".scroll-view");
+      if (prevScroll) state.viewScrollMap[prev] = prevScroll.scrollTop;
+      if (!opts.isBack && prev !== name) {
+        state.viewHistory.push(prev);
+        if (state.viewHistory.length > 20) state.viewHistory.shift();
+      }
+    }
     state.view = name;
     for (const v of ["home", "chat", "bots", "companion", "avatars", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
@@ -183,6 +206,14 @@
     if (name === "evolve") selfEvolve.show(); else selfEvolve.pause();
     if (name === "features") { showFeaturesHome(); renderFeaturesHeader(); }
     if (name === "settings") renderSettingsPage();
+    if (!isChat) {
+      const targetSc = $(`view-${name}`)?.querySelector(".scroll-view");
+      if (targetSc) {
+        const wantTop = opts.isBack ? (state.viewScrollMap[name] || 0) : 0;
+        targetSc.scrollTop = wantTop;
+        requestAnimationFrame(() => { targetSc.scrollTop = wantTop; });
+      }
+    }
   }
 
   const ROUTE_LABELS = {
@@ -654,6 +685,21 @@
     $("insp-ws-val").textContent = ws;
     if ($("insp-steps-val")) $("insp-steps-val").textContent = `${Number(s.max_tool_steps || 24)} 步`;
     $("insp-perm-sel").value = s.permission_mode || "confirm_writes";
+    const permBox = $("insp-perm-explain");
+    if (permBox) {
+      const pm = s.permission_mode || "confirm_writes";
+      const webTxt = s.web_search_enabled !== false ? "联网已开" : "联网已关";
+      const cuaTxt = s.computer_control_enabled !== false ? "控机已开" : "控机已关";
+      const explainMap = {
+        confirm_writes: `<b>读写</b>：工作区内自动读，写/改/删前弹窗确认 · <b>命令</b>：高危终端需确认 · <b>${webTxt}</b> · <b>${cuaTxt}</b>`,
+        auto_safe: `<b>读写</b>：工作区内安全读写自动执行 · <b>命令</b>：系统级高危仍拦截 · <b>${webTxt}</b> · <b>${cuaTxt}</b>`,
+        read_only: `<b>读写</b>：仅只读分析，禁止任何文件修改 · <b>命令</b>：禁止写操作终端 · <b>${webTxt}</b> · <b>${cuaTxt}</b>`,
+      };
+      permBox.innerHTML = explainMap[pm] || explainMap.confirm_writes;
+    }
+    if ($("insp-perm-scope-tag")) {
+      $("insp-perm-scope-tag").textContent = "全局默认 · 本会话即时生效";
+    }
     $("insp-plan-chk").checked = Boolean(s.plan_mode);
     $("insp-preset-sel").value = s.agent_preset || "standard";
     const inspEl = $("inspector-pane");
@@ -1763,7 +1809,8 @@
             ? `<span class="credit-pill ${m.free ? "free" : ""}">${esc(m.credits)}</span>`
             : "";
           const ctxTxt = m.context_window ? `${fmtTok(m.context_window)} 上下文` : "";
-          const subParts = [m.id, ctxTxt, m.desc].filter(Boolean);
+          const cleanDesc = stripCtxDup(m.desc);
+          const subParts = [m.id, ctxTxt, cleanDesc].filter(Boolean);
           row.innerHTML = `
             <div class="row-body">
               <div class="row-title">${esc(m.name || m.id)} ${active ? '<span class="tag-pill active">使用中</span>' : ""} ${credHtml}</div>
@@ -1801,10 +1848,13 @@
       const active = curCh && curCh.model === m.id && (curCh.base_url || "").includes("deepseek");
       const row = document.createElement("div");
       row.className = "group-row no-ico clickable";
+      const badgeClean = stripCtxDup(m.badge) || "通用";
+      const ctxPart = m.context_window ? `${fmtTok(m.context_window)} 上下文` : "";
+      const subLine = [m.id, ctxPart, badgeClean].filter(Boolean).join(" · ");
       row.innerHTML = `
         <div class="row-body">
           <div class="row-title">${esc(m.name)} ${active ? '<span class="tag-pill active">使用中</span>' : ""}</div>
-          <div class="row-sub">${esc(m.id)} · ${fmtTok(m.context_window)} 上下文 · ${esc(m.badge || "通用")}</div>
+          <div class="row-sub">${esc(subLine)}</div>
         </div>
         <span class="chev">›</span>
       `;
@@ -1894,7 +1944,10 @@
     sendToDevHub: sendToDevHubApproval,
     resolveDevhubUrl,
   });
-  const capabilityLab=window.createCapabilityLab({$,api,esc,toast,openDialog,state});
+  const capabilityLab=window.createCapabilityLab({
+    $,api,esc,toast,openDialog,state,
+    openConversation(id) { setView("chat"); selectConversation(id); },
+  });
   const selfEvolve=window.createSelfEvolve({$,api,esc,state,toast,openDialog});
   const station=window.createStation({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast,resolveDevhubUrl});
   function openHiveSheet() { hive.sheet(); }
@@ -1953,7 +2006,7 @@
   $("btn-chat-voice-call")?.addEventListener("click", () => callStage?.openCall?.({ mode: "voice" }));
   $("btn-chat-video-call")?.addEventListener("click", () => callStage?.openCall?.({ mode: "video" }));
   $("btn-chat-avatar-pill")?.addEventListener("click", () => avatarsHub?.openQuickPicker?.());
-  window.__elaraOpenView = (v) => { if (v) setView(v); };
+  window.__elaraOpenView = (v, opts) => { if (v) setView(v, opts); };
 
   const features = window.createFeatures({
     $, api, esc, state, toast, fmtTime, enhanceSelects, bootstrap, setView,
@@ -1996,7 +2049,17 @@
     state.boot.dsh_bridge = dshRes.dsh_bridge;
     state.boot.schedules = dshRes.schedules;
     renderDshBridgeCard(dshRes.dsh_bridge);
-    $("hive-active-count").textContent = `${(data.active_runs || []).length} 运行中`;
+    const activeRuns = Array.isArray(data.active_runs) ? data.active_runs : [];
+    const hiveCnt = Number(data.running_hive_count ?? activeRuns.filter((r) => r.is_hive).length);
+    const singleCnt = activeRuns.filter((r) => !r.is_hive).length;
+    const syncAt = data.checked_at || new Date().toTimeString().slice(0, 8);
+    $("hive-active-count").textContent = singleCnt
+      ? `蜂巢 ${hiveCnt} 运行中 · 另 ${singleCnt} 单会话 (${syncAt})`
+      : `蜂巢 ${hiveCnt} 运行中 (${syncAt})`;
+    const runByAgent = Object.create(null);
+    for (const run of activeRuns) {
+      if (run.agent_id && !runByAgent[run.agent_id]) runByAgent[run.agent_id] = run;
+    }
 
     const cl = $("channels-list");
     cl.innerHTML = "";
@@ -2080,6 +2143,10 @@
             : (!a.installed || broken) ? `${authBtnHtml}<button class="act-pill soft" data-act="install">${broken ? "重装" : "安装"}</button>`
               : `${authBtnHtml}${isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>'}`;
 
+        const activeRun = runByAgent[a.id];
+        const busyJumpHtml = activeRun?.conv_id
+          ? `<div style="margin-top:5px;"><button type="button" class="busy-jump-btn" data-jump-conv="${esc(activeRun.conv_id)}">⚡ 运行中：查看当前任务（${esc(String(activeRun.title || "对话").slice(0, 16))}）↗</button></div>`
+          : "";
         const row = document.createElement("div");
         row.className = "group-row";
         row.innerHTML = `
@@ -2087,10 +2154,15 @@
           <div class="row-body">
             <div class="row-title">${esc(a.name)} ${protoTag}</div>
             <div class="row-sub">${esc(subTxt)}</div>
+            ${busyJumpHtml}
             ${a.install_log ? `<pre class="term-box" style="max-height:84px;margin-top:6px;">${esc(a.install_log)}</pre>` : ""}
           </div>
           <div class="row-tail">${tailHtml}</div>
         `;
+        row.querySelector("[data-jump-conv]")?.addEventListener("click", (ev) => {
+          const cid = ev.currentTarget.dataset.jumpConv;
+          if (cid) { setView("chat"); selectConversation(cid); }
+        });
         row.querySelector('[data-act="auth"]')?.addEventListener("click", () => {
           openAgentAuthSheet(a, {
             onProceed: a.installed
@@ -2347,7 +2419,10 @@
     botsHub?.startWizard?.();
   });
   $("drawer-backdrop").onclick = closeOverlays;
-  $("btn-back").onclick = () => setView("chat");
+  $("btn-back").onclick = () => {
+    const prev = state.viewHistory.pop() || "chat";
+    setView(prev, { isBack: true });
+  };
   $("btn-brand-home").onclick = () => setView("home");
   $("btn-inspector-toggle").onclick = () => toggleInspector();
 
@@ -2538,7 +2613,7 @@
     }
     if (e.key === "Escape") {
       closePopover();
-      for (const sid of ["cmd-palette", "sky-fs-modal", "avatar-picker-sheet", "model-sheet", "hive-sheet", "agent-auth-sheet", "host-link-sheet", "ota-update-sheet", "auth-modal", "app-dialog"]) {
+      for (const sid of ["cmd-palette", "sky-fs-modal", "avatar-picker-sheet", "model-sheet", "hive-sheet", "goal-preview-sheet", "agent-auth-sheet", "host-link-sheet", "ota-update-sheet", "auth-modal", "app-dialog"]) {
         $(sid)?.classList.add("hidden");
       }
       if (callStage?.isActive?.()) callStage.closeCall();

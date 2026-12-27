@@ -59,7 +59,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持覆盖升级）：全面落实界面与可信度审计 P0/P1/P2 优化——对话正文彻底分离英文 reasoning/原始日志并附实际模型/路由/耗时/权限来源条 + 蜂巢派任务启动前预检摘要与固定底部取消/开始栏 + Skydive 1024x640 首屏常驻三状态与急停控制 + Bot 两步进度条/取消草稿/权限摘要 + 能力评估低样本置信度标注 + 模型弹窗关闭与全局 Esc + 规划重复/时间冲突实时预检 + Cortex 记忆编辑/确认删除/撤销与高对比度精修'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持覆盖升级）：对齐工作台/Agent/蜂巢运行中口径与刷新时间戳 + 蜂巢空目标必填校验与区分推荐/已选成员汇总 + 1024px 右栏单列权限边界说明 + Bot 重名提醒与目录选择/路径有效性校验 + 长期目标拆解/期限/衡量标准保存前预览 + 统一 1M 上下文显示 + 视图切入置顶与返回恢复滚动 + 忙碌成员直达任务与评估来源链接'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

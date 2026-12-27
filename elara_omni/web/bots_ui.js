@@ -74,14 +74,87 @@ window.createBotsHub = function ({
     render();
   }
 
+  function uniqueDefaultName(base) {
+    const existing = new Set(getBots().map((b) => String(b.name || "").trim().toLowerCase()));
+    if (!existing.has(base.trim().toLowerCase())) return base;
+    for (let i = 2; i <= 99; i++) {
+      const cand = `${base} ${i}`;
+      if (!existing.has(cand.trim().toLowerCase())) return cand;
+    }
+    return `${base} ${Date.now().toString().slice(-3)}`;
+  }
+
+  function hasDuplicateBotName(nameStr) {
+    const low = String(nameStr || "").trim().toLowerCase();
+    if (!low) return false;
+    return getBots().some((b) => String(b.name || "").trim().toLowerCase() === low);
+  }
+
+  let wsCheckTimer = null;
+  let wsCheckSeq = 0;
+  function updateBotNameCheck() {
+    const msg = $("bot-wiz-name-msg");
+    const inp = $("bot-wiz-name");
+    if (!msg || !inp) return;
+    const val = inp.value.trim();
+    wizardDraft.name = val;
+    if (!val) {
+      msg.className = "bot-field-msg is-err";
+      msg.textContent = "必填 · 请给这位 Bot 起一个名字";
+    } else if (hasDuplicateBotName(val)) {
+      msg.className = "bot-field-msg is-warn";
+      msg.textContent = `⚠ 已有同名 Bot「${val}」，建议修改名称避免在侧栏混淆`;
+    } else {
+      msg.className = "bot-field-msg is-ok";
+      msg.textContent = "✓ 名称可用（未与现有 Bot 重名）";
+    }
+  }
+
+  function scheduleWsValidityCheck(rawPath) {
+    const msg = $("bot-wiz-ws-msg");
+    const sumWs = $("bot-wiz-summary-ws");
+    const trimmed = String(rawPath || "").trim();
+    wizardDraft.workspace = trimmed;
+    if (sumWs) sumWs.textContent = trimmed || "本机默认工作区";
+    if (!msg) return;
+    clearTimeout(wsCheckTimer);
+    if (!trimmed) {
+      const defWs = state.boot?.settings?.default_workspace || "本机默认目录";
+      msg.className = "bot-field-msg is-ok";
+      msg.textContent = `ℹ 留空将自动使用默认工作区（${defWs}）`;
+      return;
+    }
+    msg.className = "bot-field-msg";
+    msg.textContent = "正在校验目录有效性…";
+    const seq = ++wsCheckSeq;
+    wsCheckTimer = setTimeout(async () => {
+      try {
+        const res = await api("/api/files?" + new URLSearchParams({ path: trimmed }));
+        if (seq !== wsCheckSeq) return;
+        if (res && !res.error && res.kind === "dir") {
+          msg.className = "bot-field-msg is-ok";
+          msg.textContent = `✓ 目录存在且可访问（${res.path || trimmed}）`;
+        } else {
+          msg.className = "bot-field-msg is-err";
+          msg.textContent = `⚠ ${res?.error || "目录不存在或不是文件夹"}，请重新输入或点右侧「选择目录」`;
+        }
+      } catch {
+        if (seq !== wsCheckSeq) return;
+        msg.className = "bot-field-msg is-warn";
+        msg.textContent = "⚠ 暂时无法校验目录，请确认路径正确";
+      }
+    }, 260);
+  }
+
   function chooseGoal(key, customText = "") {
     const opt = GOAL_OPTIONS.find((o) => o.key === key) || GOAL_OPTIONS[3];
     wizardDraft.goal_category = customText ? "custom" : opt.key;
     wizardDraft.custom_goal = customText.trim();
     wizardDraft.goal_label = customText.trim() || opt.title;
-    wizardDraft.name = customText.trim()
+    const baseName = customText.trim()
       ? `${customText.trim().slice(0, 10)} Bot`
       : opt.defaultName;
+    wizardDraft.name = uniqueDefaultName(baseName);
     wizardDraft.avatar_id = opt.defaultAvatar;
     wizardDraft.icon_url = avatarIconFor(opt.defaultAvatar);
     wizardStep = 2;
@@ -261,6 +334,7 @@ window.createBotsHub = function ({
         <div class="bot-wiz-field">
           <label>Bot 名称</label>
           <input id="bot-wiz-name" class="clean-input" value="${esc(wizardDraft.name)}" maxlength="40" placeholder="例如：研发周报 Bot" />
+          <div id="bot-wiz-name-msg" class="bot-field-msg"></div>
         </div>
         <div class="bot-wiz-field">
           <label>选择 Q 版形象</label>
@@ -284,11 +358,15 @@ window.createBotsHub = function ({
           </div>
         </div>
         <div class="bot-wiz-field">
-          <label>专属工作区路径（选填）</label>
-          <input id="bot-wiz-ws" class="clean-input" value="${esc(wizardDraft.workspace)}" placeholder="留空使用默认工作区" />
+          <label>专属工作区路径（选填，支持选择并自动校验目录）</label>
+          <div class="bot-ws-row">
+            <input id="bot-wiz-ws" class="clean-input" value="${esc(wizardDraft.workspace)}" placeholder="留空使用默认工作区" />
+            <button type="button" id="btn-bot-wiz-browse" class="act-pill soft" style="height:36px;white-space:nowrap;">📁 选择目录</button>
+          </div>
+          <div id="bot-wiz-ws-msg" class="bot-field-msg"></div>
         </div>
         <div class="bot-wiz-summary">
-          <b>创建前配置与权限摘要：</b>将创建一个独立对话 Bot（驱动：<b>${esc(selAgentObj?.name || wizardDraft.agent_id)}</b>${selAgentObj?.selected_model ? ` · 模型 <code>${esc(selAgentObj.selected_model)}</code>` : ""}），默认工作区：<b>${esc(wizardDraft.workspace || "本机默认工作区")}</b>，继承权限：<b>${esc(permLbl)}</b>。取消不会保留任何草稿或空白对话。
+          <b>创建前配置与权限摘要：</b>将创建一个独立对话 Bot（驱动：<b>${esc(selAgentObj?.name || wizardDraft.agent_id)}</b>${selAgentObj?.selected_model ? ` · 模型 <code>${esc(selAgentObj.selected_model)}</code>` : ""}），默认工作区：<b id="bot-wiz-summary-ws">${esc(wizardDraft.workspace || "本机默认工作区")}</b>，继承权限：<b>${esc(permLbl)}</b>。取消不会保留任何草稿或空白对话。
         </div>
         <div class="bot-wiz-foot-acts">
           <div style="display:flex;gap:6px;">
@@ -418,6 +496,27 @@ window.createBotsHub = function ({
       if ($("btn-bot-wiz-cancel2")) $("btn-bot-wiz-cancel2").onclick = cancelWizard;
       if ($("btn-bot-wiz-back")) $("btn-bot-wiz-back").onclick = () => { wizardStep = 1; render(); };
       if ($("btn-bot-wiz-create")) $("btn-bot-wiz-create").onclick = submitWizard;
+      if ($("bot-wiz-name")) {
+        $("bot-wiz-name").oninput = updateBotNameCheck;
+        updateBotNameCheck();
+      }
+      if ($("bot-wiz-ws")) {
+        $("bot-wiz-ws").oninput = (e) => scheduleWsValidityCheck(e.target.value);
+        scheduleWsValidityCheck($("bot-wiz-ws").value);
+      }
+      if ($("btn-bot-wiz-browse")) {
+        $("btn-bot-wiz-browse").onclick = () => {
+          const cur = ($("bot-wiz-ws")?.value || "").trim();
+          if (typeof window.__elaraOpenFolderPicker === "function") {
+            window.__elaraOpenFolderPicker(cur, (pickedPath) => {
+              if ($("bot-wiz-ws")) $("bot-wiz-ws").value = pickedPath;
+              scheduleWsValidityCheck(pickedPath);
+            });
+          } else {
+            toast("请手动输入目录路径");
+          }
+        };
+      }
     } else {
       stageEl.innerHTML = renderOnboardingCard(allBots.length > 0);
       if ($("btn-bot-create-cta")) $("btn-bot-create-cta").onclick = startWizard;

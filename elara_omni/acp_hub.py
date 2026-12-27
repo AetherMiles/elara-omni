@@ -602,8 +602,8 @@ _CURATED_AGENT_MODELS: dict[str, list[dict[str, Any]]] = {
         _m("deepseek-v4", "DeepSeek V4", "低积分消耗", 256000, "高性价比推理与中文工程"),
     ],
     "dsh": [
-        _m("deepseek-flash", "V4.1 Flash", "官方余额/赠金", 1048576, "1M 上下文 · 视觉 · 极速"),
-        _m("deepseek-v4-pro", "V4 Pro", "官方余额/赠金", 1048576, "1M 上下文 · 深度思考"),
+        _m("deepseek-flash", "V4.1 Flash", "官方余额/赠金", 1048576, "视觉 · 极速 · 长上下文"),
+        _m("deepseek-v4-pro", "V4 Pro", "官方余额/赠金", 1048576, "深度思考 · 长上下文"),
         _m("deepseek-chat", "V3 Chat", "官方余额/API", 131072, "通用对话与编程"),
         _m("deepseek-reasoner", "R1 Reasoner", "官方余额/API", 131072, "深度链式推理"),
     ],
