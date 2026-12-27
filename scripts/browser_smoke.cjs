@@ -261,6 +261,8 @@ async function main() {
       const hasUploadQIconBtn = !!document.getElementById("btn-av-upload-qicon");
       const hasQIconDropzone = !!document.getElementById("av-dz-qicon");
       const hasRigModal = !!document.getElementById("rig-studio-modal");
+      const specRes = await fetch("/api/live2d/spec").then((r) => r.json()).catch(() => ({}));
+      const live2dSpecOk = Array.isArray(specRes?.slots) && specRes.slots.length === 13 && Array.isArray(specRes?.pipeline?.stages) && specRes.pipeline.stages.length === 4;
       const tabsEl = document.querySelector(".av-stage-tabs");
       const tabsHeight = tabsEl ? Math.round(tabsEl.getBoundingClientRect().height) : 0;
       const live2dState = document.getElementById("av-stage-wrap")?.dataset?.live2dState || "";
@@ -294,7 +296,7 @@ async function main() {
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
       const hasLanDiag = !!document.getElementById("lan-diag-box");
       return {
-        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, tabsHeight, hasLanDiag, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -313,6 +315,7 @@ async function main() {
     assert.equal(navCheck.hasUploadQIconBtn, true, "Custom Q-version icon upload button must exist");
     assert.equal(navCheck.hasQIconDropzone, true, "Create studio Q-icon dropzone must exist");
     assert.equal(navCheck.hasRigModal, true, "Fullscreen 3-column Live2D Studio modal must exist");
+    assert.equal(navCheck.live2dSpecOk, true, "/api/live2d/spec must return 13 canonical slots and 4 pipeline stages");
     assert.ok(navCheck.tabsHeight > 0 && navCheck.tabsHeight <= 46, `4-tab bar must stay on 1 single row, got height=${navCheck.tabsHeight}px`);
     assert.equal(navCheck.hasLanDiag, true, "LAN firewall doctor strip must exist in Settings");
     assert.equal(navCheck.hasCallStage, true, "Fullscreen Live Voice/Video Call stage must exist");

@@ -1099,6 +1099,42 @@ body[data-theme="midnight"] .rig-stage-center {
   max-height: 120px;
   overflow-y: auto;
 }
+.rig-pipe-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.rig-pipe-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 0.5px solid var(--rule-inset);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.rig-pipe-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 4px;
+  flex-shrink: 0;
+  background: #F59E0B;
+}
+.rig-pipe-step.ready .rig-pipe-dot { background: #10B981; }
+.rig-qa-banner {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(72, 95, 199, 0.08);
+  border: 0.5px solid rgba(72, 95, 199, 0.24);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+  margin-bottom: 8px;
+}
+.rig-qa-banner.is-s {
+  background: rgba(16, 185, 129, 0.09);
+  border-color: rgba(16, 185, 129, 0.32);
+}
+.rig-exp-grid.cols4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 @media (max-width: 960px) {
   .rig-modal-backdrop { padding: 0; }

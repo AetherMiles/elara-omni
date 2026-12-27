@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import struct
 import tempfile
 import unittest
 import zipfile
@@ -17,12 +18,14 @@ from elara_omni.live2d_forge import (
     LAYER_SLOTS,
     export_rig2d_zip,
     forge_rig2d_from_image,
+    import_multilayer_archive,
     import_multilayer_zip,
     make_headshot_icon,
     match_slot_from_filename,
     replace_rig2d_layer,
     update_rig2d_config,
 )
+from elara_omni.live2d_spec import build_standard_template_zip, inspect_workstation_pipeline
 
 
 def _make_sample_character_png() -> bytes:
@@ -65,6 +68,58 @@ def _make_transparent_layer_png(
     buf = io.BytesIO()
     im.save(buf, format="PNG")
     return buf.getvalue()
+
+
+def _build_synthetic_8bit_psd(
+    w: int, h: int, layers: list[tuple[str, tuple[int, int, int, int]]]
+) -> bytes:
+    """Build a minimal valid 8-bit RGB Adobe PSD with multiple named RGBA layers (Raw channels)."""
+    out = bytearray()
+    # File Header (26 bytes)
+    out.extend(b"8BPS")
+    out.extend(struct.pack(">H", 1))  # version 1
+    out.extend(b"\x00" * 6)
+    out.extend(struct.pack(">HIIHH", 4, h, w, 8, 3))  # 4 ch, H, W, 8-bit, RGB
+    out.extend(struct.pack(">I", 0))  # Color mode data length
+    out.extend(struct.pack(">I", 0))  # Image resources length
+
+    # Layer info block
+    layer_records = bytearray()
+    layer_pixels = bytearray()
+    layer_records.extend(struct.pack(">h", len(layers)))
+    plane_len = 2 + w * h
+    for lname, (r, g, b, a) in layers:
+        layer_records.extend(struct.pack(">iiiiH", 0, 0, h, w, 4))
+        for ch_id in (-1, 0, 1, 2):
+            layer_records.extend(struct.pack(">hI", ch_id, plane_len))
+        layer_records.extend(b"8BIMnorm")
+        layer_records.extend(bytes([255, 0, 0, 0]))  # opacity=255, visible
+        # Extra data: mask(0) + blend(0) + Pascal name + luni UTF-16BE block
+        name_ascii = lname.encode("ascii", errors="ignore")[:20] or b"layer"
+        p_raw = bytes([len(name_ascii)]) + name_ascii
+        p_pad = p_raw + b"\x00" * ((4 - (len(p_raw) % 4)) % 4)
+        u16 = lname.encode("utf-16-be")
+        luni_body = struct.pack(">I", len(lname)) + u16
+        luni_blk = b"8BIMluni" + struct.pack(">I", len(luni_body)) + luni_body
+        if len(luni_body) % 2:
+            luni_blk += b"\x00"
+        extra = struct.pack(">II", 0, 0) + p_pad + luni_blk
+        layer_records.extend(struct.pack(">I", len(extra)))
+        layer_records.extend(extra)
+        # Pixel channels: -1 (A), 0 (R), 1 (G), 2 (B)
+        for val in (a, r, g, b):
+            layer_pixels.extend(struct.pack(">H", 0))  # Raw uncompressed
+            layer_pixels.extend(bytes([val]) * (w * h))
+
+    layer_info = layer_records + layer_pixels
+    if len(layer_info) % 2:
+        layer_info += b"\x00"
+    lm_section = struct.pack(">I", len(layer_info)) + layer_info + struct.pack(">I", 0)
+    out.extend(struct.pack(">I", len(lm_section)))
+    out.extend(lm_section)
+    # Minimal composite image data section
+    out.extend(struct.pack(">H", 0))
+    return bytes(out)
 
 
 class Live2DForgeAndLanTests(unittest.TestCase):
@@ -151,6 +206,62 @@ class Live2DForgeAndLanTests(unittest.TestCase):
             self.assertIn("eyes_iris", rz["matched_slots"])
             self.assertTrue((rdir2 / "character.png").is_file())
             self.assertTrue((rdir2 / "layers" / "eyes_iris.png").is_file())
+            self.assertIn("qa_report", rz)
+            self.assertEqual(rz["qa_report"]["matched_count"], 4)
+
+    def test_psd_direct_import_japanese_seethrough_aliases_template_zip_and_pipeline(self) -> None:
+        # Japanese Cubism + See-Through multi-ecosystem alias matching
+        self.assertEqual(match_slot_from_filename("後ろ髪.png"), "hair_back")
+        self.assertEqual(match_slot_from_filename("前髪.png"), "hair_front")
+        self.assertEqual(match_slot_from_filename("白目.png"), "eyes_sclera")
+        self.assertEqual(match_slot_from_filename("iris_l.png"), "eyes_iris")
+        self.assertEqual(match_slot_from_filename("iris_r.png"), "eyes_iris")
+        self.assertEqual(match_slot_from_filename("eyelash.png"), "eyes_lid")
+
+        # Synthetic 8-bit Adobe PSD with all 6 required layers + eyes_sclera + eyes_iris -> S-grade!
+        psd_bytes = _build_synthetic_8bit_psd(
+            64,
+            84,
+            [
+                ("01_hair_back", (60, 70, 120, 255)),
+                ("02_body_clothes", (220, 225, 240, 255)),
+                ("05_neck", (245, 215, 195, 255)),
+                ("06_head_face", (252, 226, 208, 255)),
+                ("白目", (255, 255, 255, 255)),
+                ("iris_l", (70, 95, 210, 255)),
+                ("iris_r", (70, 95, 210, 255)),
+                ("09_eyes_lid", (40, 40, 60, 255)),
+                ("嘴巴", (220, 110, 120, 255)),
+                ("11_brows", (60, 55, 80, 255)),
+                ("12_hair_side", (68, 78, 132, 255)),
+                ("前髪", (72, 82, 138, 255)),
+            ],
+        )
+        with tempfile.TemporaryDirectory() as td:
+            rdir = Path(td) / "rig_psd"
+            rig = import_multilayer_archive(rdir, psd_bytes, filename="character.psd")
+            self.assertEqual(rig["render_mode"], "multi_layer")
+            # 12 raw layers merged iris_l + iris_r -> 11 unique canonical slots!
+            self.assertEqual(rig["uploaded_layers_count"], 11)
+            qa = rig["qa_report"]
+            self.assertEqual(qa["grade"], "S")
+            self.assertTrue(qa["has_eye_clip_mask"])
+            self.assertTrue(qa["ready_for_extreme_mobility"])
+            self.assertEqual(qa["missing_required"], [])
+
+        # Standard 13-layer downloadable template zip integrity
+        tpl = build_standard_template_zip()
+        self.assertTrue(tpl.startswith(b"PK"))
+        with zipfile.ZipFile(io.BytesIO(tpl)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("manifest.json", names)
+            self.assertIn("README_规范与AI拆层指南.md", names)
+            self.assertIn("_alignment_guide_1024x1365.png", names)
+
+        # Workstation pipeline inspector returns 4 structured stages
+        pipe = inspect_workstation_pipeline(comfyui_url="http://127.0.0.1:1")
+        self.assertEqual(len(pipe["stages"]), 4)
+        self.assertEqual(pipe["schema"], "elara-l2d-pack/1.0")
 
     def test_headshot_icon_is_crisp_384_square_and_avatar_hub_auto_forge(self) -> None:
         raw = _make_sample_character_png()

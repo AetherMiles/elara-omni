@@ -689,6 +689,28 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json(engine.cortex.snapshot(devhub_memories=dm))
                 return
 
+            if path == "/api/live2d/spec":
+                self._send_json(
+                    engine.avatars.get_live2d_spec_and_pipeline(
+                        comfyui_url=engine.settings.get().comfyui_url
+                    )
+                )
+                return
+
+            if path == "/api/live2d/template.zip":
+                tpl_bytes = engine.avatars.build_live2d_template_zip()
+                self._send_bytes(
+                    tpl_bytes,
+                    "application/zip",
+                    extra_headers={
+                        "Content-Disposition": (
+                            'attachment; filename="elara-live2d-13layer-template.zip"'
+                        ),
+                        "Cache-Control": "no-store",
+                    },
+                )
+                return
+
             if path == "/api/avatars":
                 self._send_json(
                     {
@@ -1214,6 +1236,28 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
 
+            if path == "/api/live2d/spec":
+                self._send_json(
+                    engine.avatars.get_live2d_spec_and_pipeline(
+                        comfyui_url=engine.settings.get().comfyui_url
+                    )
+                )
+                return
+
+            if path == "/api/live2d/template.zip":
+                tpl_bytes = engine.avatars.build_live2d_template_zip()
+                self._send_bytes(
+                    tpl_bytes,
+                    "application/zip",
+                    extra_headers={
+                        "Content-Disposition": (
+                            'attachment; filename="elara-live2d-13layer-template.zip"'
+                        ),
+                        "Cache-Control": "no-store",
+                    },
+                )
+                return
+
             if path == "/api/avatars":
                 body_av = self._read_json(max_bytes=90_000_000)
                 try:
@@ -1332,21 +1376,70 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
 
             if path.startswith("/api/avatars/") and path.endswith("/rig2d/import-layers"):
                 aid = path.split("/")[3]
-                body_iz = self._read_json(max_bytes=90_000_000)
+                body_iz = self._read_json(max_bytes=120_000_000)
                 try:
-                    rig = engine.avatars.import_rig2d_layers_zip(
-                        aid, str(body_iz.get("zip_b64") or "")
-                    )
+                    raw_b64 = str(body_iz.get("file_b64") or body_iz.get("zip_b64") or "")
+                    fname = str(body_iz.get("filename") or "")
+                    rig = engine.avatars.import_rig2d_layers_zip(aid, raw_b64, filename=fname)
                     self._send_json(
                         {
                             "ok": True,
                             "rig": rig,
+                            "qa_report": rig.get("qa_report"),
                             "avatars": engine.avatars.list_avatars(),
                             "active_avatar": engine.avatars.get_active(),
                         }
                     )
                 except (ValueError, OSError) as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/auto-decompose"):
+                spec_info = engine.avatars.get_live2d_spec_and_pipeline(
+                    comfyui_url=engine.settings.get().comfyui_url
+                )
+                pipe = spec_info["pipeline"]
+                if not pipe.get("decompose_ready"):
+                    self._send_json(
+                        {
+                            "ok": False,
+                            "needs_setup": True,
+                            "error": (
+                                "本机尚未安装 AI 语义拆层引擎（ComfyUI-See-through 或 "
+                                "Qwen-Image-Layered FP8）。安装后可一键拆出 13–24 层透明 PSD；"
+                                "现在也可先用外部 AI 拆好按 13 层规范打包 .zip / .psd 导入。"
+                            ),
+                            "pipeline": pipe,
+                        },
+                        status=503,
+                    )
+                    return
+                if not pipe.get("comfyui_online"):
+                    self._send_json(
+                        {
+                            "ok": False,
+                            "needs_setup": False,
+                            "error": (
+                                "本机 ComfyUI（127.0.0.1:8188）未响应，"
+                                "请先启动或恢复 ComfyUI 窗口。"
+                            ),
+                            "pipeline": pipe,
+                        },
+                        status=503,
+                    )
+                    return
+                self._send_json(
+                    {
+                        "ok": False,
+                        "needs_setup": False,
+                        "error": (
+                            f"已检测到本机拆层引擎（{pipe.get('active_decomposer')}），"
+                            "请在 ComfyUI 输出 .psd 后直接拖入「导入 .zip / .psd」自动绑骨。"
+                        ),
+                        "pipeline": pipe,
+                    },
+                    status=200,
+                )
                 return
 
             if path.startswith("/api/avatars/") and path.endswith("/rig2d"):

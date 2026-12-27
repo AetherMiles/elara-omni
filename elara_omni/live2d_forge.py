@@ -27,184 +27,17 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageFilter
 
+from elara_omni.live2d_spec import CANONICAL_LAYER_SPEC as LAYER_SLOTS
+from elara_omni.live2d_spec import SPEC_BY_ID as SLOT_BY_ID
+from elara_omni.live2d_spec import (
+    extract_psd_layers,
+    refine_layer_alpha,
+    validate_layer_pack,
+)
+from elara_omni.live2d_spec import match_canonical_slot as match_slot_from_filename
+
 MAX_FORGE_HEIGHT = 1024
 RIG_SCHEMA_VERSION = "elara-rig2d/2.0"
-
-# Canonical Live2D multi-layer slots (back-to-front draw order)
-LAYER_SLOTS: tuple[dict[str, Any], ...] = (
-    {
-        "id": "hair_back",
-        "order": 1,
-        "name": "后发与长发披肩",
-        "filename": "01_hair_back.png",
-        "z_depth": -0.36,
-        "bone_id": "hair_back",
-        "required": True,
-        "tip": "人物背后的长发/双马尾，头部转动时做反向视差与摆锤物理",
-        "aliases": ("hair_back", "back_hair", "backhair", "后发", "长发", "马尾"),
-    },
-    {
-        "id": "body_clothes",
-        "order": 2,
-        "name": "身体与服装",
-        "filename": "02_body_clothes.png",
-        "z_depth": -0.04,
-        "bone_id": "chest",
-        "required": True,
-        "tip": "躯干、上衣与下装/裙摆（不含头颈；有独立手臂层时可不含双臂）",
-        "aliases": (
-            "body_clothes",
-            "body",
-            "torso",
-            "clothes",
-            "skirt",
-            "legs",
-            "身体",
-            "躯干",
-            "服装",
-            "裙摆",
-        ),
-    },
-    {
-        "id": "arm_left",
-        "order": 3,
-        "name": "左臂（含手持物）",
-        "filename": "03_arm_left.png",
-        "z_depth": 0.04,
-        "bone_id": "arm_L",
-        "required": False,
-        "tip": "可选独立左臂/袖子，带肩部圆角延伸防转动漏缝",
-        "aliases": ("arm_left", "arm_l", "left_arm", "左臂", "左手"),
-    },
-    {
-        "id": "arm_right",
-        "order": 4,
-        "name": "右臂（含手持物）",
-        "filename": "04_arm_right.png",
-        "z_depth": 0.04,
-        "bone_id": "arm_R",
-        "required": False,
-        "tip": "可选独立右臂/法杖/道具，带肩部圆角延伸防转动漏缝",
-        "aliases": ("arm_right", "arm_r", "right_arm", "右臂", "右手"),
-    },
-    {
-        "id": "neck",
-        "order": 5,
-        "name": "颈部防脱节层",
-        "filename": "05_neck.png",
-        "z_depth": 0.12,
-        "bone_id": "neck",
-        "required": True,
-        "tip": "颈部与锁骨阴影，向上延伸进下巴内侧防止转头断颈",
-        "aliases": ("neck", "颈部", "脖子"),
-    },
-    {
-        "id": "head_face",
-        "order": 6,
-        "name": "脸部底图与双耳",
-        "filename": "06_head_face.png",
-        "z_depth": 0.22,
-        "bone_id": "head",
-        "required": True,
-        "tip": "干净脸型、额头、双耳与腮红（如拆五官则不含眼珠和嘴）",
-        "aliases": ("head_face", "face", "head", "脸", "头部", "面部"),
-    },
-    {
-        "id": "eyes_sclera",
-        "order": 7,
-        "name": "眼白层",
-        "filename": "07_eyes_sclera.png",
-        "z_depth": 0.25,
-        "bone_id": "head",
-        "required": False,
-        "tip": "左右眼白底色，供瞳孔在其上方自由跟随视线滑动",
-        "aliases": ("eyes_sclera", "sclera", "eye_white", "眼白"),
-    },
-    {
-        "id": "eyes_iris",
-        "order": 8,
-        "name": "瞳孔与高光",
-        "filename": "08_eyes_iris.png",
-        "z_depth": 0.27,
-        "bone_id": "head",
-        "required": False,
-        "tip": "左右眼珠与眼神光，自动随鼠标/视线参数实时移动",
-        "aliases": ("eyes_iris", "iris", "pupil", "eyes", "瞳孔", "眼珠", "眼睛"),
-    },
-    {
-        "id": "eyes_lid",
-        "order": 9,
-        "name": "眼睑与睫毛",
-        "filename": "09_eyes_lid.png",
-        "z_depth": 0.29,
-        "bone_id": "head",
-        "required": False,
-        "tip": "上下睫毛与双眼皮线，眨眼参数控制其平滑闭合",
-        "aliases": ("eyes_lid", "eyelid", "lash", "lashes", "眼睑", "睫毛"),
-    },
-    {
-        "id": "mouth",
-        "order": 10,
-        "name": "口腔与嘴唇",
-        "filename": "10_mouth.png",
-        "z_depth": 0.28,
-        "bone_id": "head",
-        "required": False,
-        "tip": "嘴唇与口腔，直接受 60FPS 语音口型参数驱动张合",
-        "aliases": ("mouth", "lips", "lip", "嘴", "口腔"),
-    },
-    {
-        "id": "brows",
-        "order": 11,
-        "name": "眉毛",
-        "filename": "11_brows.png",
-        "z_depth": 0.31,
-        "bone_id": "head",
-        "required": False,
-        "tip": "左右眉毛，随开心/惊讶/专注表情上下微动",
-        "aliases": ("brows", "brow", "eyebrow", "eyebrows", "眉毛", "眉"),
-    },
-    {
-        "id": "hair_side",
-        "order": 12,
-        "name": "两侧鬓发",
-        "filename": "12_hair_side.png",
-        "z_depth": 0.36,
-        "bone_id": "hair_L",
-        "required": True,
-        "tip": "脸颊两侧垂发/鬓角，挂接耦合摆锤物理随转头自然飘动",
-        "aliases": ("hair_side", "side_hair", "hair_left", "hair_right", "侧发", "鬓发"),
-    },
-    {
-        "id": "hair_front",
-        "order": 13,
-        "name": "前发刘海与呆毛",
-        "filename": "13_hair_front.png",
-        "z_depth": 0.43,
-        "bone_id": "hair_front",
-        "required": True,
-        "tip": "最顶层刘海与头饰/呆毛，带正向 2.5D 景深视差与果冻物理",
-        "aliases": ("hair_front", "front_hair", "bangs", "ahoge", "刘海", "前发", "呆毛"),
-    },
-)
-
-SLOT_BY_ID: dict[str, dict[str, Any]] = {s["id"]: s for s in LAYER_SLOTS}
-
-
-def match_slot_from_filename(filename: str) -> str:
-    """Match an uploaded PNG filename (English or Chinese) to a canonical Live2D layer slot."""
-    stem = Path(filename).stem.lower().replace("-", "_").replace(" ", "_")
-    # Strip leading numeric prefix like 01_ or 13_
-    parts = stem.split("_", 1)
-    cleaned = parts[1] if (len(parts) == 2 and parts[0].isdigit()) else stem
-    for slot in LAYER_SLOTS:
-        if cleaned == slot["id"] or stem == slot["id"]:
-            return str(slot["id"])
-    for slot in LAYER_SLOTS:
-        for alias in slot["aliases"]:
-            if alias in cleaned or alias in stem:
-                return str(slot["id"])
-    return ""
 
 
 def extract_foreground_rgba(im: Image.Image) -> tuple[Image.Image, dict[str, float]]:
@@ -643,11 +476,13 @@ def _default_layer_entries() -> list[dict[str, Any]]:
             "file": "",
             "z_depth": s["z_depth"],
             "bone_id": s["bone_id"],
+            "clip_mask": s.get("clip_mask", ""),
+            "physics_chain": s.get("physics_chain", ""),
             "required": s["required"],
             "tip": s["tip"],
             "uploaded": False,
             "visible": True,
-            "mesh_grid": [16, 16] if s["id"] == "head_face" else [12, 12],
+            "mesh_grid": list(s.get("mesh_grid") or [14, 14]),
         }
         for s in LAYER_SLOTS
     ]
@@ -658,50 +493,89 @@ def _default_params_and_expressions() -> tuple[dict[str, float], dict[str, dict[
         "ParamAngleX": 0.0,
         "ParamAngleY": 0.0,
         "ParamAngleZ": 0.0,
+        "ParamBodyAngleX": 0.0,
+        "ParamBodyAngleZ": 0.0,
         "ParamEyeLOpen": 1.0,
         "ParamEyeROpen": 1.0,
         "ParamEyeBallX": 0.0,
         "ParamEyeBallY": 0.0,
+        "ParamBrowLY": 0.0,
         "ParamMouthOpenY": 0.0,
         "ParamMouthForm": 0.2,
+        "ParamCheek": 0.0,
         "ParamBreath": 0.5,
         "ParamPhysicsGain": 1.0,
     }
     expressions = {
         "default": {
             "label": "默认",
+            "ParamAngleZ": 0.0,
+            "ParamAngleY": 0.0,
             "ParamEyeLOpen": 1.0,
             "ParamEyeROpen": 1.0,
+            "ParamBrowLY": 0.0,
             "ParamMouthOpenY": 0.0,
             "ParamMouthForm": 0.2,
+            "ParamCheek": 0.0,
         },
         "happy": {
             "label": "开心",
-            "ParamEyeLOpen": 0.74,
-            "ParamEyeROpen": 0.74,
-            "ParamMouthOpenY": 0.36,
+            "ParamAngleZ": 3.5,
+            "ParamEyeLOpen": 0.62,
+            "ParamEyeROpen": 0.62,
+            "ParamBrowLY": 0.45,
+            "ParamMouthOpenY": 0.42,
             "ParamMouthForm": 1.0,
+            "ParamCheek": 0.65,
+        },
+        "pat": {
+            "label": "摸头",
+            "ParamAngleZ": -7.0,
+            "ParamAngleY": -4.0,
+            "ParamEyeLOpen": 0.22,
+            "ParamEyeROpen": 0.22,
+            "ParamBrowLY": 0.35,
+            "ParamMouthOpenY": 0.25,
+            "ParamMouthForm": 1.0,
+            "ParamCheek": 0.9,
+        },
+        "wink": {
+            "label": "Wink",
+            "ParamAngleZ": 6.5,
+            "ParamEyeLOpen": 0.08,
+            "ParamEyeROpen": 1.08,
+            "ParamBrowLY": 0.3,
+            "ParamMouthOpenY": 0.22,
+            "ParamMouthForm": 0.9,
+            "ParamCheek": 0.45,
         },
         "shy": {
             "label": "害羞",
-            "ParamAngleZ": 8.0,
-            "ParamAngleY": -5.0,
-            "ParamEyeBallX": -0.35,
+            "ParamAngleZ": 9.0,
+            "ParamAngleY": -6.0,
+            "ParamEyeBallX": -0.45,
+            "ParamBrowLY": -0.25,
             "ParamMouthForm": 0.55,
+            "ParamCheek": 1.0,
         },
         "surprised": {
             "label": "惊讶",
-            "ParamEyeLOpen": 1.22,
-            "ParamEyeROpen": 1.22,
-            "ParamMouthOpenY": 0.62,
+            "ParamAngleY": 5.0,
+            "ParamEyeLOpen": 1.24,
+            "ParamEyeROpen": 1.24,
+            "ParamBrowLY": 0.85,
+            "ParamMouthOpenY": 0.72,
             "ParamMouthForm": -0.15,
+            "ParamCheek": 0.2,
         },
         "focus": {
             "label": "专注",
             "ParamAngleY": 4.0,
             "ParamEyeLOpen": 0.88,
             "ParamEyeROpen": 0.88,
+            "ParamBrowLY": -0.35,
             "ParamMouthForm": 0.0,
+            "ParamCheek": 0.0,
         },
     }
     return params, expressions
@@ -785,10 +659,24 @@ def forge_rig2d_from_image(
 
 
 def _normalize_layer_png(raw_bytes: bytes, target_size: tuple[int, int]) -> Image.Image:
-    im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+    im = refine_layer_alpha(Image.open(io.BytesIO(raw_bytes)))
     if im.size != target_size:
         im = im.resize(target_size, Image.Resampling.LANCZOS)
     return im
+
+
+def _compute_rig_qa(rig_dir: Path, rig: dict[str, Any]) -> dict[str, Any]:
+    matched_imgs: dict[str, Image.Image] = {}
+    for ly in rig.get("layers") or []:
+        if ly.get("uploaded") and ly.get("file"):
+            fp = rig_dir / str(ly["file"])
+            if fp.is_file():
+                try:
+                    with Image.open(fp) as im:
+                        matched_imgs[str(ly["id"])] = im.copy()
+                except OSError:
+                    pass
+    return validate_layer_pack(matched_imgs)
 
 
 def _recomposite_character_from_layers(rig_dir: Path, rig: dict[str, Any]) -> None:
@@ -851,39 +739,21 @@ def replace_rig2d_layer(
     rig["updated_at"] = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
     if uploaded_count >= 2:
         _recomposite_character_from_layers(rig_dir, rig)
+    rig["qa_report"] = _compute_rig_qa(rig_dir, rig)
     _write_rig_json(rig_dir, rig)
     return rig
 
 
-def import_multilayer_zip(rig_dir: Path, zip_bytes: bytes) -> dict[str, Any]:
-    """Import a ZIP of named transparent PNG layers into true multi-layer Live2D mode."""
-    if len(zip_bytes) > 64 * 1024 * 1024:
-        raise ValueError("多图层压缩包不能超过 64 MB。")
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
-    except zipfile.BadZipFile as exc:
-        raise ValueError("请上传包含透明 PNG 图层的 .zip 压缩包。") from exc
-
-    matched_files: dict[str, bytes] = {}
-    with zf:
-        for info in zf.infolist()[:120]:
-            if info.is_dir():
-                continue
-            rel = info.filename.replace("\\", "/")
-            if rel.startswith("__MACOSX/") or not rel.lower().endswith(".png"):
-                continue
-            slot_id = match_slot_from_filename(rel)
-            if slot_id and slot_id not in matched_files:
-                matched_files[slot_id] = zf.read(info)
-
-    if not matched_files:
-        expected = ", ".join(s["filename"] for s in LAYER_SLOTS[:6])
-        raise ValueError(f"压缩包中未匹配到标准图层命名（示例：{expected}）。")
-
-    # Determine unified canvas size from first uploaded layer (capped at MAX_FORGE_HEIGHT)
-    first_bytes = next(iter(matched_files.values()))
-    im0 = Image.open(io.BytesIO(first_bytes)).convert("RGBA")
-    w, h = im0.size
+def _commit_matched_layer_images(
+    rig_dir: Path,
+    matched_lists: dict[str, list[Image.Image]],
+    *,
+    original_sizes: dict[str, tuple[int, int]],
+    unmatched_names: list[str],
+) -> dict[str, Any]:
+    """Align, composite sub-layers (e.g. L/R eyes), decontaminate edges, QA & rig 13 slots."""
+    first_im = next(iter(matched_lists.values()))[0]
+    w, h = first_im.size
     if h > MAX_FORGE_HEIGHT:
         sc = MAX_FORGE_HEIGHT / float(h)
         w = max(64, int(round(w * sc)))
@@ -892,20 +762,34 @@ def import_multilayer_zip(rig_dir: Path, zip_bytes: bytes) -> dict[str, Any]:
     rig_dir.mkdir(parents=True, exist_ok=True)
     layers_dir = rig_dir / "layers"
     layers_dir.mkdir(parents=True, exist_ok=True)
+    for old_png in layers_dir.glob("*.png"):
+        try:
+            old_png.unlink()
+        except OSError:
+            pass
 
-    # Composite all matched layers to compute true anatomy landmarks & FK bones
     comp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     layers_meta = _default_layer_entries()
+    final_by_slot: dict[str, Image.Image] = {}
+
     for ly in layers_meta:
         lid = str(ly["id"])
-        if lid in matched_files:
-            norm = _normalize_layer_png(matched_files[lid], (w, h))
-            rel = f"layers/{lid}.png"
-            norm.save(rig_dir / rel, format="PNG", optimize=True)
-            comp.alpha_composite(norm)
-            ly["file"] = rel
-            ly["uploaded"] = True
-            ly["visible"] = True
+        ims = matched_lists.get(lid)
+        if not ims:
+            continue
+        merged = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        for raw_im in ims:
+            clean_im = refine_layer_alpha(raw_im)
+            if clean_im.size != (w, h):
+                clean_im = clean_im.resize((w, h), Image.Resampling.LANCZOS)
+            merged.alpha_composite(clean_im)
+        rel = f"layers/{lid}.png"
+        merged.save(rig_dir / rel, format="PNG", optimize=True)
+        comp.alpha_composite(merged)
+        final_by_slot[lid] = merged
+        ly["file"] = rel
+        ly["uploaded"] = True
+        ly["visible"] = True
 
     comp.save(rig_dir / "character.png", format="PNG", optimize=True)
     rgba_arr = np.asarray(comp, dtype=np.uint8)
@@ -925,6 +809,9 @@ def import_multilayer_zip(rig_dir: Path, zip_bytes: bytes) -> dict[str, Any]:
     (rig_dir / "icon.jpg").write_bytes(make_headshot_icon(comp, bbox))
     lm = estimate_landmarks(rgba_arr, bbox, framing="auto")
     params, expressions = _default_params_and_expressions()
+    qa = validate_layer_pack(
+        final_by_slot, original_sizes=original_sizes, unmatched_names=unmatched_names
+    )
     rig: dict[str, Any] = {
         "schema": RIG_SCHEMA_VERSION,
         "render_mode": "multi_layer",
@@ -936,13 +823,89 @@ def import_multilayer_zip(rig_dir: Path, zip_bytes: bytes) -> dict[str, Any]:
         "landmarks": lm,
         "bones": build_fk_bone_tree(lm),
         "layers": layers_meta,
-        "uploaded_layers_count": len(matched_files),
-        "matched_slots": sorted(matched_files.keys()),
+        "uploaded_layers_count": len(final_by_slot),
+        "matched_slots": sorted(final_by_slot.keys()),
+        "qa_report": qa,
         "params": params,
         "expressions": expressions,
     }
     _write_rig_json(rig_dir, rig)
     return rig
+
+
+def import_multilayer_psd(rig_dir: Path, psd_bytes: bytes) -> dict[str, Any]:
+    """Import a layered Adobe `.psd` (Photoshop / See-Through / Cubism) into 13-slot Live2D."""
+    if len(psd_bytes) > 96 * 1024 * 1024:
+        raise ValueError("PSD 文件不能超过 96 MB。")
+    canvas_size, raw_layers = extract_psd_layers(psd_bytes)
+    matched_lists: dict[str, list[Image.Image]] = {}
+    original_sizes: dict[str, tuple[int, int]] = {}
+    unmatched: list[str] = []
+    for lname, im in raw_layers:
+        slot_id = match_slot_from_filename(lname)
+        if slot_id:
+            matched_lists.setdefault(slot_id, []).append(im)
+            original_sizes[lname] = canvas_size
+        else:
+            unmatched.append(lname)
+    if not matched_lists:
+        expected = ", ".join(s["filename"] for s in LAYER_SLOTS[:6])
+        raise ValueError(
+            f"PSD 中未识别到标准图层名（示例：{expected} 或中文/日文/See-Through 图层名）。"
+        )
+    return _commit_matched_layer_images(
+        rig_dir, matched_lists, original_sizes=original_sizes, unmatched_names=unmatched
+    )
+
+
+def import_multilayer_zip(rig_dir: Path, zip_bytes: bytes) -> dict[str, Any]:
+    """Import a ZIP of named transparent PNG layers into true multi-layer Live2D mode."""
+    if len(zip_bytes) > 64 * 1024 * 1024:
+        raise ValueError("多图层压缩包不能超过 64 MB。")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("请上传包含透明 PNG 图层的 .zip 压缩包或分层 .psd 文件。") from exc
+
+    matched_lists: dict[str, list[Image.Image]] = {}
+    original_sizes: dict[str, tuple[int, int]] = {}
+    unmatched: list[str] = []
+    with zf:
+        for info in zf.infolist()[:160]:
+            if info.is_dir():
+                continue
+            rel = info.filename.replace("\\", "/")
+            base_name = Path(rel).name
+            if (
+                rel.startswith("__MACOSX/")
+                or base_name.startswith("_")
+                or not rel.lower().endswith(".png")
+            ):
+                continue
+            slot_id = match_slot_from_filename(rel)
+            if slot_id:
+                im = Image.open(io.BytesIO(zf.read(info))).convert("RGBA")
+                matched_lists.setdefault(slot_id, []).append(im)
+                original_sizes[base_name] = im.size
+            else:
+                unmatched.append(base_name)
+
+    if not matched_lists:
+        expected = ", ".join(s["filename"] for s in LAYER_SLOTS[:6])
+        raise ValueError(f"压缩包中未匹配到标准图层命名（示例：{expected}）。")
+
+    return _commit_matched_layer_images(
+        rig_dir, matched_lists, original_sizes=original_sizes, unmatched_names=unmatched
+    )
+
+
+def import_multilayer_archive(
+    rig_dir: Path, raw_bytes: bytes, filename: str = ""
+) -> dict[str, Any]:
+    """Unified multi-layer importer supporting both `.zip` PNG packs and layered `.psd` files."""
+    if raw_bytes[:4] == b"8BPS" or filename.lower().endswith(".psd"):
+        return import_multilayer_psd(rig_dir, raw_bytes)
+    return import_multilayer_zip(rig_dir, raw_bytes)
 
 
 def update_rig2d_config(

@@ -31,10 +31,16 @@ from elara_omni.config import DATA_DIR, resolve_devhub_root
 from elara_omni.live2d_forge import (
     export_rig2d_zip,
     forge_rig2d_from_image,
-    import_multilayer_zip,
+    import_multilayer_archive,
     make_headshot_icon,
     replace_rig2d_layer,
     update_rig2d_config,
+)
+from elara_omni.live2d_spec import (
+    CANONICAL_LAYER_SPEC,
+    SPEC_SCHEMA_VERSION,
+    build_standard_template_zip,
+    inspect_workstation_pipeline,
 )
 
 AVATARS_DIR = DATA_DIR / "avatars"
@@ -551,12 +557,37 @@ class AvatarHub:
             raise ValueError("单张透明图层不能超过 16 MB。")
         return replace_rig2d_layer(self._rig2d_dir(avatar_id), slot_id, png_bytes)
 
-    def import_rig2d_layers_zip(self, avatar_id: str, zip_b64: str) -> dict[str, Any]:
+    def import_rig2d_layers_zip(
+        self, avatar_id: str, zip_b64: str, *, filename: str = ""
+    ) -> dict[str, Any]:
         raw = zip_b64.strip()
         if raw.startswith("data:") and "," in raw:
             raw = raw.split(",", 1)[1].strip()
-        zbytes = base64.b64decode(raw, validate=False)
-        return import_multilayer_zip(self._rig2d_dir(avatar_id), zbytes)
+        raw_bytes = base64.b64decode(raw, validate=False)
+        return import_multilayer_archive(self._rig2d_dir(avatar_id), raw_bytes, filename=filename)
+
+    def get_live2d_spec_and_pipeline(
+        self, comfyui_url: str = "http://127.0.0.1:8188"
+    ) -> dict[str, Any]:
+        return {
+            "schema": SPEC_SCHEMA_VERSION,
+            "slots": [
+                {
+                    "order": s["order"],
+                    "id": s["id"],
+                    "filename": s["filename"],
+                    "name": s["name"],
+                    "required": s["required"],
+                    "clip_mask": s["clip_mask"],
+                    "tip": s["tip"],
+                }
+                for s in CANONICAL_LAYER_SPEC
+            ],
+            "pipeline": inspect_workstation_pipeline(comfyui_url=comfyui_url),
+        }
+
+    def build_live2d_template_zip(self) -> bytes:
+        return build_standard_template_zip()
 
     def export_rig2d(self, avatar_id: str) -> bytes:
         return export_rig2d_zip(self._rig2d_dir(avatar_id))
