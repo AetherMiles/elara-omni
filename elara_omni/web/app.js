@@ -26,6 +26,7 @@
     streamSteps: [],
     streamRaf: 0,
     pinnedToBottom: true,
+    _suppressScrollTrack: false,
     lastConvSig: "",
     lastQrToken: "",
     editingChannelId: "",
@@ -148,9 +149,13 @@
     for (const v of ["home", "chat", "bots", "companion", "avatars", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
       $(`view-${v}`).classList.toggle("hidden", v !== name);
     }
-    document.querySelectorAll(".sb-nav-btn").forEach((b) => {
+    document.querySelectorAll(".sb-nav-btn[data-nav]").forEach((b) => {
       b.classList.toggle("active", b.dataset.nav === name);
     });
+    if (["chat", "hive", "avatars", "skydive", "agents", "apihub", "evolve"].includes(name)) {
+      $("sb-nav-more")?.classList.remove("collapsed");
+      $("btn-sb-more-toggle")?.classList.add("expanded");
+    }
     const isChat = name === "chat";
     $("btn-back").classList.toggle("hidden", isChat || isDesktop());
     $("btn-model-capsule").classList.toggle("hidden", !isChat);
@@ -222,10 +227,20 @@
     toast(`已切换至：${names[route] || route}`, "ok");
   }
 
+  function getAgentModelChoice(agent) {
+    if (!agent || agent.builtin) return null;
+    const list = Array.isArray(agent.models) ? agent.models : [];
+    const selId = agent.selected_model || agent.auth?.credentials?.model || "";
+    const hit = list.find((m) => m.id === selId) || list[0] || null;
+    return hit
+      ? { id: hit.id, name: hit.name || shortModel(hit.id), credits: hit.credits || "", free: Boolean(hit.free) }
+      : (selId ? { id: selId, name: shortModel(selId), credits: "", free: false } : null);
+  }
+
   function updateEngineBadges() {
     const s = state.boot?.settings || {};
     const route = s.billing_route || "deepseek_account";
-    const a = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId) || { name: "ELARA Omni" };
+    const a = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId) || { id: "elara", name: "ELARA Omni", builtin: true };
     const chs = state.boot?.channels || [];
     let c = chs.find((x) => x.id === state.selectedChannelId) || chs[0];
     if (route === "local_free") {
@@ -235,12 +250,22 @@
     const mName = c ? shortModel(c.model) : "V4.1 Flash";
     const rTag = ROUTE_LABELS[route] || "账号额度";
     $("chip-engine-lbl").textContent = a.name;
-    $("header-pill-text").textContent = route === "local_free"
-      ? `${mName} · 本地 ¥0`
-      : `${mName} · ${eff} · ${rTag}`;
+
+    if (!a.builtin && a.id !== "elara") {
+      const am = getAgentModelChoice(a);
+      const dispModel = am ? am.name : mName;
+      const credShort = am?.free ? " · 0x免费" : (am?.credits ? ` · ${am.credits.replace(/\s*积分$/, "")}` : "");
+      $("header-pill-text").textContent = `${a.name} · ${dispModel}${credShort}`;
+      if ($("insp-model-val")) $("insp-model-val").textContent = dispModel;
+      if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${a.name} · ${dispModel}`;
+    } else {
+      $("header-pill-text").textContent = route === "local_free"
+        ? `${mName} · 本地 ¥0`
+        : `${mName} · ${eff} · ${rTag}`;
+      if ($("insp-model-val") && c) $("insp-model-val").textContent = mName;
+      if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${mName} (${rTag})`;
+    }
     if ($("active-ch-tag") && c) $("active-ch-tag").textContent = mName;
-    if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${mName} (${rTag})`;
-    if ($("insp-model-val") && c) $("insp-model-val").textContent = mName;
     if ($("insp-effort-val")) $("insp-effort-val").textContent = eff;
     if ($("insp-steps-val")) $("insp-steps-val").textContent = `${Number(s.max_tool_steps || 24)} 步`;
     $("btn-toggle-plan").classList.toggle("on", Boolean(s.plan_mode));
@@ -655,8 +680,26 @@
   // ── Smart Scroll & Surgical Zero-Flicker Streaming ──
   function maybeScrollBottom(force = false) {
     const sc = $("messages-scroll");
+    if (!sc) return;
+    if (force) state.pinnedToBottom = true;
     if (force || state.pinnedToBottom) {
+      state._suppressScrollTrack = true;
       sc.scrollTop = sc.scrollHeight;
+      $("btn-scroll-bottom")?.classList.add("hidden");
+      if (force) {
+        requestAnimationFrame(() => {
+          if (state.pinnedToBottom) sc.scrollTop = sc.scrollHeight;
+          requestAnimationFrame(() => {
+            if (state.pinnedToBottom) sc.scrollTop = sc.scrollHeight;
+            state._suppressScrollTrack = false;
+          });
+        });
+        setTimeout(() => {
+          if (state.pinnedToBottom) sc.scrollTop = sc.scrollHeight;
+        }, 70);
+      } else {
+        requestAnimationFrame(() => { state._suppressScrollTrack = false; });
+      }
     }
   }
 
@@ -1594,7 +1637,7 @@
     if (authSheetProceed) authSheetProceed();
   };
 
-  // ── Model & Thinking Effort Bottom Sheet ──
+  // ── Model & Thinking Effort Bottom Sheet (Per-Engine Models + Credits/Quota!) ──
   function openModelSheet() {
     updateRouteUI();
     const curEff = state.boot?.settings?.thinking_effort || "high";
@@ -1605,6 +1648,85 @@
     document.querySelectorAll("#steps-bar .effort-btn").forEach((b) => {
       b.classList.toggle("active", Number(b.dataset.steps) === curSteps);
     });
+
+    const curAgent = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId) || { id: "elara", name: "ELARA Omni", builtin: true };
+    const isExtEngine = !curAgent.builtin && curAgent.id !== "elara";
+    const isNonDsExt = isExtEngine && curAgent.id !== "dsh";
+
+    const engWrap = $("sheet-engine-models-wrap");
+    const dsWrap = $("sheet-ds-only-wrap");
+    const chWrap = $("sheet-channels-wrap");
+    if (engWrap) engWrap.classList.toggle("hidden", !isExtEngine);
+    if (dsWrap) dsWrap.classList.toggle("hidden", isNonDsExt);
+    if (chWrap) chWrap.classList.toggle("hidden", isNonDsExt);
+
+    if (isExtEngine && engWrap) {
+      const q = curAgent.quota || {};
+      const models = Array.isArray(curAgent.models) ? curAgent.models : [];
+      const curChoice = getAgentModelChoice(curAgent);
+      if ($("sheet-engine-models-title")) {
+        $("sheet-engine-models-title").textContent = `${curAgent.name} · 积分与可选模型（${models.length} 个）`;
+      }
+      const qBox = $("sheet-engine-quota");
+      if (qBox) {
+        const authTxt = curAgent.auth?.authenticated
+          ? `<span class="tag-pill ok">${esc(curAgent.auth?.label || "已认证")}</span>`
+          : '<span class="tag-pill warn">尚未登录</span>';
+        const linkHtml = q.console_url
+          ? `<a class="act-pill soft" style="height:26px;font-size:11.5px;text-decoration:none;" href="${esc(q.console_url)}" target="_blank" rel="noopener">${esc(q.console_label || "查看积分余额 ↗")}</a>`
+          : "";
+        qBox.innerHTML = `
+          <div class="engine-quota-top">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              ${agentAvatarHtml(curAgent, 26)}
+              <span class="engine-quota-summary">${esc(q.summary || `${curAgent.name} 可用模型目录`)}</span>
+              ${authTxt}
+            </div>
+            ${linkHtml}
+          </div>
+          ${q.detail ? `<div class="engine-quota-detail">${esc(q.detail)}</div>` : ""}
+        `;
+      }
+      const emBox = $("sheet-engine-models");
+      if (emBox) {
+        emBox.innerHTML = "";
+        for (const m of models) {
+          const active = curChoice && curChoice.id === m.id;
+          const row = document.createElement("div");
+          row.className = "group-row no-ico clickable";
+          const credHtml = m.credits
+            ? `<span class="credit-pill ${m.free ? "free" : ""}">${esc(m.credits)}</span>`
+            : "";
+          const ctxTxt = m.context_window ? `${fmtTok(m.context_window)} 上下文` : "";
+          const subParts = [m.id, ctxTxt, m.desc].filter(Boolean);
+          row.innerHTML = `
+            <div class="row-body">
+              <div class="row-title">${esc(m.name || m.id)} ${active ? '<span class="tag-pill active">使用中</span>' : ""} ${credHtml}</div>
+              <div class="row-sub">${esc(subParts.join(" · "))}</div>
+            </div>
+            <span class="chev">›</span>
+          `;
+          row.onclick = async () => {
+            const r = await api("/api/agents/credentials", {
+              method: "POST",
+              body: JSON.stringify({ agent_id: curAgent.id, model: m.id }),
+            });
+            if (r?.ok && r.agents) {
+              state.boot.agents = r.agents;
+              updateEngineBadges();
+              $("model-sheet").classList.add("hidden");
+              toast(`已切换 ${curAgent.name} 模型：${m.name || m.id}${m.credits ? `（${m.credits}）` : ""}`, "ok");
+            } else {
+              toast(r?.error || "切换模型失败", "err");
+            }
+          };
+          emBox.appendChild(row);
+        }
+        if (!models.length) {
+          emBox.innerHTML = '<div class="group-row no-ico"><div class="row-sub">该引擎使用默认模型配置。</div></div>';
+        }
+      }
+    }
 
     const curCh = (state.boot?.channels || []).find((c) => c.id === state.selectedChannelId);
     const dsModels = state.boot?.account?.models || [];
@@ -1646,13 +1768,14 @@
       const authPill = ok
         ? (authed ? '<span class="tag-pill ok">已认证</span>' : '<span class="tag-pill warn">需登录</span>')
         : "";
+      const mCnt = Array.isArray(a.models) && a.models.length ? ` · ${a.models.length} 模型` : "";
       const row = document.createElement("div");
       row.className = "group-row clickable";
       row.innerHTML = `
         ${agentAvatarHtml(a, 34)}
         <div class="row-body">
           <div class="row-title">${esc(a.name)} ${a.id === state.selectedAgentId ? '<span class="tag-pill active">当前</span>' : ""} ${authPill}</div>
-          <div class="row-sub">${ok ? `${esc(a.auth?.label || "已就绪")} · ${esc(a.version)}` : broken ? "安装不完整 · 点去重装" : "未安装（去 Agent 中心安装）"}</div>
+          <div class="row-sub">${ok ? `${esc(a.auth?.label || "已就绪")} · ${esc(a.version)}${mCnt}` : broken ? "安装不完整 · 点去重装" : "未安装（去 Agent 中心安装）"}</div>
         </div>
         <span class="chev">›</span>
       `;
@@ -1661,10 +1784,12 @@
         const applySwitch = () => {
           state.selectedAgentId = a.id;
           updateEngineBadges();
-          toast(`当前引擎：${a.name}`, "ok");
+          toast(`当前引擎：${a.name}${a.models?.length ? "（可在上方任选模型）" : ""}`, "ok");
+          // Keep sheet open so user can immediately inspect credits & pick that engine's model!
+          openModelSheet();
         };
-        $("model-sheet").classList.add("hidden");
         if (!authed) {
+          $("model-sheet").classList.add("hidden");
           openAgentAuthSheet(a, { onProceed: applySwitch });
         } else {
           applySwitch();
@@ -2019,11 +2144,15 @@
     try {
       const d = await api("/api/network/diagnose");
       box.classList.remove("hidden");
-      box.classList.toggle("is-warn", !d.firewall_allowed);
-      box.classList.toggle("is-ok", Boolean(d.firewall_allowed));
-      $("lan-diag-title").textContent = d.firewall_allowed
-        ? `✓ 局域网端口已放行（${d.lan_ip}:${d.http_port}）`
-        : `⚠ 检测到 Windows 防火墙拦截手机连接（${d.lan_ip}:${d.http_port}）`;
+      const hasThirdParty = Boolean(d.third_party_firewall);
+      const blocked = !d.firewall_allowed || hasThirdParty;
+      box.classList.toggle("is-warn", blocked);
+      box.classList.toggle("is-ok", !blocked);
+      $("lan-diag-title").textContent = !d.firewall_allowed
+        ? `⚠ 检测到 Windows 防火墙拦截手机连接（${d.lan_ip}:${d.http_port}）`
+        : (hasThirdParty
+          ? `⚠ 检测到第三方防火墙「${d.third_party_firewall}」可能拦截局域网（${d.lan_ip}:${d.http_port}）`
+          : `✓ 局域网端口已放行（${d.lan_ip}:${d.http_port}）`);
       $("lan-diag-sub").textContent = (d.issues && d.issues.length)
         ? d.issues.join(" ")
         : "同一 Wi-Fi 或手机热点下可直接扫码或输入 6 位短码秒连本机。";
@@ -2097,9 +2226,10 @@
 
   // ── Smart Scroll Tracker ──
   $("messages-scroll").addEventListener("scroll", () => {
+    if (state._suppressScrollTrack) return;
     const sc = $("messages-scroll");
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    state.pinnedToBottom = dist < 72;
+    state.pinnedToBottom = dist < 84;
     $("btn-scroll-bottom").classList.toggle("hidden", dist < 180);
   }, { passive: true });
   $("btn-scroll-bottom").onclick = () => {
@@ -2109,16 +2239,54 @@
   };
 
   // ── Event Bindings ──
-  $("btn-sidebar-toggle").onclick = () => {
+  const toggleDesktopSidebar = () => {
     if (isDesktop()) $("sidebar").classList.toggle("desktop-collapsed");
     else { $("sidebar").classList.add("open"); $("drawer-backdrop").classList.remove("hidden"); }
   };
+  $("btn-sidebar-toggle").onclick = toggleDesktopSidebar;
+  $("btn-sb-collapse")?.addEventListener("click", toggleDesktopSidebar);
+  $("btn-sb-search-toggle")?.addEventListener("click", () => {
+    const box = $("sb-search-box");
+    if (!box) return;
+    const willOpen = box.classList.contains("collapsed");
+    box.classList.toggle("collapsed", !willOpen);
+    $("btn-sb-search-toggle")?.classList.toggle("active", willOpen);
+    if (willOpen) setTimeout(() => $("conv-search")?.focus(), 20);
+    else if ($("conv-search")?.value) {
+      $("conv-search").value = "";
+      refreshConversations();
+    }
+  });
+  $("conv-search")?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      $("conv-search").value = "";
+      $("sb-search-box")?.classList.add("collapsed");
+      $("btn-sb-search-toggle")?.classList.remove("active");
+      refreshConversations();
+    }
+  });
+  $("btn-sb-more-toggle")?.addEventListener("click", () => {
+    const more = $("sb-nav-more");
+    if (!more) return;
+    const exp = more.classList.toggle("collapsed") === false;
+    $("btn-sb-more-toggle").classList.toggle("expanded", exp);
+  });
+  $("btn-sb-bots-toggle")?.addEventListener("click", () => {
+    const strip = $("sb-bots-strip");
+    if (!strip) return;
+    const col = strip.classList.toggle("collapsed");
+    $("btn-sb-bots-toggle").classList.toggle("collapsed", col);
+  });
+  $("btn-sb-bots-add")?.addEventListener("click", () => {
+    setView("bots");
+    botsHub?.startWizard?.();
+  });
   $("drawer-backdrop").onclick = closeOverlays;
   $("btn-back").onclick = () => setView("chat");
   $("btn-brand-home").onclick = () => setView("home");
   $("btn-inspector-toggle").onclick = () => toggleInspector();
 
-  document.querySelectorAll(".sb-nav-btn").forEach((b) => { b.onclick = () => {setView(b.dataset.nav); if(b.dataset.nav==="chat" && !state.activeConvId && state.boot?.conversations?.length) selectConversation(state.boot.conversations[0].id);}; });
+  document.querySelectorAll(".sb-nav-btn[data-nav]").forEach((b) => { b.onclick = () => {setView(b.dataset.nav); if(b.dataset.nav==="chat" && !state.activeConvId && state.boot?.conversations?.length) selectConversation(state.boot.conversations[0].id);}; });
   $("btn-nav-features").onclick = () => setView("features");
     $("btn-nav-settings").onclick = () => setView("settings");
     $("btn-nav-host").onclick = () => {
@@ -2813,6 +2981,7 @@
   // ── Unified Mobile <-> PC Host Linkage & Fixed Zero-Play-Icon QR Scanner ──
   let hlQrStream = null;
   let hlQrTimer = null;
+  let hlConnecting = false;
   const loadSavedHosts = () => { try { return JSON.parse(localStorage.getItem("elara_hosts") || "[]"); } catch { return []; } };
   const saveSavedHosts = (list) => localStorage.setItem("elara_hosts", JSON.stringify(list));
 
@@ -2828,8 +2997,22 @@
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return "";
     const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const hit = window.jsQR(data.data, data.width, data.height, { inversionAttempts: "dontInvert" });
+    const hit = window.jsQR(data.data, data.width, data.height, { inversionAttempts: "attemptBoth" });
     return hit && hit.data ? String(hit.data) : "";
+  }
+
+  async function handleDecodedQrPayload(rawValue) {
+    const cleaned = String(rawValue || "").trim();
+    if (!cleaned || hlConnecting) return;
+    hlConnecting = true;
+    stopHostQr();
+    try {
+      if ($("hl-status")) $("hl-status").textContent = `✓ 已识别二维码：${cleaned.slice(0, 64)}，正在连接…`;
+      toast("✓ 已识别二维码，正在连接电脑主机…", "ok");
+      await connectPcHostUrl(cleaned);
+    } finally {
+      hlConnecting = false;
+    }
   }
 
   async function connectPcHostUrl(rawUrl, label = "我的 Windows 主机") {
@@ -2968,12 +3151,12 @@
       if ($("hl-qr-status")) $("hl-qr-status").textContent = "将电脑配对二维码放入方框内自动识别…";
       const canvas = $("hl-qr-canvas");
       hlQrTimer = setInterval(async () => {
-        if (video.readyState < 2 || !video.videoWidth) return;
+        if (hlConnecting || video.readyState < 2 || !video.videoWidth) return;
         try {
           if (det) {
             const codes = await det.detect(video);
             if (codes && codes.length && codes[0].rawValue) {
-              connectPcHostUrl(codes[0].rawValue);
+              handleDecodedQrPayload(codes[0].rawValue);
               return;
             }
           }
@@ -2984,7 +3167,7 @@
           canvas.width = w; canvas.height = h;
           canvas.getContext("2d", { willReadFrequently: true }).drawImage(video, 0, 0, w, h);
           const found = decodeQrFromCanvas(canvas);
-          if (found) connectPcHostUrl(found);
+          if (found) handleDecodedQrPayload(found);
         } catch {}
       }, 240);
     } catch {

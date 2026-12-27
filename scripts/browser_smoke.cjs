@@ -253,6 +253,9 @@ async function main() {
       }
       document.querySelector('[data-nav="bots"]').click();
       await new Promise(r => setTimeout(r, 220));
+      const noDoubleBotSidebar = !document.querySelector(".bots-left-pane");
+      const hasMoreToggle = !!document.getElementById("btn-sb-more-toggle");
+      const hasRealJsQr = typeof window.jsQR === "function";
       const hasBotOnboardCta = !!document.getElementById("btn-bot-create-cta");
       document.getElementById("btn-bot-create-cta")?.click();
       await new Promise(r => setTimeout(r, 200));
@@ -260,6 +263,21 @@ async function main() {
       document.querySelector('[data-wiz-goal="work"]')?.click();
       await new Promise(r => setTimeout(r, 180));
       const hasBotStep2Create = !!document.getElementById("btn-bot-wiz-create");
+      // Live POST /api/bots + DELETE cleanup regression test
+      const botCreated = await fetch("/api/bots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Smoke测试Bot", goal_category: "work", agent_id: "elara" }),
+      }).then((r) => r.json()).catch(() => ({}));
+      const botCreateOk = Boolean(botCreated?.ok && botCreated?.bot?.id);
+      if (botCreated?.bot?.id) {
+        await fetch("/api/bots/" + encodeURIComponent(botCreated.bot.id), { method: "DELETE" }).catch(() => {});
+        if (botCreated?.conversation?.id) {
+          await fetch("/api/conversations/" + encodeURIComponent(botCreated.conversation.id), { method: "DELETE" }).catch(() => {});
+        }
+      }
+      // Verify Model Sheet renders per-engine models & quota container
+      const hasEngineModelsWrap = !!document.getElementById("sheet-engine-models-wrap");
       document.querySelector('[data-nav="avatars"]').click();
       await new Promise(r => setTimeout(r, 900));
       const avCards = document.querySelectorAll("#av-grid .av-card").length;
@@ -308,7 +326,7 @@ async function main() {
       const hasLanDiag = !!document.getElementById("lan-diag-box");
       const hasAdbBtn = !!document.getElementById("btn-lan-adb-reverse");
       return {
-        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, hasAdbBtn, hasBotOnboardCta, botWizardOpts, hasBotStep2Create, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, hasAdbBtn, noDoubleBotSidebar, hasMoreToggle, hasRealJsQr, botCreateOk, hasEngineModelsWrap, hasBotOnboardCta, botWizardOpts, hasBotStep2Create, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -317,6 +335,11 @@ async function main() {
     })()`);
     console.log("[4/5] Multi-View Navigation:", JSON.stringify(navCheck));
     assert.deepEqual(navCheck.seen, { chat: true, bots: true, companion: true, avatars: true, apihub: true, skydive: true, evolve: true, settings: true });
+    assert.equal(navCheck.noDoubleBotSidebar, true, "Bots view must not have a redundant double left sidebar");
+    assert.equal(navCheck.hasMoreToggle, true, "ChatGPT-style collapsible More nav drawer must exist");
+    assert.equal(navCheck.hasRealJsQr, true, "Real vendored jsQR decoder function must load");
+    assert.equal(navCheck.botCreateOk, true, "POST /api/bots must create a Bot successfully");
+    assert.equal(navCheck.hasEngineModelsWrap, true, "Per-engine models & credits container must exist in Model Sheet");
     assert.equal(navCheck.hasBotOnboardCta, true, "Bot onboarding CTA button must render");
     assert.equal(navCheck.botWizardOpts, 4, "Conversational Bot wizard must show 4 quick choices");
     assert.equal(navCheck.hasBotStep2Create, true, "Bot wizard Step 2 creation button must render");

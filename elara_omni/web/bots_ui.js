@@ -178,29 +178,22 @@ window.createBotsHub = function ({
     if (!strip) return;
     const bots = getBots();
     if (!bots.length) {
-      strip.innerHTML = `<button type="button" id="btn-sb-bot-first" class="sb-bot-add-pill">＋ 创建专属 Bot</button>`;
-      $("btn-sb-bot-first").onclick = () => {
-        setView("bots");
-        startWizard();
-      };
+      strip.innerHTML = `<div class="sb-bot-empty-hint">暂无 Bot，点右上 ＋ 创建</div>`;
       return;
     }
     strip.innerHTML = bots.slice(0, 8).map((b) => `
-      <button type="button" class="sb-bot-chip ${b.conv_id && b.conv_id === state.activeConvId ? "active" : ""}" data-sb-bot="${esc(b.id)}" title="${esc(b.name)} · ${esc(b.goal_summary || b.role || "")}">
+      <button type="button" class="sb-bot-row ${b.conv_id && b.conv_id === state.activeConvId ? "active" : ""}" data-sb-bot="${esc(b.id)}" title="${esc(b.name)} · ${esc(b.goal_summary || b.role || "")}">
         <img src="${esc(avatarIconFor(b.avatar_id, b.icon_url))}" alt="" />
-        <span>${esc(b.name)}</span>
+        <span class="sb-bot-row-name">${esc(b.name)}</span>
+        <span class="sb-bot-row-eng">${esc(b.agent_id || "elara")}</span>
       </button>
-    `).join("") + `<button type="button" id="btn-sb-bot-new" class="sb-bot-chip is-add" title="创建新 Bot">＋</button>`;
+    `).join("");
     strip.querySelectorAll("[data-sb-bot]").forEach((btn) => {
       btn.onclick = () => {
         const b = getBots().find((x) => x.id === btn.dataset.sbBot);
         if (b) openBotChat(b);
       };
     });
-    $("btn-sb-bot-new").onclick = () => {
-      setView("bots");
-      startWizard();
-    };
   }
 
   function renderOnboardingCard(hasBots) {
@@ -323,36 +316,31 @@ window.createBotsHub = function ({
     if (!listEl || !stageEl) return;
 
     const allBots = getBots();
+    $("bots-search-wrap")?.classList.toggle("hidden", allBots.length < 4);
     const q = searchQuery.trim().toLowerCase();
     const filtered = q
       ? allBots.filter((b) => (b.name + " " + (b.goal_summary || "") + " " + (b.role || "")).toLowerCase().includes(q))
       : allBots;
 
-    let leftHtml = "";
+    let pillsHtml = "";
     if (wizardActive) {
-      leftHtml += `
-        <div class="bot-list-item active is-draft">
-          <img src="${esc(wizardDraft.icon_url)}" class="bot-item-av" alt="" />
-          <div class="bot-item-body">
-            <div class="bot-item-name">${esc(wizardDraft.name || "Bot")}</div>
-            <div class="bot-item-sub">[待回答] 你最想先让我帮你…</div>
-          </div>
-        </div>`;
+      pillsHtml += `
+        <span class="bot-pill-tab active is-draft">
+          <img src="${esc(wizardDraft.icon_url)}" alt="" />
+          <span>${esc(wizardDraft.name || "新建 Bot…")}</span>
+        </span>`;
     }
     if (filtered.length) {
-      leftHtml += filtered.map((b) => `
-        <div class="bot-list-item ${!wizardActive && b.id === selectedBotId ? "active" : ""}" data-bot-item="${esc(b.id)}">
-          <img src="${esc(avatarIconFor(b.avatar_id, b.icon_url))}" class="bot-item-av" alt="" />
-          <div class="bot-item-body">
-            <div class="bot-item-name">${esc(b.name)}</div>
-            <div class="bot-item-sub">${esc(b.goal_summary || b.role || b.agent_id)}</div>
-          </div>
-          <button type="button" class="bot-item-del" data-bot-del="${esc(b.id)}" title="删除 Bot">✕</button>
-        </div>`).join("");
+      pillsHtml += filtered.map((b) => `
+        <span class="bot-pill-tab ${!wizardActive && b.id === selectedBotId ? "active" : ""}" data-bot-item="${esc(b.id)}" title="${esc(b.goal_summary || b.role || b.agent_id)}">
+          <img src="${esc(avatarIconFor(b.avatar_id, b.icon_url))}" alt="" />
+          <span>${esc(b.name)}</span>
+          <button type="button" class="bot-pill-del" data-bot-del="${esc(b.id)}" title="删除 Bot">✕</button>
+        </span>`).join("");
     } else if (!wizardActive) {
-      leftHtml = '<div class="bots-empty-note">还没有 Bot</div>';
+      pillsHtml = '<div class="bots-empty-note">专属 Bot · 为不同工作定制独立角色与驱动引擎</div>';
     }
-    listEl.innerHTML = leftHtml;
+    listEl.innerHTML = pillsHtml;
 
     listEl.querySelectorAll("[data-bot-item]").forEach((el) => {
       el.onclick = (ev) => {

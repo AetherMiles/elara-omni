@@ -425,9 +425,41 @@ def diagnose_lan_connectivity(http_port: int = 8765, udp_port: int = 8769) -> di
     firewall_allowed = True
     public_wifi = False
     clash_tun = False
+    third_party_firewall = ""
 
     if os.name == "nt":
         cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # 0. Detect third-party security firewalls (e.g. Huorong / Lenovo Anti-Virus / 360)
+        try:
+            ps_fw = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    (
+                        "Get-CimInstance -Namespace root/SecurityCenter2 "
+                        "-ClassName FirewallProduct -ErrorAction SilentlyContinue "
+                        "| Select-Object -ExpandProperty displayName"
+                    ),
+                ],
+                capture_output=True,
+                text=True,
+                errors="ignore",
+                timeout=3.5,
+                check=False,
+                creationflags=cf,
+            )
+            fw_names = [
+                ln.strip()
+                for ln in (ps_fw.stdout or "").splitlines()
+                if ln.strip() and "windows" not in ln.lower()
+            ]
+            if fw_names:
+                third_party_firewall = ", ".join(fw_names[:2])
+        except Exception:  # noqa: BLE001
+            pass
+
         # 1. Check if ELARA explicit TCP rule or current python.exe is allowed inbound
         try:
             r_elara = subprocess.run(
@@ -524,6 +556,13 @@ def diagnose_lan_connectivity(http_port: int = 8765, udp_port: int = 8769) -> di
             issues.append(
                 "当前 Wi-Fi / 热点被识别为「公用网络 (Public)」，默认拦截全部局域网入站连接。"
             )
+        if third_party_firewall:
+            issues.append(
+                f"检测到第三方安全防火墙「{third_party_firewall}」，它会接管并拦截手机到电脑 "
+                f"TCP {http_port} 的入站访问。请在该安全软件的「网络防护 / IP 协议控制」中放行 "
+                f"TCP {http_port}（或放行 python.exe）；若手机开了自身热点，也请先关闭手机 VPN，"
+                "或直接使用下方「🔌 USB 一键直连」零拦截打通。"
+            )
         if clash_tun:
             issues.append(
                 "检测到系统代理 TUN 虚拟网卡，如热点直连偶发超时，请在代理设置中"
@@ -539,6 +578,7 @@ def diagnose_lan_connectivity(http_port: int = 8765, udp_port: int = 8769) -> di
         "http_port": http_port,
         "udp_port": udp_port,
         "firewall_allowed": firewall_allowed,
+        "third_party_firewall": third_party_firewall,
         "public_wifi": public_wifi,
         "clash_tun": clash_tun,
         "issues": issues,

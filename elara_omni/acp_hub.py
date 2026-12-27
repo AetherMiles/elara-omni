@@ -97,6 +97,7 @@ class AgentCredentialStore:
             ),
             "region": region,
             "transport": transport,
+            "model": str(rec.get("model") or "").strip(),
             "verified_auth": bool(rec.get("verified_auth", False)),
             "verified_label": str(rec.get("verified_label") or ""),
             "verified_at": float(rec.get("verified_at") or 0.0),
@@ -123,6 +124,7 @@ class AgentCredentialStore:
         clear_pat: bool = False,
         region: str | None = None,
         transport: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         aid = agent_id.strip()
         if not aid:
@@ -142,6 +144,8 @@ class AgentCredentialStore:
                 tr = transport.strip().lower()
                 if tr in ("cli", "acp"):
                     rec["transport"] = tr
+            if model is not None:
+                rec["model"] = model.strip()[:120]
             data[aid] = rec
             self._save(data)
         return self.public_get(aid)
@@ -519,6 +523,331 @@ def probe_agent_auth(
         "label": label,
         "credentials": cred_pub,
         **meta,
+    }
+
+
+_WORKBUDDY_CLI_PRIORITY: tuple[str, ...] = (
+    "hy4.1-flash",
+    "hy4std",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-pro",
+    "kimi-k3.2-flash",
+    "kimi-k3.1-pro",
+    "glm-5.3-flash",
+    "glm-5.4",
+    "minimax-m4",
+    "qwen4-max",
+    "step-5",
+    "mimo-v2.6-pro",
+    "hy4.1-flash-paid",
+    "minimax-m4-highspeed",
+    "glm-5.3",
+    "glm-5.2",
+    "space-bunny",
+    "minimax-m3.1-flash",
+    "kimi-k3-1",
+    "kimi-k2.8-preview",
+)
+
+def _m(
+    mid: str,
+    name: str,
+    credits: str,
+    ctx: int,
+    desc: str,
+    *,
+    free: bool = False,
+) -> dict[str, Any]:
+    return {
+        "id": mid,
+        "name": name,
+        "credits": credits,
+        "free": free,
+        "context_window": ctx,
+        "desc": desc,
+    }
+
+
+_CURATED_AGENT_MODELS: dict[str, list[dict[str, Any]]] = {
+    "workbuddy": [
+        _m(
+            "hy4.1-flash",
+            "Hy4.1 Flash",
+            "0x 限时免费",
+            960000,
+            "Tencent · 极速多模态（免积分）",
+            free=True,
+        ),
+        _m("hy4std", "Hy4", "x0.29 积分", 960000, "Tencent · 旗舰智能体与多模态模型"),
+        _m(
+            "deepseek-v4.1-flash",
+            "DeepSeek-V4.1-Flash",
+            "x0.11 积分",
+            1000000,
+            "高性价比长上下文快思考",
+        ),
+        _m("deepseek-v4-pro", "DeepSeek-V4-Pro", "x0.51 积分", 1000000, "深度推理与复杂工程编码"),
+        _m("kimi-k3.2-flash", "Kimi-K3.2-Flash", "x0.10 积分", 1000000, "超长文档与代码极速分析"),
+        _m("glm-5.3-flash", "GLM-5.3-Flash", "x0.08 积分", 1000000, "轻量高频任务高性价比模型"),
+        _m("glm-5.4", "GLM-5.4", "x0.69 积分", 1000000, "智谱旗舰编程与 Agent 模型"),
+        _m("minimax-m4", "MiniMax-M4", "x0.35 积分", 1000000, "全能多轮推理与长上下文"),
+        _m("qwen4-max", "Qwen4-Max", "x0.53 积分", 1000000, "通义旗舰通用与代码模型"),
+        _m("step-5", "Step-5", "x0.33 积分", 1000000, "阶跃星辰多模态旗舰"),
+        _m("mimo-v2.6-pro", "Xiaomi MiMo-V2.6-Pro", "x0.13 积分", 1000000, "小米高效推理编程模型"),
+    ],
+    "qoder": [
+        _m("auto", "Qoder Auto（智能路由）", "按量积分", 256000, "自动匹配最合适代码模型"),
+        _m("qwen3-coder-plus", "Qwen3 Coder Plus", "官方积分", 256000, "代码生成、重构与测试专精"),
+        _m("claude-sonnet-4", "Claude Sonnet 4", "官方积分", 200000, "精准代码编辑与长上下文"),
+        _m("deepseek-v4", "DeepSeek V4", "低积分消耗", 256000, "高性价比推理与中文工程"),
+    ],
+    "dsh": [
+        _m("deepseek-flash", "V4.1 Flash", "官方余额/赠金", 1048576, "1M 上下文 · 视觉 · 极速"),
+        _m("deepseek-v4-pro", "V4 Pro", "官方余额/赠金", 1048576, "1M 上下文 · 深度思考"),
+        _m("deepseek-chat", "V3 Chat", "官方余额/API", 131072, "通用对话与编程"),
+        _m("deepseek-reasoner", "R1 Reasoner", "官方余额/API", 131072, "深度链式推理"),
+    ],
+    "claude": [
+        _m("sonnet", "Claude Sonnet（推荐）", "订阅/API", 200000, "Anthropic 日常编程主力"),
+        _m("opus", "Claude Opus", "高配额消耗", 200000, "最强复杂架构与疑难排错"),
+        _m("haiku", "Claude Haiku", "低配额消耗", 200000, "极速轻量问答与代码扫描"),
+    ],
+    "codex": [
+        _m("gpt-5.3-codex", "GPT-5.3 Codex", "ChatGPT/API", 400000, "OpenAI 最新编程 Agent 模型"),
+        _m("gpt-5.2-codex", "GPT-5.2 Codex", "ChatGPT/API", 400000, "稳定高速工程改码"),
+        _m("o4-mini", "o4-mini", "低消耗推理", 200000, "快速轻量推理模型"),
+    ],
+    "opencode": [
+        _m("deepseek/deepseek-chat", "DeepSeek Chat", "共享渠道", 131072, "ELARA 共享 Key"),
+        _m("deepseek/deepseek-reasoner", "DeepSeek Reasoner", "共享渠道", 131072, "深度推理"),
+        _m(
+            "anthropic/claude-sonnet-4-20250514",
+            "Claude Sonnet 4",
+            "共享渠道",
+            200000,
+            "Anthropic 主力",
+        ),
+    ],
+    "gemini": [
+        _m("gemini-2.5-pro", "Gemini 2.5 Pro", "Google 配额", 1048576, "1M 上下文多模态与复杂工程"),
+        _m(
+            "gemini-2.5-flash",
+            "Gemini 2.5 Flash",
+            "免费/高配额",
+            1048576,
+            "超快响应日常协作",
+            free=True,
+        ),
+    ],
+    "qwen": [
+        _m("qwen3-coder-plus", "Qwen3 Coder Plus", "通义配额", 262144, "通义千问开源代码专精"),
+        _m("qwen3-max", "Qwen3 Max", "通义配额", 262144, "旗舰综合推理"),
+    ],
+}
+
+
+def _load_workbuddy_local_catalog(
+    home: Path | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Read real WorkBuddy model catalog, credit multipliers & today's log usage locally."""
+    root = (home or Path.home()) / ".codebuddy"
+    ls_dir = root / "local_storage"
+    models: list[dict[str, Any]] = []
+    promo_free_ids: set[str] = set()
+    promo_note = ""
+
+    if ls_dir.is_dir():
+        candidates = sorted(
+            ls_dir.glob("*.info"),
+            key=lambda p: p.stat().st_mtime if p.is_file() else 0.0,
+            reverse=True,
+        )
+        for fp in candidates:
+            try:
+                if fp.stat().st_size > 2_000_000:
+                    continue
+                raw = json.loads(fp.read_text(encoding="utf-8", errors="ignore"))
+                rec = raw[0] if isinstance(raw, list) and raw and isinstance(raw[0], dict) else raw
+                inner = rec.get("data") if isinstance(rec, dict) else None
+                if not isinstance(inner, dict) or not isinstance(inner.get("models"), list):
+                    continue
+                for pr in inner.get("modelPromotions") or []:
+                    if not isinstance(pr, dict) or not pr.get("enabled"):
+                        continue
+                    disc = pr.get("discount") or {}
+                    if str(disc.get("discountedCredits") or "") == "0x" or disc.get("factor") == 0:
+                        for mid in pr.get("modelIds") or []:
+                            promo_free_ids.add(str(mid))
+                        hov = pr.get("hover") or {}
+                        if hov.get("textZh") and not promo_note:
+                            promo_note = str(hov["textZh"])
+                raw_models = [m for m in inner["models"] if isinstance(m, dict) and m.get("id")]
+                # Keep chat/agent models (exclude pure image/video generation endpoints)
+                prio_map = {mid: idx for idx, mid in enumerate(_WORKBUDDY_CLI_PRIORITY)}
+                filtered: list[dict[str, Any]] = []
+                for m in raw_models:
+                    mid = str(m["id"])
+                    if any(k in mid for k in ("image", "video", "kling")) or mid == "default":
+                        continue
+                    if mid == "hy4flash-free":
+                        continue
+                    cred_raw = str(m.get("credits") or "").strip()
+                    is_free = (
+                        mid in promo_free_ids
+                        or "0.00" in cred_raw
+                        or cred_raw.lower() in ("0x", "free")
+                    )
+                    if is_free:
+                        cred_lbl = "0x 限时免费"
+                    elif cred_raw:
+                        c_norm = cred_raw.replace("credits", "").strip()
+                        cred_lbl = f"{c_norm} 积分"
+                    else:
+                        cred_lbl = "标准积分"
+                    desc = str(m.get("descriptionZh") or m.get("descriptionEn") or "").strip()
+                    filtered.append(
+                        {
+                            "id": mid,
+                            "name": str(m.get("name") or mid),
+                            "credits": cred_lbl,
+                            "free": is_free,
+                            "context_window": int(m.get("maxInputTokens") or 200000),
+                            "desc": desc[:96],
+                            "_rank": prio_map.get(mid, 999),
+                        }
+                    )
+                filtered.sort(key=lambda x: (x["_rank"], x["id"]))
+                models = [{k: v for k, v in item.items() if k != "_rank"} for item in filtered[:22]]
+                if models:
+                    break
+            except (OSError, ValueError):
+                continue
+
+    if not models:
+        models = list(_CURATED_AGENT_MODELS["workbuddy"])
+
+    # Summarize recent local session credit events from ~/.codebuddy/logs (read-only, zero secrets)
+    sessions_today = 0
+    credits_today = 0.0
+    logs_root = root / "logs"
+    if logs_root.is_dir():
+        day_dirs = sorted(
+            [d for d in logs_root.iterdir() if d.is_dir() and d.name[:4].isdigit()],
+            reverse=True,
+        )
+        if day_dirs:
+            import re as _re
+
+            for lf in sorted(day_dirs[0].glob("*.log"))[:6]:
+                try:
+                    tail = lf.read_text(encoding="utf-8", errors="ignore")[-40_000:]
+                    for m_cr in _re.finditer(r"Credit received:.*?credit=([\d.]+)", tail):
+                        sessions_today += 1
+                        credits_today += float(m_cr.group(1))
+                except (OSError, ValueError):
+                    continue
+
+    free_cnt = sum(1 for m in models if m.get("free"))
+    summary_parts = [f"共 {len(models)} 个可用模型"]
+    if free_cnt:
+        summary_parts.append(f"{free_cnt} 个 0x 免费")
+    if sessions_today:
+        summary_parts.append(f"近期记录 {sessions_today} 次调用消耗 {credits_today:g} 积分")
+    quota = {
+        "summary": " · ".join(summary_parts),
+        "detail": (
+            f"{promo_note + ' · ' if promo_note else ''}"
+            "WorkBuddy CLI 本地接口暂不返回账户剩余总积分数字，已实时同步各模型消耗倍率"
+            "（选 0x 模型免扣积分），点右侧可直达官网查看总余额。"
+        ),
+        "console_url": "https://copilot.tencent.com",
+        "console_label": "查看 WorkBuddy 积分 ↗",
+        "credits_used_recent": round(credits_today, 4),
+        "sessions_recent": sessions_today,
+    }
+    return models, quota
+
+
+def discover_agent_models_and_quota(
+    agent_id: str,
+    creds: AgentCredentialStore | None = None,
+    *,
+    home: Path | None = None,
+) -> dict[str, Any]:
+    """Return selectable models, active selected model, and quota/credits info for an engine."""
+    cred_pub = creds.public_get(agent_id) if creds is not None else {}
+    saved_model = str(cred_pub.get("model") or "").strip()
+
+    if agent_id == "workbuddy":
+        models, quota = _load_workbuddy_local_catalog(home=home)
+        default_id = models[0]["id"] if models else "hy4.1-flash"
+        return {
+            "models": models,
+            "selected_model": saved_model or default_id,
+            "quota": quota,
+        }
+
+    curated = list(_CURATED_AGENT_MODELS.get(agent_id) or [])
+    default_id = curated[0]["id"] if curated else ""
+    quota_map: dict[str, dict[str, Any]] = {
+        "qoder": {
+            "summary": f"Qoder 官方积分制 · {len(curated)} 个常用模型",
+            "detail": (
+                "Qoder CLI 积分余额在 Qoder 官网账户页查看；"
+                "选择模型后每次对话自动注入 --model。"
+            ),
+            "console_url": "https://qoder.com",
+            "console_label": "查看 Qoder 积分 ↗",
+        },
+        "claude": {
+            "summary": "Claude Pro/Max 订阅或 Anthropic API 计费",
+            "detail": "可在下方切换 Sonnet / Opus / Haiku，执行时自动注入 --model。",
+            "console_url": "https://console.anthropic.com",
+            "console_label": "查看 Anthropic 额度 ↗",
+        },
+        "codex": {
+            "summary": "ChatGPT 订阅额度或 OpenAI API 计费",
+            "detail": "支持切换 GPT-5.3 Codex / GPT-5.2 Codex / o4-mini，执行时自动注入 -m。",
+            "console_url": "https://platform.openai.com/usage",
+            "console_label": "查看 OpenAI 额度 ↗",
+        },
+        "gemini": {
+            "summary": "Google AI Studio / Gemini CLI 配额",
+            "detail": "支持切换 Gemini 2.5 Pro / Flash。",
+            "console_url": "https://aistudio.google.com",
+            "console_label": "查看 Gemini 配额 ↗",
+        },
+        "qwen": {
+            "summary": "通义千问 OAuth / DashScope 配额",
+            "detail": "支持切换 Qwen3 Coder Plus / Qwen3 Max。",
+            "console_url": "https://bailian.console.aliyun.com",
+            "console_label": "查看百炼额度 ↗",
+        },
+        "opencode": {
+            "summary": "复用 ELARA 共享渠道或 OpenCode 本地认证",
+            "detail": "可在下方切换 provider/model。",
+            "console_url": "",
+            "console_label": "",
+        },
+        "dsh": {
+            "summary": "复用 DeepSeek 官方账号余额 / 赠金",
+            "detail": "与 ELARA 共用 DeepSeek 实时余额。",
+            "console_url": "https://platform.deepseek.com",
+            "console_label": "DeepSeek 平台 ↗",
+        },
+    }
+    return {
+        "models": curated,
+        "selected_model": saved_model or default_id,
+        "quota": quota_map.get(
+            agent_id,
+            {
+                "summary": "按该引擎自身配置计费",
+                "detail": "",
+                "console_url": "",
+                "console_label": "",
+            },
+        ),
     }
 
 
@@ -1142,6 +1471,11 @@ class AcpAgentHub:
                 if (desc.acp_args and cred_pub["transport"] == "acp")
                 else desc.transport
             )
+            mq = (
+                {"models": [], "selected_model": "", "quota": {}}
+                if desc.builtin
+                else discover_agent_models_and_quota(desc.id, creds=self.creds)
+            )
             out.append(
                 {
                     "id": desc.id,
@@ -1166,6 +1500,9 @@ class AcpAgentHub:
                     "running_count": len(running),
                     "installing": bool(inst and inst.get("status") == "running"),
                     "install_log": (inst or {}).get("log", "")[-600:],
+                    "models": mq["models"],
+                    "selected_model": mq["selected_model"],
+                    "quota": mq["quota"],
                     "auth": probe_agent_auth(
                         desc.id,
                         channels=channels,
@@ -1527,13 +1864,27 @@ class AcpAgentHub:
                 return ok_acp, text_acp
 
         tpl = list(desc.exec_template or [desc.binary, "{prompt}"])
+        sel_model = str(cred_pub.get("model") or "").strip()
+        model_args: list[str] = []
+        has_explicit_model = any(
+            x in ("--model", "-m") for x in (extra_args or [])
+        )
+        if sel_model and not has_explicit_model and sel_model.lower() != "auto":
+            if agent_id in ("workbuddy", "qoder", "claude"):
+                model_args = ["--model", sel_model]
+            elif agent_id in ("codex", "opencode", "gemini", "qwen"):
+                model_args = ["-m", sel_model]
         cmd: list[str] = []
         for i, part in enumerate(tpl):
             if i == 0:
                 cmd.append(bin_path)
                 if agent_id == "qoder" and cred_pub["region"] == "cn":
                     cmd.extend(["--config-dir", str(Path.home() / ".qoder-cn")])
+                if model_args and agent_id in ("workbuddy", "qoder", "claude", "gemini", "qwen"):
+                    cmd.extend(model_args)
             elif part == "{prompt}":
+                if model_args and agent_id in ("codex", "opencode"):
+                    cmd.extend(model_args)
                 if extra_args:
                     cmd.extend(extra_args)
                 cmd.append(prompt)

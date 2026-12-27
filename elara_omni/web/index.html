@@ -11,9 +11,9 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.29.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.30.0" />
   <link rel="stylesheet" href="/voice.css?v=31" />
-  <link rel="stylesheet" href="/call.css?v=33" />
+  <link rel="stylesheet" href="/call.css?v=34" />
   <link rel="stylesheet" href="/planner.css?v=31" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=31" />
@@ -21,60 +21,84 @@
 </head>
 <body data-theme="mist_blue">
   <div class="app-shell">
-    <!-- ── Left Sidebar ── -->
+    <!-- ── Left Sidebar (ChatGPT-Clean Minimal Navigation) ── -->
     <aside id="sidebar" class="sidebar">
       <div class="sb-top">
-        <div class="brand-row" id="btn-brand-home">
+        <div class="brand-row" id="btn-brand-home" title="回到工作台">
           <img src="/vendor/posters/elara_head.jpg?v=2" class="brand-avatar" alt="ELARA" />
           <div class="brand-meta">
             <div class="brand-name">ELARA Omni</div>
             <div id="evo-badge" class="brand-sub">ELARA Omni</div>
           </div>
         </div>
-        <button id="btn-new-chat" class="btn-new-chat">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新对话
-        </button>
+        <div class="sb-top-icons">
+          <button id="btn-sb-search-toggle" type="button" class="sb-ghost-ico" title="搜索对话 (Ctrl+K)">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+          <button id="btn-sb-collapse" type="button" class="sb-ghost-ico desktop-only" title="收起侧边栏">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+          </button>
+        </div>
       </div>
 
-      <!-- Linear / DSH Go Single-Column Clean Nav -->
+      <!-- ChatGPT-Clean 5-Row Primary Nav + Collapsible More Drawer -->
       <nav class="sb-nav">
-        <button class="sb-nav-btn active" data-nav="home"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>工作台</button>
-        <button class="sb-nav-btn" data-nav="chat">
-          <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>对话
+        <button id="btn-new-chat" type="button" class="sb-nav-btn is-primary-cta">
+          <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>新对话
         </button>
-        <button class="sb-nav-btn" data-nav="bots">
-          <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="13" rx="4"/><path d="M12 2v4M9 12h.01M15 12h.01M9.5 16c1.5 1 3.5 1 5 0"/></svg>专属 Bot
+        <button class="sb-nav-btn active" data-nav="home">
+          <svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>工作台
         </button>
         <button class="sb-nav-btn" data-nav="companion">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>伴侣与规划
         </button>
-        <button class="sb-nav-btn" data-nav="avatars">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M19 4l.8 2.2L22 7l-2.2.8L19 10l-.8-2.2L16 7l2.2-.8z"/></svg>数字人资产
+        <button class="sb-nav-btn" data-nav="bots">
+          <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="13" rx="4"/><path d="M12 2v4M9 12h.01M15 12h.01M9.5 16c1.5 1 3.5 1 5 0"/></svg>专属 Bot
         </button>
-        <button class="sb-nav-btn" data-nav="hive">
-          <svg viewBox="0 0 24 24"><polygon points="12 2 20 6.5 20 15.5 12 20 4 15.5 4 6.5 12 2"/><circle cx="12" cy="11" r="2.2"/></svg>蜂巢
+        <button id="btn-sb-more-toggle" type="button" class="sb-more-toggle">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+          <span>更多</span>
+          <svg class="sb-more-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </button>
-        <button class="sb-nav-btn" data-nav="skydive">
-          <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Skydive
-        </button>
-        <button class="sb-nav-btn" data-nav="agents">
-          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>Agent 中心
-        </button>
-        <button class="sb-nav-btn" data-nav="apihub">
-          <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>API 与模型
-        </button>
-        <button class="sb-nav-btn" data-nav="evolve">
-          <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>自主进化
-        </button>
+        <div id="sb-nav-more" class="sb-nav-more collapsed">
+          <button class="sb-nav-btn" data-nav="chat">
+            <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>当前对话
+          </button>
+          <button class="sb-nav-btn" data-nav="hive">
+            <svg viewBox="0 0 24 24"><polygon points="12 2 20 6.5 20 15.5 12 20 4 15.5 4 6.5 12 2"/><circle cx="12" cy="11" r="2.2"/></svg>蜂巢协作
+          </button>
+          <button class="sb-nav-btn" data-nav="avatars">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M19 4l.8 2.2L22 7l-2.2.8L19 10l-.8-2.2L16 7l2.2-.8z"/></svg>数字人资产
+          </button>
+          <button class="sb-nav-btn" data-nav="skydive">
+            <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Skydive
+          </button>
+          <button class="sb-nav-btn" data-nav="agents">
+            <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>Agent 中心
+          </button>
+          <button class="sb-nav-btn" data-nav="apihub">
+            <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>API 与模型
+          </button>
+          <button class="sb-nav-btn" data-nav="evolve">
+            <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>自主进化
+          </button>
+        </div>
       </nav>
 
-      <div id="sb-bots-strip" class="sb-bots-strip"></div>
-
-      <div class="search-pill">
+      <div id="sb-search-box" class="search-pill collapsed">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="conv-search" type="search" placeholder="搜索对话" />
-        <span class="kbd-hint">Ctrl K</span>
+        <input id="conv-search" type="search" placeholder="搜索对话…" />
+        <span class="kbd-hint">Esc</span>
       </div>
+
+      <div class="sb-group-head">
+        <button id="btn-sb-bots-toggle" type="button" class="sb-group-toggle">
+          <span>专属 Bot</span>
+          <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button id="btn-sb-bots-add" type="button" class="sb-group-add" title="新建专属 Bot">＋</button>
+      </div>
+      <div id="sb-bots-strip" class="sb-bots-strip"></div>
 
       <div class="sb-section-bar">
         <span class="sb-sec-label">最近对话</span>
@@ -276,19 +300,19 @@
         </div>
       </section>
 
-      <!-- ══ VIEW 1.2: CONVERSATIONAL GUIDED BOT STUDIO (Multi-Bot Workspace) ══ -->
+      <!-- ══ VIEW 1.2: CONVERSATIONAL GUIDED BOT STUDIO (Clean Single-Stage, No Double Sidebar) ══ -->
       <section id="view-bots" class="view-pane hidden">
         <div class="bots-shell">
-          <aside class="bots-left-pane">
-            <div class="bots-left-head">
-              <div class="bots-search-box">
+          <div class="bots-topbar">
+            <div id="bots-left-list" class="bots-top-pills"></div>
+            <div class="bots-top-acts">
+              <div id="bots-search-wrap" class="bots-search-box hidden">
                 <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                <input id="bots-search-in" type="search" placeholder="搜索 Bot" />
+                <input id="bots-search-in" type="search" placeholder="筛选 Bot" />
               </div>
-              <button type="button" id="btn-bots-plus" class="bots-plus-btn" title="创建新 Bot">＋</button>
+              <button type="button" id="btn-bots-plus" class="act-pill primary" style="height:32px;font-size:12.5px;">＋ 新建 Bot</button>
             </div>
-            <div id="bots-left-list" class="bots-left-list"></div>
-          </aside>
+          </div>
           <div id="bots-main-stage" class="bots-main-stage"></div>
         </div>
       </section>
@@ -1828,38 +1852,48 @@
         </div>
       </div>
 
-      <div class="section-eyebrow" style="padding-top:2px;">额度与路由模式</div>
-      <div id="sheet-route-bar" class="effort-row">
-        <button class="effort-btn active" data-route="deepseek_account">官方账号</button>
-        <button class="effort-btn" data-route="api_key">API Key</button>
-        <button class="effort-btn" data-route="local_free">本地 ¥0</button>
+      <div id="sheet-engine-models-wrap" class="hidden">
+        <div id="sheet-engine-models-title" class="section-eyebrow" style="padding-top:2px;">当前引擎额度与可选模型</div>
+        <div id="sheet-engine-quota" class="engine-quota-card"></div>
+        <div id="sheet-engine-models" class="group-card"></div>
       </div>
 
-      <div class="section-eyebrow" style="padding-top:2px;">思考深度</div>
-      <div id="effort-bar" class="effort-row">
-        <button class="effort-btn" data-effort="off">关</button>
-        <button class="effort-btn" data-effort="low">低</button>
-        <button class="effort-btn" data-effort="medium">中</button>
-        <button class="effort-btn active" data-effort="high">高</button>
-      </div>
+      <div id="sheet-ds-only-wrap">
+        <div class="section-eyebrow" style="padding-top:2px;">额度与路由模式</div>
+        <div id="sheet-route-bar" class="effort-row">
+          <button class="effort-btn active" data-route="deepseek_account">官方账号</button>
+          <button class="effort-btn" data-route="api_key">API Key</button>
+          <button class="effort-btn" data-route="local_free">本地 ¥0</button>
+        </div>
 
-      <div class="section-eyebrow" style="padding-top:2px;">最大执行步数（工具轮次上限）</div>
-      <div id="steps-bar" class="effort-row">
-        <button class="effort-btn" data-steps="12">12 步</button>
-        <button class="effort-btn active" data-steps="24">24 步</button>
-        <button class="effort-btn" data-steps="48">48 步</button>
-        <button class="effort-btn" data-steps="80">80 步</button>
-        <button class="effort-btn" data-steps="200">200 步</button>
-      </div>
+        <div class="section-eyebrow" style="padding-top:2px;">思考深度</div>
+        <div id="effort-bar" class="effort-row">
+          <button class="effort-btn" data-effort="off">关</button>
+          <button class="effort-btn" data-effort="low">低</button>
+          <button class="effort-btn" data-effort="medium">中</button>
+          <button class="effort-btn active" data-effort="high">高</button>
+        </div>
 
-      <div class="section-eyebrow" style="padding-top:4px;">DeepSeek 官方模型（实时目录）</div>
-      <div id="sheet-ds-models" class="group-card"></div>
+        <div class="section-eyebrow" style="padding-top:2px;">最大执行步数（工具轮次上限）</div>
+        <div id="steps-bar" class="effort-row">
+          <button class="effort-btn" data-steps="12">12 步</button>
+          <button class="effort-btn active" data-steps="24">24 步</button>
+          <button class="effort-btn" data-steps="48">48 步</button>
+          <button class="effort-btn" data-steps="80">80 步</button>
+          <button class="effort-btn" data-steps="200">200 步</button>
+        </div>
+
+        <div class="section-eyebrow" style="padding-top:4px;">DeepSeek 官方模型（实时目录）</div>
+        <div id="sheet-ds-models" class="group-card"></div>
+      </div>
 
       <div class="section-eyebrow" style="padding-top:4px;">Agent 引擎</div>
       <div id="sheet-agents" class="group-card"></div>
 
-      <div class="section-eyebrow" style="padding-top:4px;">所有模型渠道</div>
-      <div id="sheet-channels" class="group-card"></div>
+      <div id="sheet-channels-wrap">
+        <div class="section-eyebrow" style="padding-top:4px;">所有模型渠道</div>
+        <div id="sheet-channels" class="group-card"></div>
+      </div>
     </div>
   </div>
 
@@ -2306,15 +2340,15 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
-  <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=34"></script>
+  <script src="/jsQR.js?v=1.4.0"></script>
+  <script src="/mobile_local_backend.js?v=35"></script>
   <script src="/ui_popovers.js?v=31"></script>
   <script src="/stage3d.js?v=31"></script>
   <script src="/stage_live2d.js?v=31"></script>
   <script src="/stage_rig2d.js?v=33"></script>
   <script src="/call_stage.js?v=32"></script>
   <script src="/avatars_ui.js?v=34"></script>
-  <script src="/bots_ui.js?v=34"></script>
+  <script src="/bots_ui.js?v=35"></script>
   <script src="/command.js?v=31"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
@@ -2322,6 +2356,6 @@
   <script src="/skydive.js?v=31"></script>
   <script src="/features.js?v=31"></script>
   <script src="/evolve.js?v=31"></script>
-  <script src="/app.js?v=34"></script>
+  <script src="/app.js?v=35"></script>
 </body>
 </html>

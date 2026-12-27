@@ -1,19 +1,26 @@
 """Pure-Python ISO/IEC 18004 Byte-Mode QR Code SVG Generator (Offline, Zero External Deps).
 
-Generates scannable QR codes (Versions 1..6, ECC Level L, Mask 0) strictly locally so
-private Host pairing URLs & tokens NEVER leave the user's machine.
+Generates strictly ISO-compliant, high-contrast scannable QR codes (Versions 1..10,
+ECC Level L, Mask 0, 4-module quiet zone) locally so private Host pairing URLs &
+tokens NEVER leave the user's machine.
 """
 
 from __future__ import annotations
 
-# Version -> (size, total_data_bytes, ec_bytes_per_block, blocks, alignment_centers)
-_VER_SPEC: dict[int, tuple[int, int, int, int, tuple[int, ...]]] = {
-    1: (21, 19, 7, 1, ()),
-    2: (25, 34, 10, 1, (6, 18)),
-    3: (29, 55, 15, 1, (6, 22)),
-    4: (33, 80, 20, 1, (6, 26)),
-    5: (37, 108, 26, 1, (6, 30)),
-    6: (41, 136, 18, 2, (6, 34)),
+# Version -> (size, total_data_bytes, ec_per_blk, g1_blks, g1_data, g2_blks, g2_data, align, vbits)
+_VER_SPEC: dict[
+    int, tuple[int, int, int, int, int, int, int, tuple[int, ...], int]
+] = {
+    1: (21, 19, 7, 1, 19, 0, 0, (), 0),
+    2: (25, 34, 10, 1, 34, 0, 0, (6, 18), 0),
+    3: (29, 55, 15, 1, 55, 0, 0, (6, 22), 0),
+    4: (33, 80, 20, 1, 80, 0, 0, (6, 26), 0),
+    5: (37, 108, 26, 1, 108, 0, 0, (6, 30), 0),
+    6: (41, 136, 18, 2, 68, 0, 0, (6, 34), 0),
+    7: (45, 156, 20, 2, 78, 0, 0, (6, 22, 38), 0x07C94),
+    8: (49, 194, 24, 2, 97, 0, 0, (6, 24, 42), 0x085BC),
+    9: (53, 232, 30, 2, 116, 0, 0, (6, 26, 46), 0x09A99),
+    10: (57, 274, 18, 2, 68, 2, 69, (6, 28, 50), 0x0A4D3),
 }
 
 # Format bits for ECC-L (01) + Mask 0 (000) after BCH(15,5) + XOR 0x5412 => 0x77C4
@@ -59,9 +66,15 @@ def _rs_encode(data: list[int], ec_len: int) -> list[int]:
 
 def _encode_codewords(text: str) -> tuple[int, list[int]]:
     raw = text.encode("utf-8")
-    ver = next((v for v, sp in _VER_SPEC.items() if len(raw) + 2 <= sp[1]), 6)
-    _, data_cap, ec_per_blk, n_blocks, _ = _VER_SPEC[ver]
-    raw = raw[: max(1, data_cap - 2)]
+    ver = 10
+    for v, sp in _VER_SPEC.items():
+        hdr_bytes = 2 if v <= 9 else 3
+        if len(raw) + hdr_bytes <= sp[1]:
+            ver = v
+            break
+    _, data_cap, ec_per_blk, g1_blks, g1_data, g2_blks, g2_data, _, _ = _VER_SPEC[ver]
+    hdr_bytes = 2 if ver <= 9 else 3
+    raw = raw[: max(1, data_cap - hdr_bytes)]
 
     bits: list[int] = []
 
@@ -70,7 +83,7 @@ def _encode_codewords(text: str) -> tuple[int, list[int]]:
             bits.append((val >> i) & 1)
 
     _push(0b0100, 4)  # Byte mode
-    _push(len(raw), 8)
+    _push(len(raw), 8 if ver <= 9 else 16)
     for b in raw:
         _push(b, 8)
     # Terminator + byte alignment
@@ -86,14 +99,22 @@ def _encode_codewords(text: str) -> tuple[int, list[int]]:
         data_bytes.append(pad_toggle[idx & 1])
         idx += 1
 
-    blk_size = data_cap // n_blocks
-    d_blocks = [data_bytes[i * blk_size : (i + 1) * blk_size] for i in range(n_blocks)]
+    d_blocks: list[list[int]] = []
+    pos = 0
+    for _ in range(g1_blks):
+        d_blocks.append(data_bytes[pos : pos + g1_data])
+        pos += g1_data
+    for _ in range(g2_blks):
+        d_blocks.append(data_bytes[pos : pos + g2_data])
+        pos += g2_data
     e_blocks = [_rs_encode(blk, ec_per_blk) for blk in d_blocks]
 
     interleaved: list[int] = []
-    for i in range(blk_size):
+    max_d = max(len(b) for b in d_blocks)
+    for i in range(max_d):
         for blk in d_blocks:
-            interleaved.append(blk[i])
+            if i < len(blk):
+                interleaved.append(blk[i])
     for i in range(ec_per_blk):
         for blk in e_blocks:
             interleaved.append(blk[i])
@@ -102,7 +123,7 @@ def _encode_codewords(text: str) -> tuple[int, list[int]]:
 
 def build_qr_matrix(text: str) -> list[list[bool]]:
     ver, codewords = _encode_codewords(text)
-    size, _, _, _, align = _VER_SPEC[ver]
+    size, _, _, _, _, _, _, align, vbits = _VER_SPEC[ver]
     mat: list[list[bool]] = [[False] * size for _ in range(size)]
     func: list[list[bool]] = [[False] * size for _ in range(size)]
 
@@ -155,6 +176,15 @@ def build_qr_matrix(text: str) -> list[list[bool]]:
         func[8][size - 1 - i] = True
         func[size - 1 - i][8] = True
 
+    # Version info blocks for Version >= 7 (two 3x6 areas near top-right & bottom-left)
+    if ver >= 7 and vbits:
+        for i in range(18):
+            bit = bool((vbits >> i) & 1)
+            a = i // 3
+            b = size - 11 + (i % 3)
+            _set(a, b, bit)
+            _set(b, a, bit)
+
     # Place data bits + Mask 0 ((r + c) % 2 == 0)
     all_bits = [(cw >> k) & 1 for cw in codewords for k in range(7, -1, -1)]
     bi = 0
@@ -191,7 +221,7 @@ def build_qr_matrix(text: str) -> list[list[bool]]:
     return mat
 
 
-def qr_svg_bytes(text: str, *, scale: int = 6, border: int = 3) -> bytes:
+def qr_svg_bytes(text: str, *, scale: int = 6, border: int = 4) -> bytes:
     mat = build_qr_matrix(text)
     n = len(mat)
     dim = (n + 2 * border) * scale
@@ -204,8 +234,8 @@ def qr_svg_bytes(text: str, *, scale: int = 6, border: int = 3) -> bytes:
                 rects.append(f'<rect x="{x}" y="{y}" width="{scale}" height="{scale}"/>')
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" '
-        f'width="{dim}" height="{dim}">'
-        f'<rect width="100%" height="100%" fill="#ffffff" rx="12"/>'
-        f'<g fill="#0f172a">{"".join(rects)}</g></svg>'
+        f'width="{dim}" height="{dim}" shape-rendering="crispEdges">'
+        f'<rect width="100%" height="100%" fill="#ffffff"/>'
+        f'<g fill="#000000">{"".join(rects)}</g></svg>'
     )
     return svg.encode("utf-8")

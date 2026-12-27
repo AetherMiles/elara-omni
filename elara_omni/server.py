@@ -375,7 +375,8 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     return
 
             if path == "/jsQR.js":
-                jsqr_p = (
+                vendored_jsqr = WEB_DIR / "vendor" / "jsQR.js"
+                nm_jsqr = (
                     Path(__file__).resolve().parent.parent
                     / "mobile_app"
                     / "node_modules"
@@ -383,8 +384,13 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     / "dist"
                     / "jsQR.js"
                 )
+                jsqr_p = vendored_jsqr if vendored_jsqr.is_file() else nm_jsqr
                 raw_js = jsqr_p.read_bytes() if jsqr_p.is_file() else b"/* jsQR offline bundle */"
-                self._send_bytes(raw_js, "application/javascript; charset=utf-8")
+                self._send_bytes(
+                    raw_js,
+                    "application/javascript; charset=utf-8",
+                    extra_headers={"Cache-Control": "public, max-age=86400"},
+                )
                 return
 
             if path == "/oauth/callback":
@@ -1278,10 +1284,6 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
-            if path == "/api/bots":
-                self._send_json({"bots": engine.bots.list_bots()})
-                return
-
             if path == "/api/avatars":
                 body_av = self._read_json(max_bytes=90_000_000)
                 try:
@@ -2150,6 +2152,11 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         transport=(
                             str(body["transport"])
                             if "transport" in body and body["transport"] is not None
+                            else None
+                        ),
+                        model=(
+                            str(body["model"])
+                            if "model" in body and body["model"] is not None
                             else None
                         ),
                     )

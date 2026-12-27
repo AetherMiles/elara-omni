@@ -70,6 +70,8 @@ def patch_android_project(mobile_dir: Path) -> None:
     _sync_full_web_ui(mobile_dir)
 
     jsqr_src = mobile_dir / "node_modules" / "jsqr" / "dist" / "jsQR.js"
+    if not jsqr_src.is_file():
+        jsqr_src = mobile_dir.parent / "elara_omni" / "web" / "vendor" / "jsQR.js"
     if jsqr_src.is_file():
         (mobile_dir / "www").mkdir(parents=True, exist_ok=True)
         shutil.copy2(jsqr_src, mobile_dir / "www" / "jsQR.js")
