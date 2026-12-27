@@ -11,12 +11,12 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.34.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.35.0" />
   <link rel="stylesheet" href="/voice.css?v=31" />
   <link rel="stylesheet" href="/call.css?v=34" />
   <link rel="stylesheet" href="/planner.css?v=31" />
   <link rel="stylesheet" href="/hive.css?v=12" />
-  <link rel="stylesheet" href="/station.css?v=31" />
+  <link rel="stylesheet" href="/station.css?v=40" />
   <link rel="stylesheet" href="/lab.css?v=12" />
 </head>
 <body data-theme="mist_blue">
@@ -185,7 +185,7 @@
           <header class="st-head"><h1 class="page-title">工作台</h1><button class="act-pill neutral" id="st-refresh">↻ 刷新</button></header>
           <div class="st-sky">
             <div class="st-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i><b>✦</b></div>
-            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.24.0</small>
+            <small id="st-ver-eyebrow">ELARA　/　OMNI　·　0.35.0</small>
             <h2>今天想和团队做什么？</h2>
             <p>说出目标，总指挥会规划步骤、分派成员并验收成果。</p>
             <div class="st-brief"><textarea id="st-goal" rows="2" maxlength="12000" placeholder="例如，策划一集 AI 漫剧，分别设计冲突、分镜和验收清单"></textarea>
@@ -223,6 +223,13 @@
             </button>
           </div>
           <button id="st-transfer" title="带入输入框中的草稿">转给蜂巢 ↗</button>
+        </div>
+        <div id="chat-auth-warn-bar" class="chat-auth-warn-bar hidden" role="status">
+          <span id="chat-auth-warn-text">⚠ 当前引擎登录态已过期，发送消息将返回 401</span>
+          <div class="caw-acts">
+            <button id="btn-chat-auth-fix" type="button" class="act-pill primary" style="height:26px;font-size:12px;">去续登 / 配永久 Key</button>
+            <button id="btn-chat-auth-fallback" type="button" class="act-pill neutral" style="height:26px;font-size:12px;">切回 ELARA</button>
+          </div>
         </div>
         <div id="messages-scroll" class="messages-scroll">
           <div class="chat-column">
@@ -2154,6 +2161,7 @@
         </div>
         <div id="auth-pat-drawer" class="hidden" style="padding:12px 15px 14px;border-top:0.5px solid var(--rule-inset);display:flex;flex-direction:column;gap:8px;">
           <div id="auth-pat-hint" class="row-sub"></div>
+          <a id="auth-pat-doc-link" class="act-pill soft hidden" href="#" target="_blank" rel="noopener" style="align-self:flex-start;height:28px;font-size:12px;text-decoration:none;">前往官方控制台获取永久 Key ↗</a>
           <input id="auth-pat-secret" type="password" class="clean-input" placeholder="粘贴官方 PAT / API Key" />
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <button id="btn-auth-pat-clear" class="act-pill danger hidden">清除令牌</button>
@@ -2490,7 +2498,7 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js?v=1.4.0"></script>
-  <script src="/mobile_local_backend.js?v=39"></script>
+  <script src="/mobile_local_backend.js?v=40"></script>
   <script src="/ui_popovers.js?v=31"></script>
   <script src="/stage3d.js?v=31"></script>
   <script src="/stage_live2d.js?v=31"></script>
@@ -2505,6 +2513,9 @@
   <script src="/skydive.js?v=36"></script>
   <script src="/features.js?v=39"></script>
   <script src="/evolve.js?v=39"></script>
-  <script src="/app.js?v=39"></script>
+  <script src="/auth_models.js?v=40"></script>
+  <script src="/host_link.js?v=40"></script>
+  <script src="/cortex_ui.js?v=40"></script>
+  <script src="/app.js?v=40"></script>
 </body>
 </html>

@@ -32,6 +32,28 @@ OTA_MIRROR_PREFIXES: tuple[str, ...] = (
 _SYNC_LOCK = threading.Lock()
 
 
+def version_tuple(ver: str) -> tuple[int, ...]:
+    """Parse a semantic version string like 'v0.34.0' into a comparable integer tuple."""
+    raw = str(ver or "").strip().lstrip("vV")
+    parts: list[int] = []
+    for chunk in raw.split("."):
+        digits = ""
+        for ch in chunk:
+            if ch.isdigit():
+                digits += ch
+            else:
+                break
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) if parts else (0,)
+
+
+def is_cache_stale(cached_version: str, host_version: str = VERSION) -> bool:
+    """Return True when cached APK is missing or older than the running host version."""
+    if not str(cached_version or "").strip():
+        return True
+    return version_tuple(cached_version) < version_tuple(host_version)
+
+
 def _mirror_candidates(url: str) -> list[str]:
     u = url.strip()
     if not u:
@@ -69,22 +91,76 @@ class ApkRelay:
         self.cache_dir = cache_dir or APK_CACHE_DIR
         self.meta_file = self.cache_dir / "latest_meta.json"
 
+    def _apk_files(self) -> list[Path]:
+        if not self.cache_dir.is_dir():
+            return []
+        files = [p for p in self.cache_dir.glob("*.apk") if p.is_file()]
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return files
+
+    def prune_old_caches(self, keep: int = 2, *, protect_filename: str = "") -> int:
+        """Delete stale older cached APK files beyond `keep`, protecting the active one."""
+        keep_n = max(1, int(keep))
+        files = self._apk_files()
+        kept: list[Path] = []
+        removed = 0
+        for p in files:
+            if protect_filename and p.name == protect_filename:
+                kept.append(p)
+        for p in files:
+            if p in kept:
+                continue
+            if len(kept) < keep_n:
+                kept.append(p)
+            else:
+                try:
+                    p.unlink(missing_ok=True)
+                    removed += 1
+                except OSError:
+                    continue
+        return removed
+
     def cached_info(self) -> dict[str, Any]:
+        apk_count = len(self._apk_files())
         if not self.meta_file.is_file():
-            return {"cached": False}
+            return {
+                "cached": False,
+                "host_version": VERSION,
+                "stale": True,
+                "cache_count": apk_count,
+            }
         try:
             meta = json.loads(self.meta_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"cached": False}
+            return {
+                "cached": False,
+                "host_version": VERSION,
+                "stale": True,
+                "cache_count": apk_count,
+            }
         if not isinstance(meta, dict):
-            return {"cached": False}
+            return {
+                "cached": False,
+                "host_version": VERSION,
+                "stale": True,
+                "cache_count": apk_count,
+            }
         fname = str(meta.get("filename") or "")
         fpath = self.cache_dir / fname if fname else None
         if not fpath or not fpath.is_file() or fpath.stat().st_size < 1024:
-            return {"cached": False}
+            return {
+                "cached": False,
+                "host_version": VERSION,
+                "stale": True,
+                "cache_count": apk_count,
+            }
+        ver = str(meta.get("version") or "")
         return {
             "cached": True,
-            "version": str(meta.get("version") or ""),
+            "version": ver,
+            "host_version": VERSION,
+            "stale": is_cache_stale(ver, VERSION),
+            "cache_count": apk_count,
             "filename": fname,
             "path": str(fpath),
             "size_bytes": int(fpath.stat().st_size),
@@ -186,13 +262,20 @@ class ApkRelay:
             self.meta_file.write_text(
                 json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+            pruned = self.prune_old_caches(keep=2, protect_filename=fname)
             mb = total / 1048576
+            prune_note = f"（已清理 {pruned} 个旧版缓存）" if pruned else ""
             return {
                 "ok": True,
                 "from_cache": False,
                 "cached": True,
+                "host_version": VERSION,
+                "stale": is_cache_stale(ver, VERSION),
+                "pruned_count": pruned,
                 "path": str(target),
-                "message": f"已缓存最新安装包 v{ver}（{mb:.1f} MB），手机扫码即可高速安装。",
+                "message": (
+                    f"已缓存最新安装包 v{ver}（{mb:.1f} MB）{prune_note}，手机扫码即可高速安装。"
+                ),
                 **meta,
             }
 

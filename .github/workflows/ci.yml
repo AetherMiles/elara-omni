@@ -49,12 +49,15 @@ jobs:
 
       - name: Run headless Chromium E2E browser smoke (Linux)
         if: runner.os == 'Linux'
+        env:
+          ELARA_SKIP_APK_AUTO_SYNC: "1"
         run: |
           python -m elara_omni.server --host 127.0.0.1 --port 18765 &
           SRV_PID=$!
-          for i in $(seq 1 20); do
+          trap "kill $SRV_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:18765/api/health > /dev/null; then break; fi
             sleep 0.5
           done
+          curl -sf http://127.0.0.1:18765/api/health > /dev/null
           node scripts/browser_smoke.cjs --url http://127.0.0.1:18765
-          kill $SRV_PID || true

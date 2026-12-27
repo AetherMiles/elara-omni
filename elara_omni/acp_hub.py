@@ -253,9 +253,14 @@ _AGENT_AUTH_META: dict[str, dict[str, Any]] = {
         "default_url": "https://api.hunyuan.cloud.tencent.com/v1",
         "default_model": "hunyuan-turbos-latest",
         "login_cmd": "codebuddy",
-        "pat_label": "WorkBuddy / CodeBuddy 官方 API Key（CODEBUDDY_API_KEY）",
-        "pat_placeholder": "粘贴 CODEBUDDY_API_KEY（无需浏览器即可直连）",
-        "pat_hint": "可直接使用腾讯 WorkBuddy/CodeBuddy 控制台 Key，支持国内版与国际版环境切换。",
+        "pat_label": "WorkBuddy / CodeBuddy 永久 API Key（CODEBUDDY_API_KEY）",
+        "pat_placeholder": "粘贴 CODEBUDDY_API_KEY（推荐，免反复 /login 过期）",
+        "pat_hint": (
+            "推荐：在腾讯云 WorkBuddy / CodeBuddy 控制台创建永久 API Key 粘贴于此，"
+            "彻底避免浏览器会话 401 过期；支持国内版与国际版环境切换。"
+        ),
+        "pat_docs_url": "https://copilot.tencent.com/",
+        "pat_docs_label": "前往腾讯 WorkBuddy 控制台获取 Key ↗",
         "regions": [
             {"value": "internal", "label": "国内版（微信 / 腾讯云）"},
             {"value": "global", "label": "国际版（Google / GitHub）"},
@@ -271,6 +276,8 @@ _AGENT_AUTH_META: dict[str, dict[str, Any]] = {
         "pat_label": "Qoder 个人访问令牌 PAT（QODER_PERSONAL_ACCESS_TOKEN）",
         "pat_placeholder": "粘贴 Qoder 控制台 Integrations 生成的 PAT",
         "pat_hint": "适合无浏览器或手机远程触发；国际版与 Qoder CN 中国区可随时切换。",
+        "pat_docs_url": "https://qoder.com/",
+        "pat_docs_label": "前往 Qoder 控制台获取 PAT ↗",
         "regions": [
             {"value": "global", "label": "国际版（qoder.com）"},
             {"value": "cn", "label": "中国区（Qoder CN）"},
@@ -380,6 +387,47 @@ def _workbuddy_auth_file_mtime(home: Path | None = None) -> float:
         except OSError:
             continue
     return best
+
+
+def _workbuddy_auth_file_expired(home: Path | None = None, now: float | None = None) -> bool:
+    """Inspect local WorkBuddy auth metadata timestamps (no secrets) for expiry."""
+    ts_now = time.time() if now is None else float(now)
+    local_app = Path(os.environ.get("LOCALAPPDATA", "")) if os.environ.get("LOCALAPPDATA") else None
+    candidates: list[Path] = []
+    if local_app is not None:
+        candidates.append(
+            local_app
+            / "CodeBuddyExtension"
+            / "Data"
+            / "Public"
+            / "auth"
+            / "Tencent-Cloud.coding-copilot.info"
+        )
+    h = home or Path.home()
+    candidates.extend([h / ".codebuddy" / "auth.json", h / ".workbuddy" / "auth.json"])
+    for fp in candidates:
+        try:
+            if not fp.is_file() or fp.stat().st_size > 256 * 1024:
+                continue
+            obj = json.loads(fp.read_text(encoding="utf-8", errors="ignore"))
+            if not isinstance(obj, dict):
+                continue
+            raw_auth = obj.get("auth")
+            auth_obj: dict[str, Any] = raw_auth if isinstance(raw_auth, dict) else obj
+            exp_raw = auth_obj.get("expiresAt") or auth_obj.get("expires_at")
+            ref_raw = auth_obj.get("refreshExpiresAt") or auth_obj.get("refresh_expires_at")
+            if isinstance(exp_raw, (int, float)) and exp_raw > 0:
+                exp_s = float(exp_raw) / 1000.0 if exp_raw > 1e11 else float(exp_raw)
+                ref_s = (
+                    (float(ref_raw) / 1000.0 if ref_raw > 1e11 else float(ref_raw))
+                    if isinstance(ref_raw, (int, float)) and ref_raw > 0
+                    else 0.0
+                )
+                if exp_s < ts_now - 30.0 and (ref_s <= 0.0 or ref_s < ts_now - 30.0):
+                    return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def detect_cli_auth_error(output: str) -> str:
@@ -616,16 +664,21 @@ def probe_agent_auth(
         label = str(cred_pub.get("verified_label") or "本机 CLI 实测已登录")
 
     expired = False
-    if authenticated and method == "local_cli" and cred_pub.get("auth_expired"):
-        fail_mtime = float(cred_pub.get("auth_file_mtime_at_fail") or 0.0)
-        cur_mtime = _workbuddy_auth_file_mtime(home) if agent_id == "workbuddy" else 0.0
-        if agent_id == "workbuddy" and cur_mtime > fail_mtime + 1.0:
-            if creds is not None:
-                creds.clear_auth_expired(agent_id)
-        else:
+    if authenticated and method == "local_cli":
+        if cred_pub.get("auth_expired"):
+            fail_mtime = float(cred_pub.get("auth_file_mtime_at_fail") or 0.0)
+            cur_mtime = _workbuddy_auth_file_mtime(home) if agent_id == "workbuddy" else 0.0
+            if agent_id == "workbuddy" and cur_mtime > fail_mtime + 1.0:
+                if creds is not None:
+                    creds.clear_auth_expired(agent_id)
+            else:
+                authenticated = False
+                expired = True
+                label = "登录已过期 · 点「认证」重新 /login（或填永久 API Key）"
+        elif agent_id == "workbuddy" and _workbuddy_auth_file_expired(home):
             authenticated = False
             expired = True
-            label = "登录已过期 · 点「认证」重新 /login（或填永久 API Key）"
+            label = "本地登录票据已过期 · 点「认证」重新 /login 或填永久 API Key"
 
     return {
         "authenticated": authenticated,

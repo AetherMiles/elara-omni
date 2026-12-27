@@ -8,11 +8,7 @@ import json
 import mimetypes
 import os
 import queue
-import re
-import secrets
-import shutil
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -39,198 +35,34 @@ from elara_omni.apk_relay import (
 from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
 from elara_omni.media_ingest import ingest_chat_attachment
+from elara_omni.pairing import (
+    _HANDOFF_TTL_SECONDS,
+    create_devhub_handoff,
+    create_pair_request,
+    decide_pair_request,
+    exchange_pairing_code,
+    get_devhub_handoff,
+    get_short_pin,
+    list_pending_pair_requests,
+    poll_pair_request,
+)
 from elara_omni.phone_bridge import PHONE_BRIDGE
 from elara_omni.providers import fetch_channel_models, test_channel
 from elara_omni.qr_svg import qr_svg_bytes
 from elara_omni.skydive import synthesize_tts_mp3
+from elara_omni.stt_audio import (
+    _decode_audio_to_f32_16k as _decode_audio_to_f32_16k,
+)
+from elara_omni.stt_audio import (
+    _find_ffmpeg_bin as _find_ffmpeg_bin,
+)
+from elara_omni.stt_audio import (
+    _transcribe_audio_offline,
+)
 from elara_omni.tools import classify_shell_risk, run_platform_shell
 from elara_omni.transfer_hub import TRANSFER_HUB, merge_brain_payload
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-_HANDOFF_LOCK = threading.Lock()
-_HANDOFF_STORE: dict[str, dict[str, Any]] = {}
-_HANDOFF_TTL_SECONDS = 600.0
-_HANDOFF_MAX_ITEMS = 32
-_HANDOFF_ID_RE = re.compile(r"^[0-9a-f]{24}$")
-
-
-def _prune_handoffs_locked(now: float) -> None:
-    expired = [
-        k
-        for k, v in _HANDOFF_STORE.items()
-        if now - float(v.get("created_ts", 0)) > _HANDOFF_TTL_SECONDS
-    ]
-    for k in expired:
-        _HANDOFF_STORE.pop(k, None)
-    while len(_HANDOFF_STORE) > _HANDOFF_MAX_ITEMS:
-        oldest = min(_HANDOFF_STORE, key=lambda k: float(_HANDOFF_STORE[k].get("created_ts", 0)))
-        _HANDOFF_STORE.pop(oldest, None)
-
-
-def create_devhub_handoff(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """Create a short-lived capability-token handoff record for Developer Hub APR review."""
-    kind = str(payload.get("kind") or "knowledge_topic").strip()
-    if kind not in ("memory", "knowledge_topic"):
-        kind = "knowledge_topic"
-    title = str(payload.get("title") or "").strip()[:160]
-    key = str(payload.get("key") or "").strip()[:80]
-    content = str(payload.get("content") or "").strip()[:24000]
-    source_ref = str(payload.get("source_ref") or "elara-omni").strip()[:120]
-    diff_summary = str(payload.get("diff_summary") or "").strip()[:1200]
-    if not content:
-        raise ValueError("交接正文不能为空。")
-    if not title:
-        title = key or content.splitlines()[0][:80]
-    hid = secrets.token_hex(12)
-    now = time.time()
-    item = {
-        "handoff_id": hid,
-        "kind": kind,
-        "title": title,
-        "key": key,
-        "content": content,
-        "source_ref": source_ref,
-        "diff_summary": diff_summary,
-        "created_ts": now,
-    }
-    with _HANDOFF_LOCK:
-        _prune_handoffs_locked(now)
-        _HANDOFF_STORE[hid] = item
-    return hid, item
-
-
-def get_devhub_handoff(handoff_id: str) -> dict[str, Any] | None:
-    if not _HANDOFF_ID_RE.fullmatch(handoff_id):
-        return None
-    now = time.time()
-    with _HANDOFF_LOCK:
-        _prune_handoffs_locked(now)
-        item = _HANDOFF_STORE.get(handoff_id)
-        if item is None:
-            return None
-        return {k: v for k, v in item.items() if k != "created_ts"}
-
-
-_PAIR_LOCK = threading.Lock()
-_PAIR_PIN_CODE: str = ""
-_PAIR_PIN_EXPIRES: float = 0.0
-_PAIR_REQUESTS: dict[str, dict[str, Any]] = {}
-_PAIR_FAILS: dict[str, list[float]] = {}
-_PAIR_PIN_TTL_S = 600.0
-_PAIR_REQ_TTL_S = 120.0
-
-
-def get_short_pin(*, rotate: bool = False) -> tuple[str, int]:
-    """Return a rotating 6-digit numeric pairing PIN and remaining seconds."""
-    global _PAIR_PIN_CODE, _PAIR_PIN_EXPIRES
-    now = time.time()
-    with _PAIR_LOCK:
-        if rotate or not _PAIR_PIN_CODE or now >= _PAIR_PIN_EXPIRES:
-            _PAIR_PIN_CODE = f"{secrets.randbelow(1_000_000):06d}"
-            _PAIR_PIN_EXPIRES = now + _PAIR_PIN_TTL_S
-        return _PAIR_PIN_CODE, max(1, int(_PAIR_PIN_EXPIRES - now))
-
-
-def exchange_pairing_code(
-    raw_code: str, full_token: str, client_ip: str
-) -> tuple[int, dict[str, Any]]:
-    """Exchange either the 6-digit rotating PIN or full pairing token with rate limiting."""
-    now = time.time()
-    code = "".join(ch for ch in raw_code.strip() if ch not in (" ", "-"))
-    if not code:
-        return 400, {"ok": False, "error": "请输入 6 位数字配对码"}
-    with _PAIR_LOCK:
-        fails = [t for t in _PAIR_FAILS.get(client_ip, []) if now - t < 60.0]
-        _PAIR_FAILS[client_ip] = fails
-        if len(fails) >= 5:
-            return 429, {"ok": False, "error": "输错次数过多，请 60 秒后重试或点上方一键请求放行"}
-    pin, _ = get_short_pin()
-    matched = secrets.compare_digest(code, pin) or (
-        bool(full_token) and secrets.compare_digest(raw_code.strip(), full_token)
-    )
-    if matched:
-        with _PAIR_LOCK:
-            _PAIR_FAILS.pop(client_ip, None)
-        return 200, {"ok": True, "token": full_token}
-    with _PAIR_LOCK:
-        _PAIR_FAILS.setdefault(client_ip, []).append(now)
-    return 401, {"ok": False, "error": "配对码不正确或已过期，请核对电脑端 6 位数字码"}
-
-
-def create_pair_request(client_ip: str, device: str) -> dict[str, Any]:
-    """Create a short-lived LAN pairing request awaiting 1-click approval on PC."""
-    now = time.time()
-    rid = secrets.token_hex(12)
-    label = (device or "手机端").strip()[:48]
-    with _PAIR_LOCK:
-        for k in [k for k, v in _PAIR_REQUESTS.items() if now > float(v["expires_at"])]:
-            _PAIR_REQUESTS.pop(k, None)
-        if len(_PAIR_REQUESTS) >= 12:
-            oldest = min(_PAIR_REQUESTS, key=lambda k: float(_PAIR_REQUESTS[k]["created_at"]))
-            _PAIR_REQUESTS.pop(oldest, None)
-        _PAIR_REQUESTS[rid] = {
-            "rid": rid,
-            "client_ip": client_ip,
-            "device": label,
-            "status": "pending",
-            "token": "",
-            "created_at": now,
-            "expires_at": now + _PAIR_REQ_TTL_S,
-        }
-    return {"ok": True, "rid": rid, "expires_in": int(_PAIR_REQ_TTL_S)}
-
-
-def poll_pair_request(rid: str) -> dict[str, Any]:
-    """Poll status of a pairing request; redeems token at most once upon PC approval."""
-    now = time.time()
-    with _PAIR_LOCK:
-        item = _PAIR_REQUESTS.get(rid)
-        if not item or now > float(item["expires_at"]):
-            _PAIR_REQUESTS.pop(rid, None)
-            return {"status": "expired"}
-        st = str(item["status"])
-        if st == "approved":
-            tok = str(item["token"])
-            _PAIR_REQUESTS.pop(rid, None)
-            return {"status": "approved", "token": tok}
-        if st == "denied":
-            _PAIR_REQUESTS.pop(rid, None)
-            return {"status": "denied"}
-        return {"status": "pending"}
-
-
-def list_pending_pair_requests() -> list[dict[str, Any]]:
-    now = time.time()
-    with _PAIR_LOCK:
-        out: list[dict[str, Any]] = []
-        for k in list(_PAIR_REQUESTS):
-            v = _PAIR_REQUESTS[k]
-            if now > float(v["expires_at"]):
-                _PAIR_REQUESTS.pop(k, None)
-                continue
-            if v["status"] == "pending":
-                out.append(
-                    {
-                        "rid": v["rid"],
-                        "client_ip": v["client_ip"],
-                        "device": v["device"],
-                        "expires_in": max(1, int(float(v["expires_at"]) - now)),
-                    }
-                )
-        return out
-
-
-def decide_pair_request(rid: str, decision: str, full_token: str) -> bool:
-    with _PAIR_LOCK:
-        item = _PAIR_REQUESTS.get(rid)
-        if not item or item["status"] != "pending":
-            return False
-        if decision == "approve":
-            item["status"] = "approved"
-            item["token"] = full_token
-        else:
-            item["status"] = "denied"
-        return True
 
 
 def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]:
@@ -337,6 +169,9 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/call.css",
                 "/planner.css",
                 "/app.js",
+                "/auth_models.js",
+                "/host_link.js",
+                "/cortex_ui.js",
                 "/ui_popovers.js",
                 "/call_stage.js",
                 "/stage3d.js",
@@ -2573,6 +2408,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     s.ota_manifest_url, force=bool(body.get("force", False))
                 )
                 lan_url = f"http://{get_lan_ip()}:{port}"
+                res_sync.setdefault("host_version", VERSION)
                 res_sync["download_page_url"] = f"{lan_url}/download/app"
                 res_sync["direct_apk_url"] = f"{lan_url}/download/latest.apk"
                 self._send_json(res_sync, status=200 if res_sync.get("ok") else 502)
@@ -2687,205 +2523,6 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
     return OmniHandler
 
 
-_STT_LOCK = threading.Lock()
-_STT_MODEL: Any = None
-
-
-def _find_ffmpeg_bin() -> str:
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-    for pat in (
-        Path.home() / "AppData/Local/Microsoft/WinGet/Packages",
-        Path("C:/ffmpeg/bin"),
-    ):
-        if pat.is_dir():
-            for cand in pat.rglob("ffmpeg.exe"):
-                return str(cand)
-    return ""
-
-
-def _decode_audio_to_f32_16k(raw: bytes, tmp_path: Path) -> Any:
-    """Decode WAV/WebM/Opus/MP3/M4A into 16kHz mono float32 numpy array (bypasses PyAV 19 bug)."""
-    import io
-    import wave
-
-    import numpy as np
-
-    # Fast path 1: standard uncompressed PCM WAV decoded in pure Python (~1 ms)
-    if len(raw) >= 44 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
-        try:
-            with wave.open(io.BytesIO(raw), "rb") as wf:
-                if wf.getcomptype() == "NONE" and wf.getsampwidth() == 2:
-                    nch = max(1, wf.getnchannels())
-                    sr = max(1, wf.getframerate())
-                    frames = wf.readframes(wf.getnframes())
-                    arr = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-                    if nch > 1:
-                        arr = arr.reshape(-1, nch).mean(axis=1)
-                    if sr != 16000 and arr.size > 1:
-                        new_len = max(1, int(round(arr.size * 16000.0 / sr)))
-                        x_old = np.linspace(0.0, 1.0, arr.size, dtype=np.float32)
-                        x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
-                        arr = np.interp(x_new, x_old, arr).astype(np.float32)
-                    if arr.size >= 800:
-                        return arr
-        except Exception:  # noqa: BLE001
-            pass
-
-    # Universal path 2: FFmpeg -> 16kHz mono f32le PCM pipe (handles WebM/Opus/M4A/MP3/OGG)
-    ff = _find_ffmpeg_bin()
-    if ff:
-        proc = subprocess.run(  # noqa: S603
-            [
-                ff,
-                "-nostdin",
-                "-v",
-                "error",
-                "-i",
-                str(tmp_path),
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                "-f",
-                "f32le",
-                "pipe:1",
-            ],
-            capture_output=True,
-            timeout=20,
-            check=False,
-        )
-        if proc.returncode == 0 and len(proc.stdout) >= 1600:
-            return np.frombuffer(proc.stdout, dtype=np.float32).copy()
-
-    # Fallback path 3: PyAV without deprecated metadata_errors kwarg
-    import av
-
-    with av.open(str(tmp_path), mode="r") as container:
-        resampler = av.audio.resampler.AudioResampler(format="fltp", layout="mono", rate=16000)
-        chunks: list[Any] = []
-        for frame in container.decode(audio=0):
-            for out_f in resampler.resample(frame):
-                chunks.append(out_f.to_ndarray().reshape(-1))
-        if chunks:
-            return np.concatenate(chunks).astype(np.float32)
-    raise RuntimeError("音频格式无法解码，请检查麦克风录音格式")
-
-
-def _transcribe_audio_offline(audio_b64: str, ext: str = "wav") -> tuple[bool, str]:
-    """Transcribe voice recording offline via cached faster-whisper (+ cloud fallback)."""
-    import base64
-    import tempfile
-
-    try:
-        raw = base64.b64decode(audio_b64)
-    except ValueError:
-        return False, "音频解码失败"
-    if len(raw) < 400:
-        return False, "录音太短，请说话后再发送"
-
-    with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tf:
-        tf.write(raw)
-        tmp_path = Path(tf.name)
-
-    try:
-        # Tier 1: Local cached faster-whisper with PyAV-free 16kHz float32 decode (~0.8s offline!)
-        try:
-            from faster_whisper import WhisperModel
-
-            audio_np = _decode_audio_to_f32_16k(raw, tmp_path)
-            global _STT_MODEL
-            with _STT_LOCK:
-                if _STT_MODEL is None:
-                    try:
-                        _STT_MODEL = WhisperModel(
-                            "base", device="cpu", compute_type="int8", local_files_only=True
-                        )
-                    except Exception:  # noqa: BLE001
-                        _STT_MODEL = WhisperModel("base", device="cpu", compute_type="int8")
-                model = _STT_MODEL
-            segs, _ = model.transcribe(
-                audio_np,
-                language="zh",
-                vad_filter=True,
-                initial_prompt="以下是普通话简体中文语音指令，如打开软件、艾拉拉、切歌、查询。",
-            )
-            text = "".join(s.text for s in segs).strip()
-            if not text:
-                segs2, _ = model.transcribe(
-                    audio_np,
-                    language="zh",
-                    vad_filter=False,
-                    initial_prompt="以下是普通话简体中文语音指令。",
-                )
-                text = "".join(s.text for s in segs2).strip()
-            if text:
-                return True, text
-            return False, "未识别到清晰语音，请靠近麦克风重试"
-        except Exception as local_exc:  # noqa: BLE001
-            last_err = f"{type(local_exc).__name__}: {local_exc}"
-
-        # Tier 2: Cloud Whisper/SenseVoice fallback via any configured SiliconFlow/OpenAI/Groq key
-        try:
-            from elara_omni.config import ChannelStore
-
-            chs = ChannelStore().list_channels()
-            stt_ch = next(
-                (
-                    c
-                    for c in chs
-                    if c.api_key.strip()
-                    and any(
-                        h in (c.base_url or "").lower()
-                        for h in ("siliconflow", "openai.com", "groq.com")
-                    )
-                ),
-                None,
-            )
-            if stt_ch is not None:
-                boundary = f"----ElaraStt{secrets.token_hex(6)}"
-                base_low = stt_ch.base_url.lower()
-                mdl = (
-                    "FunAudioLLM/SenseVoiceSmall"
-                    if "siliconflow" in base_low
-                    else ("whisper-large-v3-turbo" if "groq" in base_low else "whisper-1")
-                )
-                parts = [
-                    f"--{boundary}\r\n"
-                    f'Content-Disposition: form-data; name="model"\r\n\r\n{mdl}\r\n',
-                    f"--{boundary}\r\n"
-                    f'Content-Disposition: form-data; name="language"\r\n\r\nzh\r\n',
-                    f"--{boundary}\r\n"
-                    f'Content-Disposition: form-data; name="file"; filename="voice.{ext}"\r\n'
-                    f"Content-Type: audio/{ext}\r\n\r\n",
-                ]
-                payload = (
-                    "".join(parts).encode()
-                    + raw
-                    + f"\r\n--{boundary}--\r\n".encode()
-                )
-                req = urllib.request.Request(
-                    f"{stt_ch.base_url.rstrip('/')}/audio/transcriptions",
-                    data=payload,
-                    headers={
-                        "Authorization": f"Bearer {stt_ch.api_key.strip()}",
-                        "Content-Type": f"multipart/form-data; boundary={boundary}",
-                    },
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310
-                    out_j = json.loads(resp.read().decode("utf-8", "ignore"))
-                if out_j.get("text"):
-                    return True, str(out_j["text"]).strip()
-        except Exception:  # noqa: BLE001
-            pass
-
-        return False, f"离线语音转文字暂不可用（{last_err}）"
-    finally:
-        tmp_path.unlink(missing_ok=True)
-
-
 def _start_lan_discovery_beacon(http_port: int, udp_port: int = 8769) -> None:
     """Reply to LAN UDP broadcast probes so mobile app finds host even if Wi-Fi IP changes."""
 
@@ -2940,6 +2577,11 @@ def main() -> int:
         try:
             engine.hub.list_agents_status()
             engine.account_snapshot(force=False, non_blocking=False)
+            if (
+                not os.environ.get("ELARA_SKIP_APK_AUTO_SYNC")
+                and APK_RELAY.cached_info().get("stale")
+            ):
+                APK_RELAY.sync_latest(engine.settings.get().ota_manifest_url)
         except Exception:  # noqa: BLE001
             pass
 

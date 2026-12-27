@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.34.0";
+  const APP_VER = "0.35.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const OTA_MIRRORS = [
     "https://gh-proxy.com/",
@@ -1110,48 +1110,57 @@
     const hasKey = channels.some((c) => String(c.api_key || "").trim());
     const authedElara = hasOauth || hasKey;
     const hasAnth = channels.some((c) => (c.kind === "anthropic" || c.base_url.includes("anthropic")) && c.api_key.trim());
+    const checkedAt = nowIso();
     return [
       {
         id: "elara", name: "ELARA Omni", group: "primary", builtin: true,
-        installed: true, version: APP_VER, subtitle: "手机独立全能大脑 · 账号直登 · 联网 · 控机 · 进化",
+        installed: true, version: APP_VER, running_count: 0, running_hive_count: 0, checked_at: checkedAt,
+        subtitle: "手机独立全能大脑 · 账号直登 · 联网 · 控机 · 进化",
         auth: {
-          authenticated: authedElara, method: hasOauth ? "oauth" : (hasKey ? "api_key" : "none"),
+          authenticated: authedElara, expired: false,
+          method: hasOauth ? "oauth" : (hasKey ? "api_key" : "none"),
           label: hasOauth ? "DeepSeek 官方账号已登录" : (hasKey ? "API Key 已就绪" : "登录官方账号或填 Key"),
           account_label: "用 DeepSeek 官方账号一键登录（免 API Key）",
           account_sub: "在手机浏览器完成官方授权，直接使用账号额度与赠金余额",
           key_kind: "openai_compat", default_url: "https://api.deepseek.com/v1",
           default_model: "deepseek-flash", login_cmd: "",
+          credentials: { has_pat: false, region: "global", transport: "cli" },
         },
       },
       {
         id: "claude", name: "Claude Agent", group: "primary", builtin: false, installed: true,
-        version: "mobile-api", subtitle: "在手机端直接通过 Anthropic API / 中转运行（免装电脑 CLI）",
+        version: "mobile-api", running_count: 0, running_hive_count: 0, checked_at: checkedAt,
+        subtitle: "在手机端直接通过 Anthropic API / 中转运行（免装电脑 CLI）",
         auth: {
-          authenticated: hasAnth, method: hasAnth ? "api_key" : "none",
+          authenticated: hasAnth, expired: false, method: hasAnth ? "api_key" : "none",
           label: hasAnth ? "已配 Claude Key" : "配置 Claude Key 即可独立用",
           account_label: "配置 Claude API Key / 中转",
           account_sub: "手机端填好 Key 即可直接调用 Claude 4",
           key_kind: "anthropic", default_url: "https://api.anthropic.com",
           default_model: "claude-sonnet-4-20250514", login_cmd: "",
+          credentials: { has_pat: false, region: "global", transport: "cli" },
         },
       },
       {
         id: "dsh", name: "DSH", group: "primary", builtin: false, installed: false,
-        version: "", transport: "cli_headless", transport_label: "CLI 无头 · 联动电脑",
+        version: "", running_count: 0, running_hive_count: 0, checked_at: checkedAt,
+        transport: "cli_headless", transport_label: "CLI 无头 · 联动电脑",
         subtitle: "电脑端 CLI 引擎（扫码联动电脑主机后可用）",
-        auth: { authenticated: false, method: "none", label: "可选联动电脑" },
+        auth: { authenticated: false, expired: false, method: "none", label: "可选联动电脑", credentials: { has_pat: false, region: "global", transport: "cli" } },
       },
       {
         id: "workbuddy", name: "WorkBuddy", group: "primary", builtin: false, installed: false,
-        version: "", transport: "cli_headless+acp", transport_label: "CLI 无头 · 支持 ACP",
+        version: "", running_count: 0, running_hive_count: 0, checked_at: checkedAt,
+        transport: "cli_headless+acp", transport_label: "CLI 无头 · 支持 ACP",
         subtitle: "腾讯 WorkBuddy / CodeBuddy CLI（联动电脑后支持官方账号 / API Key / ACP）",
-        auth: { authenticated: false, method: "none", label: "联动电脑后可用" },
+        auth: { authenticated: false, expired: false, method: "none", label: "联动电脑后可用", credentials: { has_pat: false, region: "internal", transport: "cli" } },
       },
       {
         id: "qoder", name: "Qoder", group: "primary", builtin: false, installed: false,
-        version: "", transport: "cli_headless+acp", transport_label: "CLI 无头 · 支持 ACP",
+        version: "", running_count: 0, running_hive_count: 0, checked_at: checkedAt,
+        transport: "cli_headless+acp", transport_label: "CLI 无头 · 支持 ACP",
         subtitle: "阿里 Qoder CLI（联动电脑后支持官方账号 / PAT / ACP）",
-        auth: { authenticated: false, method: "none", label: "联动电脑后可用" },
+        auth: { authenticated: false, expired: false, method: "none", label: "联动电脑后可用", credentials: { has_pat: false, region: "global", transport: "cli" } },
       },
     ];
   }
@@ -2149,6 +2158,8 @@
           { name: "Android 联网搜索与文件工作区", ok: Boolean(window.ElaraNet && window.ElaraFiles), detail: "原生免代理直连 + 本机沙箱" },
         ],
         agents: buildAgentsList(),
+        running_hive_count: 0,
+        checked_at: nowIso(),
         conversations,
         evolution: evoStats(),
         skills, lessons, traces: [], memory: memoryText,
@@ -2419,7 +2430,20 @@
         return jsonResp({ ok: false, message: `测速失败：${e.message || e}` });
       }
     }
-    if (path === "/api/agents") return jsonResp({ agents: buildAgentsList(), active_runs: [] });
+    if (path === "/api/agents") return jsonResp({ agents: buildAgentsList(), active_runs: [], running_hive_count: 0, checked_at: nowIso() });
+    if (path === "/api/agents/verify-auth" && method === "POST") {
+      const aid = String(body.agent_id || "elara");
+      const found = buildAgentsList().find((x) => x.id === aid);
+      const ok = Boolean(found?.auth?.authenticated);
+      return jsonResp({
+        ok,
+        message: ok ? `${found.name} 手机独立模式认证有效 ✓` : "手机独立模式尚未配置该引擎凭据，请先登录或粘贴 API Key。",
+        agents: buildAgentsList(),
+      });
+    }
+    if (path === "/api/agents/credentials" && method === "POST") {
+      return jsonResp({ ok: true, credentials: { has_pat: false, region: body.region || "global", transport: body.transport || "cli", model: body.model || "" }, agents: buildAgentsList() });
+    }
     if (path === "/api/agents/auth-key" && method === "POST") {
       const id = `agent_${body.agent_id || "elara"}`;
       const next = {
@@ -2531,12 +2555,21 @@
       return jsonResp({ lessons, evolution: evoStats() });
     }
     if (path === "/api/plans" && method === "POST") {
-      const np = { id: uid("p"), title: body.title || "", status: "todo", notes: String(body.notes || ""), created_at: nowIso(), updated_at: nowIso() };
+      let notesVal = String(body.notes || "");
+      if (!notesVal && (body.deadline || body.milestones || body.metric)) {
+        notesVal = JSON.stringify({
+          kind: "goal",
+          deadline: String(body.deadline || ""),
+          milestones: Array.isArray(body.milestones) ? body.milestones : [],
+          metric: String(body.metric || ""),
+        });
+      }
+      const np = { id: uid("p"), title: body.title || "", status: "todo", notes: notesVal, created_at: nowIso(), updated_at: nowIso() };
       plans.unshift(np);
       save("plans", plans);
       schedulePlanReminders(np);
       silentAutoSyncToPc();
-      return jsonResp({ plans });
+      return jsonResp({ ok: true, plan: np, plans });
     }
     if (path === "/api/plans/status" && method === "POST") {
       const p = plans.find((x) => x.id === body.id);
@@ -2669,7 +2702,7 @@
       return jsonResp({ ok: true });
     }
     if (path === "/api/version/check") return jsonResp(await checkStandaloneVersion());
-    if (path === "/api/apk/status") return jsonResp({ cached: false, host_version: APP_VER, download_page_url: "", direct_apk_url: "" });
+    if (path === "/api/apk/status") return jsonResp({ cached: false, stale: false, cache_count: 0, host_version: APP_VER, download_page_url: "", direct_apk_url: "" });
     if (path === "/api/skydive/status") return jsonResp({ watching: false, screen_w: 1080, screen_h: 2400, open_windows: [], window_title: "Android 手机独立模式" });
     if (path === "/api/skydive/watch" || path === "/api/skydive/interval") return jsonResp({ ok: true, watching: false });
     if (path === "/api/skydive/interrupt") { phoneStopUntil = Date.now() + 2500; return jsonResp({ ok: true, message: "已紧急中止手机操控" }); }

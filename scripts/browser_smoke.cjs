@@ -117,6 +117,7 @@ async function main() {
       "--disable-extensions",
       "--disable-background-networking",
       "--no-proxy-server",
+      ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
       `--remote-debugging-port=${cdpPort}`,
       `--user-data-dir=${profileDir}`,
       "about:blank",
@@ -538,13 +539,39 @@ async function main() {
       window.__elaraOpenView?.("bots");
       await new Promise(r => setTimeout(r, 220));
       const botsOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      // Check Chat mobile 390px topbar: title readable (not crushed to '新..'), route hidden, zero overflow
+      window.__elaraOpenView?.("chat");
+      await new Promise(r => setTimeout(r, 240));
+      const chatOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      const chatTitleW = Math.round(document.getElementById("st-title")?.getBoundingClientRect()?.width || 0);
+      const chatRouteHidden = getComputedStyle(document.getElementById("st-route")).display === "none";
+      const hasChatAuthWarnBar = !!document.getElementById("chat-auth-warn-bar");
+      // Check Settings page on 390px (APK relay card + mobile-stack-row)
+      document.getElementById("btn-nav-settings")?.click();
+      await new Promise(r => setTimeout(r, 280));
+      const settingsOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      const hasApkCachePill = !!document.getElementById("apk-cache-pill");
+      // Check DSH-Go minimalist Host Link Sheet on 390px
+      document.getElementById("btn-nav-host")?.click();
+      await new Promise(r => setTimeout(r, 200));
+      const hostSheetOpen = !document.getElementById("host-link-sheet")?.classList.contains("hidden");
+      const hostSheetOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      document.getElementById("btn-hl-close")?.click();
+      await new Promise(r => setTimeout(r, 120));
+      const hostSheetClosed = Boolean(document.getElementById("host-link-sheet")?.classList.contains("hidden"));
       return {
-        overflow: Math.max(homeOverflow, evoOverflow, botsOverflow),
+        overflow: Math.max(homeOverflow, evoOverflow, botsOverflow, chatOverflow, settingsOverflow, hostSheetOverflow),
         homeVisible,
         agentOverlapCount,
         activeCardStacked,
         evoSteps,
         evoCats,
+        chatTitleW,
+        chatRouteHidden,
+        hasChatAuthWarnBar,
+        hasApkCachePill,
+        hostSheetOpen,
+        hostSheetClosed,
       };
     })()`);
     console.log("[5/5] Mobile 390px:", JSON.stringify(mobCheck));
@@ -553,6 +580,12 @@ async function main() {
     assert.equal(mobCheck.activeCardStacked, true, "Mobile Active-Now card must stack vertically cleanly");
     assert.equal(mobCheck.evoSteps, 4, "Self-Evolution must display 4-step pipeline stepper");
     assert.ok(mobCheck.evoCats >= 2, `Self-Evolution must render category filter pills, got ${mobCheck.evoCats}`);
+    assert.ok(mobCheck.chatTitleW >= 40, `Mobile chat title must not be crushed (<40px), got ${mobCheck.chatTitleW}px`);
+    assert.equal(mobCheck.chatRouteHidden, true, "Duplicate #st-route must hide on 390px mobile chat topbar");
+    assert.equal(mobCheck.hasChatAuthWarnBar, true, "Proactive chat auth expiry banner must exist");
+    assert.equal(mobCheck.hasApkCachePill, true, "Settings APK cache pill must exist");
+    assert.equal(mobCheck.hostSheetOpen, true, "Host Link Sheet must open on 390px mobile");
+    assert.equal(mobCheck.hostSheetClosed, true, "Host Link Sheet must close cleanly");
     assert.ok(mobCheck.overflow <= 2, `Mobile horizontal overflow: ${mobCheck.overflow}px`);
 
     // Final check for runtime JS exceptions & 4xx/5xx local responses

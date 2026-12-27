@@ -429,6 +429,13 @@
     const permLbl = { confirm_writes: "写前确认", auto_safe: "安全自动", read_only: "仅只读" }[s.permission_mode || "confirm_writes"] || "写前确认";
     if ($("st-route")) $("st-route").textContent = `${sum.billingShort} · ${permLbl}`;
     if ($("st-channel")) $("st-channel").textContent = `当前生效：${sum.engineName} / ${sum.modelName}（${sum.billingShort}）`;
+    const warnBar = $("chat-auth-warn-bar");
+    if (warnBar) {
+      warnBar.classList.toggle("hidden", !sum.authExpired);
+      if (sum.authExpired && $("chat-auth-warn-text")) {
+        $("chat-auth-warn-text").textContent = `⚠ ${sum.engineName} 登录态已过期，发消息将返回 401（可立即续登或配置永久 API Key）`;
+      }
+    }
     updateRouteUI();
     renderActiveNowCards();
   }
@@ -729,6 +736,26 @@
           }
         } catch {}
       }, 1500);
+    }
+    // Non-blocking proactive auth check for active WorkBuddy CLI session so 401 expiry surfaces before chatting
+    if (!window.__ELARA_STANDALONE__ && !state._wbProbed) {
+      const curA = (state.boot.agents || []).find((x) => x.id === state.selectedAgentId);
+      if (curA && curA.id === "workbuddy" && curA.auth?.method === "local_cli"
+          && !curA.auth?.credentials?.verified_auth && !curA.auth?.expired) {
+        state._wbProbed = true;
+        setTimeout(() => {
+          api("/api/agents/verify-auth", {
+            method: "POST",
+            body: JSON.stringify({ agent_id: "workbuddy" }),
+          }).then((res) => {
+            if (res?.agents && state.boot) {
+              state.boot.agents = res.agents;
+              updateEngineBadges();
+              if (state.view === "agents") renderAgentsPage();
+            }
+          }).catch(() => {});
+        }, 1200);
+      }
     }
   }
 
@@ -1659,455 +1686,26 @@
     refreshConversations();
   }
 
-  // ── DSH-Go Style Engine Auth / Login Sheet ──
-  let authSheetAgent = null;
-  let authSheetProceed = null;
-
-  function openAgentAuthSheet(agent, { onProceed = null } = {}) {
-    authSheetAgent = agent;
-    authSheetProceed = onProceed;
-    const auth = agent.auth || {};
-    const creds = auth.credentials || {};
-    $("auth-sheet-title").textContent = `登录 ${agent.name}`;
-    $("auth-sheet-status").textContent = auth.authenticated ? `已认证 · ${auth.label}` : (auth.label || "还没登录");
-    if ($("auth-sheet-proto")) {
-      const pTxt = agent.transport_label || (agent.builtin ? "内置 ReAct + MCP" : "CLI 无头子进程");
-      $("auth-sheet-proto").textContent = pTxt;
-      $("auth-sheet-proto").className = `tag-pill ${agent.transport === "acp_stdio" ? "ok" : "active"}`;
-    }
-    $("auth-opt-acc-title").textContent = auth.account_label || `用 ${agent.name} 账号登录`;
-    $("auth-opt-acc-sub").textContent = auth.account_sub || "在浏览器或主机终端中完成官方授权";
-
-    // Optional region selector (WorkBuddy CN/Global, Qoder Global/CN)
-    const regions = Array.isArray(auth.regions) ? auth.regions : [];
-    const regWrap = $("auth-region-wrap");
-    const regBar = $("auth-region-bar");
-    if (regWrap && regBar) {
-      regWrap.classList.toggle("hidden", !regions.length);
-      if (regions.length) {
-        const curReg = creds.region || regions[0].value;
-        regBar.innerHTML = regions.map((r) =>
-          `<button type="button" class="effort-btn ${r.value === curReg ? "active" : ""}" data-auth-reg="${esc(r.value)}">${esc(r.label)}</button>`
-        ).join("");
-        regBar.querySelectorAll("[data-auth-reg]").forEach((btn) => {
-          btn.onclick = async () => {
-            const val = btn.dataset.authReg;
-            const res = await api("/api/agents/credentials", {
-              method: "POST",
-              body: JSON.stringify({ agent_id: agent.id, region: val }),
-            });
-            if (res.ok && res.agents) {
-              state.boot.agents = res.agents;
-              const fresh = res.agents.find((x) => x.id === agent.id) || agent;
-              openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
-              if (state.view === "agents") renderAgentsPage();
-              toast(`已切换服务区：${btn.textContent}`, "ok");
-            }
-          };
-        });
-      }
-    }
-
-    // Optional Official PAT / Dedicated Token (WorkBuddy CODEBUDDY_API_KEY / Qoder PAT)
-    const hasPatSupport = Boolean(auth.pat_label);
-    const patRow = $("auth-opt-pat");
-    if (patRow) patRow.classList.toggle("hidden", !hasPatSupport);
-    if ($("auth-pat-drawer")) $("auth-pat-drawer").classList.add("hidden");
-    if (hasPatSupport) {
-      $("auth-opt-pat-title").textContent = auth.pat_label;
-      $("auth-opt-pat-sub").textContent = creds.has_pat
-        ? `已保存令牌 ${creds.pat_masked || "••••"}（点击更新或清除）`
-        : (auth.pat_hint || "免浏览器直连，自动注入环境变量");
-      $("auth-pat-hint").textContent = auth.pat_hint || "";
-      $("auth-pat-secret").placeholder = auth.pat_placeholder || "粘贴官方令牌";
-      $("auth-pat-secret").value = "";
-      $("auth-pat-badge")?.classList.toggle("hidden", !creds.has_pat);
-      $("btn-auth-pat-clear")?.classList.toggle("hidden", !creds.has_pat);
-    }
-
-    // Optional ACP vs CLI transport toggle
-    const trWrap = $("auth-transport-wrap");
-    if (trWrap) {
-      trWrap.classList.toggle("hidden", !agent.acp_capable);
-      if (agent.acp_capable) {
-        const curTr = creds.transport || "cli";
-        trWrap.querySelectorAll("[data-transport]").forEach((b) => {
-          b.classList.toggle("active", b.dataset.transport === curTr);
-        });
-      }
-    }
-
-    $("auth-opt-term").classList.toggle("hidden", Boolean(agent.builtin));
-    $("auth-opt-term-sub").textContent = auth.login_cmd
-      ? `在主机运行 ${auth.login_cmd} 登录一次，之后的对话都能用`
-      : "登录一次，之后的对话都能用";
-    $("auth-key-drawer").classList.add("hidden");
-    $("auth-key-url").value = auth.default_url || "";
-    $("auth-key-model").value = auth.default_model || "";
-    $("auth-key-secret").value = "";
-    $("btn-auth-still-use").textContent = auth.authenticated ? `使用 ${agent.name}` : "仍然使用";
-    $("agent-auth-sheet").classList.remove("hidden");
-  }
-
-  $("btn-auth-sheet-close").onclick = () => $("agent-auth-sheet").classList.add("hidden");
-  $("agent-auth-sheet").onclick = (e) => {
-    if (e.target === $("agent-auth-sheet")) $("agent-auth-sheet").classList.add("hidden");
-  };
-  $("auth-opt-pat")?.addEventListener("click", () => {
-    $("auth-pat-drawer").classList.toggle("hidden");
-    if (!$("auth-pat-drawer").classList.contains("hidden")) $("auth-pat-secret").focus();
+  // ── Modularized Auth Sheet & Per-Engine Model/Credits Bottom Sheet (auth_models.js) ──
+  const authModelsUI = window.createAuthModelsUI({
+    $, api, esc, state, isHealthy, toast, setView,
+    agentAvatarHtml, getAgentModelChoice, updateRouteUI, updateEngineBadges,
+    renderAgentsPage: () => renderAgentsPage(),
+    fmtTok, stripCtxDup,
   });
-  $("btn-auth-pat-cancel")?.addEventListener("click", () => $("auth-pat-drawer").classList.add("hidden"));
-  $("btn-auth-pat-save")?.addEventListener("click", async () => {
-    if (!authSheetAgent) return;
-    const tok = $("auth-pat-secret").value.trim();
-    if (!tok) { toast("请粘贴官方 PAT / API Key", "err"); return; }
-    const r = await api("/api/agents/credentials", {
-      method: "POST",
-      body: JSON.stringify({ agent_id: authSheetAgent.id, pat_token: tok }),
-    });
-    if (!r.ok) { toast(r.error || "保存失败", "err"); return; }
-    if (r.agents) state.boot.agents = r.agents;
-    const fresh = (r.agents || []).find((x) => x.id === authSheetAgent.id) || authSheetAgent;
-    toast(`已保存 ${authSheetAgent.name} 官方令牌`, "ok");
-    if (state.view === "agents") renderAgentsPage();
-    if (authSheetProceed) {
-      $("agent-auth-sheet").classList.add("hidden");
-      authSheetProceed();
-    } else {
-      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
-    }
-  });
-  $("btn-auth-pat-clear")?.addEventListener("click", async () => {
-    if (!authSheetAgent) return;
-    const r = await api("/api/agents/credentials", {
-      method: "POST",
-      body: JSON.stringify({ agent_id: authSheetAgent.id, clear_pat: true }),
-    });
-    if (r.ok && r.agents) {
-      state.boot.agents = r.agents;
-      const fresh = r.agents.find((x) => x.id === authSheetAgent.id) || authSheetAgent;
-      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
-      if (state.view === "agents") renderAgentsPage();
-      toast(`已清除 ${authSheetAgent.name} 官方令牌`);
-    }
-  });
-  document.querySelectorAll("#auth-transport-bar [data-transport]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!authSheetAgent) return;
-      const tr = btn.dataset.transport;
-      const r = await api("/api/agents/credentials", {
-        method: "POST",
-        body: JSON.stringify({ agent_id: authSheetAgent.id, transport: tr }),
-      });
-      if (r.ok && r.agents) {
-        state.boot.agents = r.agents;
-        const fresh = r.agents.find((x) => x.id === authSheetAgent.id) || authSheetAgent;
-        openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
-        if (state.view === "agents") renderAgentsPage();
-        toast(tr === "acp" ? "已切换为标准 ACP (JSON-RPC) 接入" : "已切换为 CLI 无头模式（稳健默认）", "ok");
-      }
-    });
-  });
-  $("auth-opt-key").onclick = () => {
-    $("auth-key-drawer").classList.toggle("hidden");
-    if (!$("auth-key-drawer").classList.contains("hidden")) $("auth-key-secret").focus();
-  };
-  $("btn-auth-key-cancel").onclick = () => $("auth-key-drawer").classList.add("hidden");
-  $("btn-auth-key-save").onclick = async () => {
-    if (!authSheetAgent) return;
-    const apiKey = $("auth-key-secret").value.trim();
-    if (!apiKey) { toast("请粘贴 API Key", "err"); return; }
-    const auth = authSheetAgent.auth || {};
-    const r = await api("/api/agents/auth-key", {
-      method: "POST",
-      body: JSON.stringify({
-        agent_id: authSheetAgent.id,
-        api_key: apiKey,
-        base_url: $("auth-key-url").value.trim() || auth.default_url || "",
-        model: $("auth-key-model").value.trim() || auth.default_model || "",
-        kind: auth.key_kind || "openai_compat",
-        make_active: authSheetAgent.id === "elara",
-      }),
-    });
-    if (!r.ok) { toast(r.error || "保存失败", "err"); return; }
-    state.boot.channels = r.channels;
-    state.boot.agents = r.agents;
-    $("agent-auth-sheet").classList.add("hidden");
-    toast(`已为 ${authSheetAgent.name} 配置 API Key`, "ok");
-    if (authSheetProceed) authSheetProceed();
-    else if (state.view === "agents") renderAgentsPage();
-  };
-  $("btn-auth-opt-acc").onclick = async () => {
-    if (!authSheetAgent) return;
-    if (authSheetAgent.id === "elara" || authSheetAgent.id === "dsh") {
-      $("agent-auth-sheet").classList.add("hidden");
-      $("btn-acc-action").click();
-      return;
-    }
-    const r = await api("/api/agents/auth-terminal", {
-      method: "POST",
-      body: JSON.stringify({ agent_id: authSheetAgent.id }),
-    });
-    toast(r.message, r.ok ? "ok" : "err");
-  };
-  $("btn-auth-opt-term").onclick = async () => {
-    if (!authSheetAgent) return;
-    const r = await api("/api/agents/auth-terminal", {
-      method: "POST",
-      body: JSON.stringify({ agent_id: authSheetAgent.id }),
-    });
-    toast(r.message, r.ok ? "ok" : "err");
-  };
-  $("btn-auth-sheet-refresh").onclick = async () => {
-    if (!authSheetAgent) return;
-    const r = await api("/api/agents?refresh=1");
-    if (r.agents) state.boot.agents = r.agents;
-    const fresh = (state.boot.agents || []).find((x) => x.id === authSheetAgent.id);
-    if (fresh) {
-      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
-      toast(fresh.auth?.authenticated ? `${fresh.name} 认证已就绪 ✓` : "仍未检测到登录凭据", fresh.auth?.authenticated ? "ok" : "info");
-    }
-  };
-  $("btn-auth-sheet-verify")?.addEventListener("click", async () => {
-    if (!authSheetAgent) return;
-    const btn = $("btn-auth-sheet-verify");
-    btn.disabled = true; btn.textContent = "实测中…";
-    try {
-      const r = await api("/api/agents/verify-auth", {
-        method: "POST",
-        body: JSON.stringify({ agent_id: authSheetAgent.id }),
-      });
-      if (r.agents) state.boot.agents = r.agents;
-      const fresh = (state.boot.agents || []).find((x) => x.id === authSheetAgent.id) || authSheetAgent;
-      openAgentAuthSheet(fresh, { onProceed: authSheetProceed });
-      if (state.view === "agents") renderAgentsPage();
-      toast(r.message || (r.ok ? "实测连通成功 ✓" : "尚未完成 CLI 登录"), r.ok ? "ok" : "info");
-    } finally {
-      btn.disabled = false; btn.textContent = "🧪 实测连通";
-    }
-  });
-  $("btn-auth-still-use").onclick = () => {
-    $("agent-auth-sheet").classList.add("hidden");
-    if (authSheetProceed) authSheetProceed();
-  };
-
-  // ── Model & Thinking Effort Bottom Sheet (Per-Engine Models + Credits/Quota!) ──
-  function openModelSheet() {
-    updateRouteUI();
-    const curEff = state.boot?.settings?.thinking_effort || "high";
-    document.querySelectorAll("#effort-bar .effort-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.effort === curEff);
-    });
-    const curSteps = Number(state.boot?.settings?.max_tool_steps || 24);
-    document.querySelectorAll("#steps-bar .effort-btn").forEach((b) => {
-      b.classList.toggle("active", Number(b.dataset.steps) === curSteps);
-    });
-
-    const curAgent = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId) || { id: "elara", name: "ELARA Omni", builtin: true };
-    const isExtEngine = !curAgent.builtin && curAgent.id !== "elara";
-    const isNonDsExt = isExtEngine && curAgent.id !== "dsh";
-
-    const qStrip = $("sheet-agents-quick");
-    if (qStrip) {
-      qStrip.innerHTML = "";
-      for (const a of (state.boot?.agents || []).filter(isHealthy)) {
-        const authed = Boolean(a.auth?.authenticated);
-        const expired = Boolean(a.auth?.expired);
-        const pill = document.createElement("button");
-        pill.type = "button";
-        pill.className = `sheet-eng-pill ${a.id === state.selectedAgentId ? "active" : ""} ${!authed ? "is-warn" : ""}`;
-        pill.innerHTML = `<span class="sheet-eng-dot"></span><span>${esc(a.name)}${expired ? " (过期)" : (!authed ? " (需登录)" : "")}</span>`;
-        pill.onclick = () => {
-          const applyQuick = () => {
-            state.selectedAgentId = a.id;
-            updateEngineBadges();
-            openModelSheet();
-          };
-          if (!authed) {
-            $("model-sheet").classList.add("hidden");
-            openAgentAuthSheet(a, { onProceed: applyQuick });
-          } else {
-            applyQuick();
-          }
-        };
-        qStrip.appendChild(pill);
-      }
-    }
-
-    const engWrap = $("sheet-engine-models-wrap");
-    const dsWrap = $("sheet-ds-only-wrap");
-    const chWrap = $("sheet-channels-wrap");
-    if (engWrap) engWrap.classList.toggle("hidden", !isExtEngine);
-    if (dsWrap) dsWrap.classList.toggle("hidden", isNonDsExt);
-    if (chWrap) chWrap.classList.toggle("hidden", isNonDsExt);
-
-    if (isExtEngine && engWrap) {
-      const q = curAgent.quota || {};
-      const models = Array.isArray(curAgent.models) ? curAgent.models : [];
-      const curChoice = getAgentModelChoice(curAgent);
-      if ($("sheet-engine-models-title")) {
-        $("sheet-engine-models-title").textContent = `${curAgent.name} · 积分与可选模型（${models.length} 个）`;
-      }
-      const qBox = $("sheet-engine-quota");
-      if (qBox) {
-        const authTxt = curAgent.auth?.authenticated
-          ? `<span class="tag-pill ok">${esc(curAgent.auth?.label || "已认证")}</span>`
-          : '<span class="tag-pill warn">尚未登录</span>';
-        const linkHtml = q.console_url
-          ? `<a class="act-pill soft" style="height:26px;font-size:11.5px;text-decoration:none;" href="${esc(q.console_url)}" target="_blank" rel="noopener">${esc(q.console_label || "查看积分余额 ↗")}</a>`
-          : "";
-        qBox.innerHTML = `
-          <div class="engine-quota-top">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              ${agentAvatarHtml(curAgent, 26)}
-              <span class="engine-quota-summary">${esc(q.summary || `${curAgent.name} 可用模型目录`)}</span>
-              ${authTxt}
-            </div>
-            ${linkHtml}
-          </div>
-          ${q.detail ? `<div class="engine-quota-detail">${esc(q.detail)}</div>` : ""}
-        `;
-      }
-      const emBox = $("sheet-engine-models");
-      if (emBox) {
-        emBox.innerHTML = "";
-        for (const m of models) {
-          const active = curChoice && curChoice.id === m.id;
-          const row = document.createElement("div");
-          row.className = "group-row no-ico clickable";
-          const credHtml = m.credits
-            ? `<span class="credit-pill ${m.free ? "free" : ""}">${esc(m.credits)}</span>`
-            : "";
-          const ctxTxt = m.context_window ? `${fmtTok(m.context_window)} 上下文` : "";
-          const cleanDesc = stripCtxDup(m.desc);
-          const subParts = [m.id, ctxTxt, cleanDesc].filter(Boolean);
-          row.innerHTML = `
-            <div class="row-body">
-              <div class="row-title">${esc(m.name || m.id)} ${active ? '<span class="tag-pill active">使用中</span>' : ""} ${credHtml}</div>
-              <div class="row-sub">${esc(subParts.join(" · "))}</div>
-            </div>
-            <span class="chev">›</span>
-          `;
-          row.onclick = async () => {
-            const r = await api("/api/agents/credentials", {
-              method: "POST",
-              body: JSON.stringify({ agent_id: curAgent.id, model: m.id }),
-            });
-            if (r?.ok && r.agents) {
-              state.boot.agents = r.agents;
-              updateEngineBadges();
-              $("model-sheet").classList.add("hidden");
-              toast(`已切换 ${curAgent.name} 模型：${m.name || m.id}${m.credits ? `（${m.credits}）` : ""}`, "ok");
-            } else {
-              toast(r?.error || "切换模型失败", "err");
-            }
-          };
-          emBox.appendChild(row);
-        }
-        if (!models.length) {
-          emBox.innerHTML = '<div class="group-row no-ico"><div class="row-sub">该引擎使用默认模型配置。</div></div>';
-        }
-      }
-    }
-
-    const curCh = (state.boot?.channels || []).find((c) => c.id === state.selectedChannelId);
-    const dsModels = state.boot?.account?.models || [];
-    const dmBox = $("sheet-ds-models");
-    dmBox.innerHTML = "";
-    for (const m of dsModels) {
-      const active = curCh && curCh.model === m.id && (curCh.base_url || "").includes("deepseek");
-      const row = document.createElement("div");
-      row.className = "group-row no-ico clickable";
-      const badgeClean = stripCtxDup(m.badge) || "通用";
-      const ctxPart = m.context_window ? `${fmtTok(m.context_window)} 上下文` : "";
-      const subLine = [m.id, ctxPart, badgeClean].filter(Boolean).join(" · ");
-      row.innerHTML = `
-        <div class="row-body">
-          <div class="row-title">${esc(m.name)} ${active ? '<span class="tag-pill active">使用中</span>' : ""}</div>
-          <div class="row-sub">${esc(subLine)}</div>
-        </div>
-        <span class="chev">›</span>
-      `;
-      row.onclick = async () => {
-        const dsCh = (state.boot?.channels || []).find((c) => (c.base_url || "").includes("deepseek"));
-        const r = await api("/api/models/select", {
-          method: "POST",
-          body: JSON.stringify({ channel_id: dsCh ? dsCh.id : state.selectedChannelId, model: m.id }),
-        });
-        state.boot.channels = r.channels;
-        state.boot.active_channel_id = r.active_channel_id;
-        state.selectedChannelId = r.active_channel_id;
-        updateEngineBadges();
-        $("model-sheet").classList.add("hidden");
-        toast(`已切换模型：${m.name}`, "ok");
-      };
-      dmBox.appendChild(row);
-    }
-
-    const sa = $("sheet-agents");
-    sa.innerHTML = "";
-    for (const a of state.boot?.agents || []) {
-      const ok = isHealthy(a);
-      const broken = a.installed && !a.builtin && !a.version;
-      const authed = Boolean(a.auth?.authenticated);
-      const authPill = ok
-        ? (authed ? '<span class="tag-pill ok">已认证</span>' : '<span class="tag-pill warn">需登录</span>')
-        : "";
-      const mCnt = Array.isArray(a.models) && a.models.length ? ` · ${a.models.length} 模型` : "";
-      const row = document.createElement("div");
-      row.className = "group-row clickable";
-      row.innerHTML = `
-        ${agentAvatarHtml(a, 34)}
-        <div class="row-body">
-          <div class="row-title">${esc(a.name)} ${a.id === state.selectedAgentId ? '<span class="tag-pill active">当前</span>' : ""} ${authPill}</div>
-          <div class="row-sub">${ok ? `${esc(a.auth?.label || "已就绪")} · ${esc(a.version)}${mCnt}` : broken ? "安装不完整 · 点去重装" : "未安装（去 Agent 中心安装）"}</div>
-        </div>
-        <span class="chev">›</span>
-      `;
-      row.onclick = () => {
-        if (!ok) { $("model-sheet").classList.add("hidden"); setView("agents"); return; }
-        const applySwitch = () => {
-          state.selectedAgentId = a.id;
-          updateEngineBadges();
-          toast(`当前引擎：${a.name}${a.models?.length ? "（可在上方任选模型）" : ""}`, "ok");
-          // Keep sheet open so user can immediately inspect credits & pick that engine's model!
-          openModelSheet();
-        };
-        if (!authed) {
-          $("model-sheet").classList.add("hidden");
-          openAgentAuthSheet(a, { onProceed: applySwitch });
-        } else {
-          applySwitch();
-        }
-      };
-      sa.appendChild(row);
-    }
-
-    const sc = $("sheet-channels");
-    sc.innerHTML = "";
-    for (const c of state.boot?.channels || []) {
-      const row = document.createElement("div");
-      row.className = "group-row no-ico clickable";
-      row.innerHTML = `
-        <div class="row-body">
-          <div class="row-title">${esc(c.name)} ${c.id === state.selectedChannelId ? '<span class="tag-pill active">当前渠道</span>' : ""}</div>
-          <div class="row-sub">${esc(c.model)} · ${c.has_key ? "已认证" : (state.boot?.account?.signed_in && (c.base_url || "").includes("deepseek") ? "官方账号已登录" : "未填 Key")}</div>
-        </div>
-      `;
-      row.onclick = async () => {
-        state.selectedChannelId = c.id;
-        await api("/api/channels/activate", { method: "POST", body: JSON.stringify({ id: c.id }) });
-        state.boot.active_channel_id = c.id;
-        updateEngineBadges();
-        $("model-sheet").classList.add("hidden");
-        toast(`已切换渠道：${c.name}`, "ok");
-      };
-      sc.appendChild(row);
-    }
-    $("model-sheet").classList.remove("hidden");
-  }
+  function openAgentAuthSheet(agent, opts = {}) { return authModelsUI.openAgentAuthSheet(agent, opts); }
+  function openModelSheet() { return authModelsUI.openModelSheet(); }
   window.__elaraOpenModelSheet = openModelSheet;
+
+  $("btn-chat-auth-fix")?.addEventListener("click", () => {
+    const ag = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId);
+    if (ag) openAgentAuthSheet(ag);
+  });
+  $("btn-chat-auth-fallback")?.addEventListener("click", () => {
+    state.selectedAgentId = "elara";
+    updateEngineBadges();
+    toast("已切回 ELARA Omni 主引擎", "ok");
+  });
 
   const hive = window.createHiveView({
     $, api, esc, state, isHealthy, toast, openDialog, refresh: refreshConversations,
@@ -2517,12 +2115,18 @@
     if ($("btn-open-apk-page")) $("btn-open-apk-page").href = dlUrl;
     if (st.cached) {
       const mb = (Number(st.size_bytes || 0) / 1048576).toFixed(1);
-      $("apk-cache-pill").textContent = `已缓存 v${st.version} · ${mb} MB`;
-      $("apk-cache-pill").className = "tag-pill ok";
-      $("apk-cache-sub").textContent = `手机相机或浏览器扫码直下最新 APK（局域网免梯子，更新时间 ${st.updated_at || ""}）。`;
+      if (st.stale && st.host_version) {
+        $("apk-cache-pill").textContent = `缓存落后 v${st.version}（主机 v${st.host_version}）`;
+        $("apk-cache-pill").className = "tag-pill warn";
+        $("apk-cache-sub").textContent = `当前本机缓存还是 v${st.version}（${mb} MB），落后主机 v${st.host_version}，建议点下方按钮同步最新版 APK。`;
+      } else {
+        $("apk-cache-pill").textContent = `已缓存最新 v${st.version} · ${mb} MB`;
+        $("apk-cache-pill").className = "tag-pill ok";
+        $("apk-cache-sub").textContent = `手机相机或浏览器扫码直下最新 APK（局域网免梯子，更新时间 ${st.updated_at || ""}）。`;
+      }
     } else {
       $("apk-cache-pill").textContent = "未缓存 · 点击同步";
-      $("apk-cache-pill").className = "tag-pill";
+      $("apk-cache-pill").className = "tag-pill warn";
     }
   }
 
@@ -2616,7 +2220,7 @@
   $("btn-nav-features").onclick = () => setView("features");
     $("btn-nav-settings").onclick = () => setView("settings");
     $("btn-nav-host").onclick = () => {
-      if (window.ElaraSystemBars) openHostLinkSheet();
+      if (window.ElaraSystemBars || !isDesktop()) openHostLinkSheet();
       else setView("settings");
     };
   $("btn-set-go-agents").onclick = () => setView("agents");
@@ -3339,417 +2943,12 @@
     if (e.target === $("ota-update-sheet")) $("ota-update-sheet").classList.add("hidden");
   };
 
-  // ── Unified Mobile <-> PC Host Linkage & Fixed Zero-Play-Icon QR Scanner ──
-  let hlQrStream = null;
-  let hlQrTimer = null;
-  let hlConnecting = false;
-  const loadSavedHosts = () => { try { return JSON.parse(localStorage.getItem("elara_hosts") || "[]"); } catch { return []; } };
-  const saveSavedHosts = (list) => localStorage.setItem("elara_hosts", JSON.stringify(list));
-
-  function stopHostQr() {
-    if (hlQrTimer) { clearInterval(hlQrTimer); hlQrTimer = null; }
-    if (hlQrStream) { hlQrStream.getTracks().forEach((t) => t.stop()); hlQrStream = null; }
-    if ($("hl-qr-video")) $("hl-qr-video").srcObject = null;
-    $("hl-qr-box")?.classList.add("hidden");
-  }
-
-  function decodeQrFromCanvas(canvas) {
-    if (typeof window.jsQR !== "function") return "";
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return "";
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const hit = window.jsQR(data.data, data.width, data.height, { inversionAttempts: "attemptBoth" });
-    return hit && hit.data ? String(hit.data) : "";
-  }
-
-  async function handleDecodedQrPayload(rawValue) {
-    const cleaned = String(rawValue || "").trim();
-    if (!cleaned || hlConnecting) return;
-    hlConnecting = true;
-    stopHostQr();
-    try {
-      if ($("hl-status")) $("hl-status").textContent = `✓ 已识别二维码：${cleaned.slice(0, 64)}，正在连接…`;
-      toast("✓ 已识别二维码，正在连接电脑主机…", "ok");
-      await connectPcHostUrl(cleaned);
-    } finally {
-      hlConnecting = false;
-    }
-  }
-
-  async function connectPcHostUrl(rawUrl, label = "我的 Windows 主机") {
-    const cleaned = String(rawUrl || "").trim();
-    if (!cleaned) { if ($("hl-status")) $("hl-status").textContent = "请先扫码或输入电脑地址"; return; }
-    let u;
-    try { u = new URL(cleaned.includes("://") ? cleaned : `http://${cleaned}`); } catch {
-      if ($("hl-status")) $("hl-status").textContent = "❌ 地址格式不正确";
-      return;
-    }
-    let tok = u.searchParams.get("token") || "";
-    if (!tok) {
-      const prev = loadSavedHosts().find((h) => h.token);
-      if (prev) tok = prev.token;
-    }
-    const fullUrl = tok ? `${u.origin}/?token=${encodeURIComponent(tok)}` : u.origin;
-    if ($("hl-status")) $("hl-status").textContent = `正在连接 ${u.origin} …`;
-    try {
-      let d = null;
-      if (window.ElaraNet?.httpGetJson) {
-        try {
-          const raw = JSON.parse(window.ElaraNet.httpGetJson(`${u.origin}/api/health`, "{}"));
-          if (raw && raw.ok && raw.body) d = JSON.parse(raw.body);
-        } catch {}
-      }
-      if (!d) {
-        const ctrl = new AbortController();
-        const tm = setTimeout(() => ctrl.abort(), 4500);
-        try {
-          const r = await fetch(`${u.origin}/api/health`, { cache: "no-store", signal: ctrl.signal });
-          d = await r.json();
-        } finally {
-          clearTimeout(tm);
-        }
-      }
-      if (!d || !d.ok) throw new Error("主机未响应（请点电脑「设置 → 一键放行局域网端口 8765/8769」）");
-      const list = loadSavedHosts().filter((h) => h.origin !== u.origin);
-      list.unshift({ name: label, origin: u.origin, token: tok, fullUrl, version: d.version || "" });
-      saveSavedHosts(list.slice(0, 6));
-      try { window.ElaraPhone?.configurePcBridge?.(u.origin, tok); } catch {}
-      stopHostQr();
-      toast(`已连接电脑主机 v${d.version || ""}，正在切换…`, "ok");
-      location.href = fullUrl;
-    } catch {
-      if ($("hl-status")) $("hl-status").textContent = `❌ 无法连接 ${u.origin}（可能电脑 IP 已变化，点「📡 搜局域网主机」自动找回）`;
-    }
-  }
-
-  function renderSavedHostsInSheet() {
-    const box = $("hl-saved-list");
-    if (!box) return;
-    const hosts = loadSavedHosts();
-    if (!hosts.length) {
-      box.innerHTML = '<div class="group-row no-ico"><div class="row-sub">暂无已保存主机，点上方「扫一扫配对」或「搜附近主机」即可快速连接。</div></div>';
-      return;
-    }
-    box.innerHTML = "";
-    for (const h of hosts) {
-      const row = document.createElement("div");
-      row.className = "group-row";
-      row.innerHTML = `<span class="ico-badge ico-slate" style="width:34px;height:34px;border-radius:10px;"><svg viewBox="0 0 24 24" style="width:16px;height:16px;"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><div class="row-body"><div class="row-title" style="font-size:14px;">${esc(h.name)} ${h.version ? `<span class="tag-pill">v${esc(h.version)}</span>` : ""}</div><div class="row-sub">${esc(h.origin)}</div></div><div class="row-tail"><button class="act-pill neutral" style="height:28px;font-size:12px;" data-hl-del="1">移除</button><button class="act-pill primary" style="height:28px;font-size:12px;" data-hl-enter="1">连接</button></div>`;
-      row.querySelector("[data-hl-enter]").onclick = () => connectPcHostUrl(h.fullUrl, h.name);
-      row.querySelector("[data-hl-del]").onclick = () => {
-        saveSavedHosts(loadSavedHosts().filter((x) => x.origin !== h.origin));
-        renderSavedHostsInSheet();
-      };
-      box.appendChild(row);
-    }
-  }
-
-  function renderDiscoveredLanHosts(list, manual) {
-    if (!list.length) {
-      if (manual && $("hl-status")) $("hl-status").textContent = "未发现同 Wi-Fi 电脑主机，请确认电脑已运行 ELARA Omni。";
-      return;
-    }
-    $("hl-lan-card")?.classList.remove("hidden");
-    const box = $("hl-lan-list");
-    box.innerHTML = "";
-    for (const h of list) {
-      const r = document.createElement("div");
-      r.className = "group-row";
-      r.innerHTML = `<span class="ico-badge ico-blue" style="width:34px;height:34px;border-radius:10px;"><svg viewBox="0 0 24 24" style="width:16px;height:16px;"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><div class="row-body"><div class="row-title" style="font-size:14px;">${esc(h.host || "Windows 主机")} ${h.version ? `<span class="tag-pill ok">v${esc(h.version)}</span>` : ""}</div><div class="row-sub">${esc(h.lan_url)}</div></div><button class="act-pill primary" style="height:30px;font-size:12.5px;">连接</button>`;
-      r.querySelector("button").onclick = () => connectPcHostUrl(h.lan_url, h.host || "Windows 主机");
-      box.appendChild(r);
-    }
-    if (manual && $("hl-status")) $("hl-status").textContent = `✓ 发现 ${list.length} 台电脑主机，点「一键直连」免输登录！`;
-  }
-
-  function scanLanHostsInSheet({ manual = false } = {}) {
-    if (!window.ElaraSystemBars?.discoverLanHostsAsync && !window.ElaraSystemBars?.discoverLanHostsJson) {
-      if (manual && $("hl-status")) $("hl-status").textContent = "请在 Android App 中使用局域网自动发现。";
-      return;
-    }
-    if (manual && $("hl-status")) $("hl-status").textContent = "📡 正在扫描同 Wi-Fi 下的电脑主机…";
-    if (window.ElaraSystemBars.discoverLanHostsAsync) {
-      const rid = `lan_${Date.now()}`;
-      window.__elaraLanCb = (id, raw) => {
-        if (id !== rid) return;
-        try { renderDiscoveredLanHosts(JSON.parse(raw || "[]"), manual); } catch {}
-      };
-      window.ElaraSystemBars.discoverLanHostsAsync(rid);
-      return;
-    }
-    setTimeout(() => {
-      try { renderDiscoveredLanHosts(JSON.parse(window.ElaraSystemBars.discoverLanHostsJson() || "[]"), manual); } catch {}
-    }, 60);
-  }
-
-  async function launchHostQrCamera() {
-    if (window.ElaraSystemBars?.hasCameraPermission && !window.ElaraSystemBars.hasCameraPermission()) {
-      window.__elaraCameraPermResult = (granted) => {
-        window.__elaraCameraPermResult = null;
-        if (granted) launchHostQrCamera();
-        else if ($("hl-status")) $("hl-status").textContent = "未授予相机权限，可使用「🖼 相册截图扫码」或「📡 搜局域网主机」。";
-      };
-      window.ElaraSystemBars.requestCameraPermission();
-      if ($("hl-status")) $("hl-status").textContent = "请在系统弹窗中允许相机权限…";
-      return;
-    }
-    stopHostQr();
-    $("hl-qr-box")?.classList.remove("hidden");
-    if ($("hl-qr-status")) $("hl-qr-status").textContent = "正在启动相机…";
-    if (!navigator.mediaDevices?.getUserMedia) {
-      if ($("hl-qr-status")) $("hl-qr-status").textContent = "当前环境不支持网页相机，请点「🖼 相册截图扫码」。";
-      return;
-    }
-    try {
-      hlQrStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 960 }, height: { ideal: 960 } },
-        audio: false,
-      });
-      const video = $("hl-qr-video");
-      video.srcObject = hlQrStream;
-      await video.play();
-      const det = ("BarcodeDetector" in window) ? new window.BarcodeDetector({ formats: ["qr_code"] }) : null;
-      if ($("hl-qr-status")) $("hl-qr-status").textContent = "将电脑配对二维码放入方框内自动识别…";
-      const canvas = $("hl-qr-canvas");
-      hlQrTimer = setInterval(async () => {
-        if (hlConnecting || video.readyState < 2 || !video.videoWidth) return;
-        try {
-          if (det) {
-            const codes = await det.detect(video);
-            if (codes && codes.length && codes[0].rawValue) {
-              handleDecodedQrPayload(codes[0].rawValue);
-              return;
-            }
-          }
-        } catch {}
-        try {
-          const w = Math.min(640, video.videoWidth);
-          const h = Math.round((video.videoHeight / video.videoWidth) * w);
-          canvas.width = w; canvas.height = h;
-          canvas.getContext("2d", { willReadFrequently: true }).drawImage(video, 0, 0, w, h);
-          const found = decodeQrFromCanvas(canvas);
-          if (found) handleDecodedQrPayload(found);
-        } catch {}
-      }, 240);
-    } catch {
-      stopHostQr();
-      if ($("hl-status")) $("hl-status").textContent = "启动相机失败，请改用「🖼 相册截图扫码」或「📡 搜局域网主机」。";
-    }
-  }
-
-  function openHostLinkSheet() {
-    closeOverlays();
-    const isSa = Boolean(window.__ELARA_STANDALONE__);
-    if ($("hl-mode-title")) $("hl-mode-title").textContent = isSa ? "手机独立运行中" : "已联动电脑主机";
-    if ($("hl-mode-sub")) {
-      $("hl-mode-sub").textContent = isSa
-        ? "离线独立全功能模式 · 扫码随时连接电脑"
-        : `${location.host || location.origin} · 运行中`;
-    }
-    $("btn-hl-standalone")?.classList.toggle("hidden", isSa || !window.ElaraSystemBars?.openLauncher);
-    renderSavedHostsInSheet();
-    $("host-link-sheet")?.classList.remove("hidden");
-    scanLanHostsInSheet({ manual: false });
-  }
-
-  window.__elaraTransferDone = (ok, nameOrErr) => {
-    toast(ok ? `✓ 已保存到手机并尝试打开：${nameOrErr}` : `保存文件失败：${nameOrErr}`, ok ? "ok" : "err");
-  };
-
-  $("btn-hl-open-transfer")?.addEventListener("click", () => {
-    stopHostQr();
-    $("host-link-sheet")?.classList.add("hidden");
-    setView("features");
-    openFeatureSubpage("transfer");
+  // ── Modularized Mobile <-> PC Host Linkage, QR Scanner & Pairing (host_link.js) ──
+  const hostLink = window.createHostLink({
+    $, api, esc, state, toast, closeOverlays, setView, openFeatureSubpage, bootstrap,
   });
-
-  $("btn-hl-close")?.addEventListener("click", () => { stopHostQr(); $("host-link-sheet")?.classList.add("hidden"); });
-  $("host-link-sheet")?.addEventListener("click", (e) => {
-    if (e.target === $("host-link-sheet")) { stopHostQr(); $("host-link-sheet").classList.add("hidden"); }
-  });
-  $("btn-hl-standalone")?.addEventListener("click", () => window.ElaraSystemBars?.openLauncher?.());
-  $("btn-hl-scan")?.addEventListener("click", launchHostQrCamera);
-  $("btn-hl-discover")?.addEventListener("click", () => scanLanHostsInSheet({ manual: true }));
-  $("btn-hl-lan-scan")?.addEventListener("click", () => scanLanHostsInSheet({ manual: true }));
-  $("btn-hl-go")?.addEventListener("click", () => connectPcHostUrl($("hl-url-in")?.value || ""));
-  $("btn-hl-album")?.addEventListener("click", () => $("hl-qr-file")?.click());
-  $("hl-qr-file")?.addEventListener("change", async (e) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f) return;
-    try {
-      const bmp = await createImageBitmap(f);
-      if ("BarcodeDetector" in window) {
-        try {
-          const codes = await new window.BarcodeDetector({ formats: ["qr_code"] }).detect(bmp);
-          if (codes && codes.length && codes[0].rawValue) { connectPcHostUrl(codes[0].rawValue); return; }
-        } catch {}
-      }
-      const canvas = $("hl-qr-canvas");
-      const sc = Math.min(1, 1000 / Math.max(bmp.width, bmp.height));
-      canvas.width = Math.max(1, Math.round(bmp.width * sc));
-      canvas.height = Math.max(1, Math.round(bmp.height * sc));
-      canvas.getContext("2d", { willReadFrequently: true }).drawImage(bmp, 0, 0, canvas.width, canvas.height);
-      const hit = decodeQrFromCanvas(canvas);
-      if (hit) connectPcHostUrl(hit);
-      else if ($("hl-status")) $("hl-status").textContent = "图片中未识别到二维码，请换清晰截图重试。";
-    } catch {
-      if ($("hl-status")) $("hl-status").textContent = "识别图片失败，请改用粘贴链接。";
-    }
-  });
-  $("btn-hl-paste")?.addEventListener("click", async () => {
-    try {
-      const txt = (await navigator.clipboard.readText()).trim();
-      if (!txt) { toast("剪贴板为空"); return; }
-      if ($("hl-url-in")) $("hl-url-in").value = txt;
-      if (txt.startsWith("http://") || txt.startsWith("https://")) connectPcHostUrl(txt);
-    } catch {
-      $("hl-url-in")?.focus();
-      toast("请长按输入框粘贴配对链接");
-    }
-  });
-  let activePairRid = "";
-  let pairPollTimer = null;
-
-  function renderPairApprovalBanner(reqs) {
-    const banner = $("pair-approve-banner");
-    if (!banner) return;
-    const req = (reqs || [])[0];
-    if (!req) { banner.classList.add("hidden"); return; }
-    banner.classList.remove("hidden");
-    banner.dataset.rid = req.rid;
-    if ($("pair-ap-title")) $("pair-ap-title").textContent = `📱 ${req.device || "手机端"} (${req.client_ip}) 请求连接本机`;
-    if ($("pair-ap-sub")) $("pair-ap-sub").textContent = `点击「一键允许」后手机自动免输码登录（剩余 ${req.expires_in}s）`;
-  }
-
-  function startLocalPairApprovalPoller() {
-    const tick = async () => {
-      try {
-        const d = await api("/api/pair/pending");
-        if (d.short_pin && $("pair-pin-code")) {
-          const p = String(d.short_pin);
-          $("pair-pin-code").textContent = p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
-        }
-        renderPairApprovalBanner(d.requests || []);
-      } catch {}
-    };
-    tick();
-    setInterval(tick, 3200);
-  }
-
-  $("btn-pair-allow")?.addEventListener("click", async () => {
-    const rid = $("pair-approve-banner")?.dataset.rid || "";
-    if (!rid) return;
-    const r = await api("/api/pair/decide", { method: "POST", body: JSON.stringify({ rid, decision: "approve" }) });
-    renderPairApprovalBanner(r.requests || []);
-    toast("已放行手机连接，手机端正在自动登录", "ok");
-  });
-  $("btn-pair-deny")?.addEventListener("click", async () => {
-    const rid = $("pair-approve-banner")?.dataset.rid || "";
-    if (!rid) return;
-    const r = await api("/api/pair/decide", { method: "POST", body: JSON.stringify({ rid, decision: "deny" }) });
-    renderPairApprovalBanner(r.requests || []);
-    toast("已拒绝该配对请求");
-  });
-  $("btn-rotate-pin")?.addEventListener("click", async () => {
-    const d = await api("/api/pair/pending?rotate=1");
-    if (d.short_pin && $("pair-pin-code")) {
-      const p = String(d.short_pin);
-      $("pair-pin-code").textContent = p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
-      toast("已刷新 6 位数字短码", "ok");
-    }
-  });
-
-  async function finishPairedToken(tok) {
-    if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
-    state.token = tok;
-    localStorage.setItem("elara_token", tok);
-    $("auth-modal").classList.add("hidden");
-    $("auth-err-msg")?.classList.add("hidden");
-    $("auth-req-status")?.classList.add("hidden");
-    await bootstrap();
-    toast("验证成功，已记住本机配对状态", "ok");
-  }
-
-  async function submitShortPinOrToken() {
-    const raw = $("auth-token-input").value.trim();
-    const errEl = $("auth-err-msg");
-    if (!raw) {
-      if (errEl) { errEl.textContent = "请输入电脑上的 6 位数字短码"; errEl.classList.remove("hidden"); }
-      return;
-    }
-    try {
-      const res = await fetch("/api/pair/exchange-pin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: raw }),
-      });
-      const d = await res.json();
-      if (res.ok && d.ok && d.token) {
-        await finishPairedToken(d.token);
-        return;
-      }
-      if (errEl) { errEl.textContent = d.error || "配对码不正确，请重试"; errEl.classList.remove("hidden"); }
-    } catch {
-      if (errEl) { errEl.textContent = "网络异常，无法连接主机"; errEl.classList.remove("hidden"); }
-    }
-  }
-
-  $("btn-auth-submit").onclick = submitShortPinOrToken;
-  $("auth-token-input").addEventListener("input", () => {
-    const clean = $("auth-token-input").value.replace(/[\s-]/g, "");
-    if (/^\d{6}$/.test(clean)) submitShortPinOrToken();
-  });
-  $("auth-token-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); submitShortPinOrToken(); }
-  });
-
-  $("btn-auth-req-pc")?.addEventListener("click", async () => {
-    const stEl = $("auth-req-status");
-    const errEl = $("auth-err-msg");
-    errEl?.classList.add("hidden");
-    if (stEl) { stEl.classList.remove("hidden"); stEl.textContent = "正在向电脑发送一键放行请求…"; }
-    try {
-      const dev = /android/i.test(navigator.userAgent) ? "Android 手机" : (/iphone|ipad/i.test(navigator.userAgent) ? "iPhone" : "手机浏览器");
-      const r = await fetch("/api/pair/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ device: dev }),
-      });
-      const d = await r.json();
-      if (!d.ok || !d.rid) throw new Error("发送失败");
-      activePairRid = d.rid;
-      if (stEl) stEl.textContent = "✓ 请求已发送到电脑屏幕！请在电脑上点击「✓ 一键允许」…";
-      if (pairPollTimer) clearInterval(pairPollTimer);
-      pairPollTimer = setInterval(async () => {
-        try {
-          const pr = await fetch(`/api/pair/poll?rid=${encodeURIComponent(activePairRid)}`, { cache: "no-store" });
-          const pd = await pr.json();
-          if (pd.status === "approved" && pd.token) {
-            await finishPairedToken(pd.token);
-          } else if (pd.status === "denied") {
-            clearInterval(pairPollTimer); pairPollTimer = null;
-            if (stEl) stEl.textContent = "电脑端拒绝了本次连接请求，可重试或改输 6 位数字码。";
-          } else if (pd.status === "expired") {
-            clearInterval(pairPollTimer); pairPollTimer = null;
-            if (stEl) stEl.textContent = "配对请求已过期，请重新点击发送。";
-          }
-        } catch {}
-      }, 1100);
-    } catch {
-      if (stEl) stEl.textContent = "发送请求失败，请检查与电脑在同一 Wi-Fi。";
-    }
-  });
-
-  $("btn-auth-scan-qr")?.addEventListener("click", () => {
-    $("auth-modal").classList.add("hidden");
-    openHostLinkSheet();
-    setTimeout(launchHostQrCamera, 120);
-  });
-  if (window.ElaraSystemBars?.openLauncher) {
-    $("btn-auth-go-standalone")?.classList.remove("hidden");
-    $("btn-auth-go-standalone")?.addEventListener("click", () => window.ElaraSystemBars.openLauncher());
-  }
+  function openHostLinkSheet() { return hostLink.openHostLinkSheet(); }
+  function startLocalPairApprovalPoller() { return hostLink.startLocalPairApprovalPoller(); }
 
   // Bidirectional Finger-Tracking Spring Swipe Drawers (DSH-Go Mobile Parity!)
   const swipe = {
@@ -3875,200 +3074,9 @@
     }
   };
 
-  // ── ELARA Cortex 4-Layer Global Memory Compression & Hub Federation UI ──
-  const CORTEX_CAT_LABELS = {
-    identity: "身份", preference: "偏好", project: "项目", routine: "习惯", boundary: "忌讳", skill: "技能",
-  };
-
-  async function renderCortexPanel(explicitData = null) {
-    const profBox = $("cortex-profile-box");
-    const factsBox = $("cortex-facts-list");
-    if (!profBox || !factsBox) return;
-    let cx = explicitData || state.boot?.cortex || null;
-    if (!cx) {
-      try { cx = await api("/api/cortex/memory"); } catch { return; }
-    }
-    if (state.boot) state.boot.cortex = cx;
-    const prof = cx.profile || {};
-    const stats = prof.last_stats || {};
-    const badge = $("cortex-stats-badge");
-    if (badge) {
-      badge.textContent = stats.ratio_pct > 0
-        ? `已压缩 ${stats.ratio_pct}% · ${cx.active_count || 0} 条核心记忆`
-        : `${cx.active_count || 0} 条结构化记忆 · v${prof.version || 1}`;
-      badge.className = `tag-pill ${stats.ratio_pct > 0 ? "ok" : "active"}`;
-    }
-    if ($("chk-cortex-auto")) $("chk-cortex-auto").checked = prof.auto_compress !== false;
-
-    const rows = [
-      ["综合理解", prof.summary || "尚未执行全局提炼，点下方「一键全局压缩提取」从历史对话沉淀个人画像。"],
-      ["重点项目", prof.active_projects || "—"],
-      ["技术与设备", prof.tech_stack || "—"],
-      ["偏好与风格", [prof.preferences, prof.communication_style].filter(Boolean).join(" · ") || "—"],
-      ["明确忌讳", prof.boundaries || "—"],
-    ];
-    profBox.innerHTML = rows.map(([k, v]) => `
-      <div class="cortex-kv">
-        <span class="cortex-k">${esc(k)}</span>
-        <span class="cortex-v">${esc(v)}</span>
-      </div>
-    `).join("");
-
-    let lastDeletedFact = null;
-    const srcLabel = (s) => ({ chat: "对话提取", compress: "全局压缩", manual: "手动录入", devhub: "DevHub 同步" }[String(s || "").toLowerCase()] || "本机记录");
-    const renderFactsList = (undoFact = null) => {
-      const undoHtml = undoFact
-        ? `<div id="cortex-undo-bar" class="cortex-undo-bar"><span>已删除「${esc(String(undoFact.content || "").slice(0, 26))}」</span><button type="button" id="btn-cortex-undo-del" class="act-pill primary" style="height:26px;font-size:12px;">↩ 撤销删除</button></div>`
-        : "";
-      const facts = Array.isArray(cx.facts) ? cx.facts : [];
-      factsBox.innerHTML = undoHtml + (facts.length
-        ? facts.slice(0, 18).map((f) => `
-            <div class="cortex-fact-row">
-              <div style="flex:1;min-width:0;">
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <span class="tag-pill">${esc(CORTEX_CAT_LABELS[f.category] || f.category || "记忆")}</span>
-                  <span class="cortex-fact-txt">${esc(f.content)}</span>
-                </div>
-                <div class="cortex-fact-meta">
-                  <span>来源：${esc(srcLabel(f.source))}</span>
-                  <span>·</span>
-                  <span>范围：全局对话注入（仅存本机）</span>
-                </div>
-              </div>
-              <div class="cortex-fact-actions">
-                <button type="button" class="cortex-edit-btn" data-cf-edit="${esc(f.id)}" title="编辑这条记忆">编辑</button>
-                <button type="button" class="cortex-del-btn" data-cf-del="${esc(f.id)}" title="删除（会二次确认）">✕</button>
-              </div>
-            </div>
-          `).join("")
-        : '<div class="row-sub" style="padding:4px 0;">暂无结构化偏好，对话满 12 轮将自动静默提炼，也可随时一键提取。</div>');
-
-      $("btn-cortex-undo-del")?.addEventListener("click", async () => {
-        if (!lastDeletedFact) return;
-        const restore = lastDeletedFact;
-        lastDeletedFact = null;
-        await api("/api/cortex/facts", {
-          method: "POST",
-          body: JSON.stringify({ content: restore.content, category: restore.category || "preference", source: restore.source || "manual" }),
-        });
-        const fresh = await api("/api/cortex/memory");
-        renderCortexPanel(fresh);
-        toast("已撤销删除，恢复该条记忆 ✓", "ok");
-      });
-
-      factsBox.querySelectorAll("[data-cf-edit]").forEach((btn) => {
-        btn.onclick = async () => {
-          const item = (cx.facts || []).find((x) => x.id === btn.dataset.cfEdit);
-          if (!item) return;
-          const nextTxt = await openDialog({
-            title: "编辑长期记忆",
-            body: `来源：${srcLabel(item.source)} · 范围：全局对话注入`,
-            input: true,
-            defaultValue: item.content || "",
-            confirmText: "保存修改",
-          });
-          if (!nextTxt || nextTxt.trim() === item.content) return;
-          await api(`/api/cortex/facts/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-          await api("/api/cortex/facts", {
-            method: "POST",
-            body: JSON.stringify({ content: nextTxt.trim(), category: item.category || "preference", source: "manual" }),
-          });
-          const fresh = await api("/api/cortex/memory");
-          renderCortexPanel(fresh);
-          toast("记忆已更新 ✓", "ok");
-        };
-      });
-
-      factsBox.querySelectorAll("[data-cf-del]").forEach((btn) => {
-        btn.onclick = async () => {
-          const item = (cx.facts || []).find((x) => x.id === btn.dataset.cfDel);
-          if (!item) return;
-          const ok = await openDialog({
-            title: "确认删除该条长期记忆？",
-            body: `「${item.content}」\n删除后将不再注入后续对话（删除后可点击撤销恢复）。`,
-            confirmText: "确认删除",
-            danger: true,
-          });
-          if (!ok) return;
-          const r = await api(`/api/cortex/facts/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-          if (r.ok) {
-            lastDeletedFact = item;
-            cx = await api("/api/cortex/memory");
-            if (state.boot) state.boot.cortex = cx;
-            renderFactsList(lastDeletedFact);
-            toast("已删除该条记忆（可点击「↩ 撤销删除」恢复）");
-          }
-        };
-      });
-    };
-    renderFactsList(null);
-
-    const dhWrap = $("cortex-devhub-wrap");
-    const dhList = $("cortex-devhub-list");
-    const dhMems = Array.isArray(cx.devhub_memories) ? cx.devhub_memories : [];
-    if (dhWrap && dhList) {
-      dhWrap.classList.toggle("hidden", !dhMems.length);
-      if (dhMems.length) {
-        dhList.innerHTML = dhMems.slice(0, 8).map((m) => `
-          <div class="cortex-fact-row">
-            <span class="tag-pill ok">${esc(m.code || m.scope || "Hub")}</span>
-            <span class="cortex-fact-txt"><b>${esc(m.key)}</b>：${esc(String(m.content || "").replace(/\s+/g, " ").slice(0, 90))}</span>
-          </div>
-        `).join("");
-      }
-    }
-  }
-
-  $("btn-cortex-compress")?.addEventListener("click", async () => {
-    const btn = $("btn-cortex-compress");
-    btn.disabled = true; btn.textContent = "全局提炼压缩中…";
-    try {
-      const r = await api("/api/cortex/compress", { method: "POST", body: JSON.stringify({ conv_limit: 12 }) });
-      if (!r.ok) { toast(r.error || "压缩失败", "err"); return; }
-      renderCortexPanel(r.snapshot);
-      const st = r.stats || {};
-      toast(`✓ 全局记忆压缩完成：新增 ${st.added || 0} 条、冲突替代 ${st.superseded || 0} 条，体积压缩 ${st.ratio_pct || 0}%`, "ok");
-    } finally {
-      btn.disabled = false; btn.textContent = "✦ 一键全局压缩提取";
-    }
-  });
-
-  $("chk-cortex-auto")?.addEventListener("change", async (e) => {
-    const r = await api("/api/cortex/profile", {
-      method: "POST",
-      body: JSON.stringify({ auto_compress: e.target.checked }),
-    });
-    if (r.ok && state.boot?.cortex) state.boot.cortex.profile = r.profile;
-    toast(e.target.checked ? "已开启每 12 轮自动静默提取压缩" : "已关闭自动提取（可随时手动一键压缩）");
-  });
-
-  $("btn-cortex-fact-add")?.addEventListener("click", async () => {
-    const inp = $("cortex-fact-in");
-    const txt = inp?.value.trim() || "";
-    if (!txt) return;
-    const cat = $("cortex-fact-cat")?.value || "preference";
-    const r = await api("/api/cortex/facts", {
-      method: "POST",
-      body: JSON.stringify({ content: txt, category: cat }),
-    });
-    if (!r.ok) { toast(r.error || "添加失败", "err"); return; }
-    inp.value = "";
-    const fresh = await api("/api/cortex/memory");
-    renderCortexPanel(fresh);
-    toast(r.status === "superseded" ? "已自动更新并替代旧偏好" : "已加入 Cortex 结构化记忆", "ok");
-  });
-
-  $("btn-cortex-to-devhub")?.addEventListener("click", async () => {
-    const cx = state.boot?.cortex || await api("/api/cortex/memory");
-    const preview = String(cx?.prompt_preview || "").trim();
-    if (!preview) { toast("请先执行一次全局压缩提取再同步到 Developer Hub"); return; }
-    await sendToDevHubApproval({
-      kind: "memory_candidate",
-      title: "ELARA Cortex 个人理解画像同步",
-      content: preview,
-      summary: `来自 ELARA Omni Cortex 全局记忆压缩（${cx.active_count || 0} 条结构化事实）`,
-    });
-  });
+  // ── Modularized ELARA Cortex 4-Layer Global Memory Compression UI (cortex_ui.js) ──
+  const cortexUI = window.createCortexUI({ $, api, esc, state, toast, openDialog, sendToDevHubApproval });
+  function renderCortexPanel(explicitData = null) { return cortexUI.renderCortexPanel(explicitData); }
 
   if (isWide()) $("btn-inspector-toggle").classList.add("active");
   bootstrap().catch(() => {});

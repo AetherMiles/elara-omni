@@ -59,7 +59,7 @@ jobs:
           cp mobile_app/android/app/build/outputs/apk/debug/app-debug.apk "release_out/${APK_NAME}"
           (cd release_out && sha256sum "$APK_NAME" > SHA256SUMS)
           APK_URL="https://github.com/${{ github.repository }}/releases/download/v${VER}/${APK_NAME}"
-          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持覆盖升级）：全新升级自主进化流水线与分类雷达 + 彻底解决手机端 Agent 按钮遮挡文字与设置/状态卡窄排换行 + 专属 Bot 手机端精修适配 + 对标 DSH Go 重构本机运行底栏与极简高质感电脑联动配对界面'}, ensure_ascii=False, indent=2))"
+          python3 -c "import json; open('release_out/latest.json','w',encoding='utf-8').write(json.dumps({'version':'${VER}','apk_url':'${APK_URL}','notes':'ELARA Omni v${VER}（支持覆盖升级）：本机 APK 缓存落后自动提醒与后台同步 + 手机独立离线版接口契约全面对齐 + 390px 手机聊天顶栏零截断精修 + WorkBuddy 会话过期提前预警与永久 API Key 控制台引导 + 前后端核心大文件模块化拆解瘦身'}, ensure_ascii=False, indent=2))"
           echo "ver=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Build Artifact

@@ -3618,3 +3618,10 @@ body[data-theme="midnight"] .bot-ob-cta {
   .bot-wiz-foot-acts > div { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px; }
   .bot-ws-row { flex-direction: column; align-items: stretch; }
 }
+.auth-sheet-sub.is-warn {
+  color: #B45309;
+  font-weight: 600;
+}
+body[data-theme="midnight"] .auth-sheet-sub.is-warn {
+  color: #FBBF24;
+}

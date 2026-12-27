@@ -100,7 +100,28 @@ body[data-theme="midnight"] .st-sky {
   .st-brief textarea{flex-basis:100%}#st-send{margin-left:auto}
   .st-orbit {opacity:.25;right:-76px;top:24%}
 }
-@media(max-width:580px){#view-chat .st-toolbar{margin:2px 8px;padding:9px}#st-route{max-width:28%}}
+@media(max-width:680px){
+  #view-chat .st-toolbar{margin:0;padding:6px 12px;gap:6px}
+  #view-chat .st-toolbar b#st-title{flex:1 1 auto;min-width:0;font-size:13.5px;font-weight:700}
+  #view-chat #st-route{display:none}
+  #view-chat #btn-chat-avatar-pill{padding:3px 7px;gap:4px;flex-shrink:0}
+  #view-chat .chat-call-group{gap:5px;flex-shrink:0}
+  #view-chat #btn-chat-voice-call,#view-chat #btn-chat-video-call{width:30px;height:30px;padding:0;justify-content:center;border-radius:999px}
+  #view-chat #btn-chat-voice-call span,#view-chat #btn-chat-video-call span{display:none}
+  #view-chat #st-transfer{padding:4px 8px;font-size:11.5px;flex-shrink:0}
+}
+@media(max-width:480px){
+  #view-chat #btn-chat-avatar-pill{width:30px;height:30px;padding:0;justify-content:center;border-radius:999px}
+  #view-chat #chat-av-name{display:none}
+}
+.chat-auth-warn-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  margin:6px 14px 0;padding:8px 12px;border-radius:14px;
+  background:rgba(245,158,11,.13);border:0.5px solid rgba(217,119,6,.36);
+  color:#92400E;font-size:12.5px;flex-shrink:0;
+}
+body[data-theme="midnight"] .chat-auth-warn-bar{background:rgba(245,158,11,.16);color:#FCD34D;border-color:rgba(251,191,36,.32)}
+.chat-auth-warn-bar .caw-acts{display:flex;align-items:center;gap:6px;flex-shrink:0}
 /* Task graph and walking floor */
 #cr-panel {margin:0 0 14px;padding:12px 16px}
 #cr-tree {position:relative;overflow:auto;display:flex;gap:38px;align-items:center;padding:10px 0 14px;isolation:isolate}
