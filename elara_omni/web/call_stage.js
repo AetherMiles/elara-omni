@@ -133,11 +133,12 @@ window.createCallStage = function ({
   }
 
   function syncActiveAvatar(av) {
-    const cur = av || getActiveAvatar?.() || { name: "艾拉拉", role: "全能个人伴侣", icon_url: "/vendor/posters/elara_head.jpg", portrait_url: "/vendor/posters/elara.jpg", voice_id: "xiaoyi" };
+    const cur = av || getActiveAvatar?.() || { name: "艾拉拉", role: "全能个人伴侣", icon_url: "/vendor/posters/elara_head.jpg?v=2", portrait_url: "/vendor/posters/elara.jpg", voice_id: "xiaoyi" };
     const ico = avatarIconUrl(cur);
     const full = avatarImgUrl(cur);
+    const useFull = mode === "voice" && fullBodyMode;
     if ($("call-id-thumb")) $("call-id-thumb").src = ico;
-    if ($("call-avatar-img")) $("call-avatar-img").src = full;
+    if ($("call-avatar-img")) $("call-avatar-img").src = useFull ? full : ico;
     if ($("call-id-name")) $("call-id-name").textContent = cur.name || "艾拉拉";
     if (active) applyCallPresentation(cur);
   }

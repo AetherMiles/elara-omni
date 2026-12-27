@@ -1226,6 +1226,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         model_3d_ref=str(body_av.get("model_3d_ref") or ""),
                         live_endpoint=str(body_av.get("live_endpoint") or ""),
                         portrait_b64=str(body_av.get("portrait_b64") or ""),
+                        icon_b64=str(body_av.get("icon_b64") or ""),
                         model_3d_b64=str(body_av.get("model_3d_b64") or ""),
                         live2d_zip_b64=str(body_av.get("live2d_zip_b64") or ""),
                         auto_forge_rig2d=bool(body_av.get("auto_forge_rig2d", False)),
@@ -1233,6 +1234,44 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         if isinstance(body_av.get("tags"), list)
                         else [],
                         make_active=bool(body_av.get("make_active", True)),
+                    )
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "avatar": av,
+                            "avatars": engine.avatars.list_avatars(),
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/icon"):
+                aid = path.split("/")[3]
+                body_ic = self._read_json(max_bytes=16_000_000)
+                try:
+                    av = engine.avatars.set_custom_icon(aid, str(body_ic.get("icon_b64") or ""))
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "avatar": av,
+                            "avatars": engine.avatars.list_avatars(),
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/generate-q-icon"):
+                aid = path.split("/")[3]
+                body_gq = self._read_json()
+                try:
+                    av = engine.avatars.generate_q_icon_via_comfyui(
+                        aid,
+                        comfyui_url=engine.settings.get().comfyui_url,
+                        style_hint=str(body_gq.get("style_hint") or ""),
                     )
                     self._send_json(
                         {

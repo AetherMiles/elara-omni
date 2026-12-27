@@ -311,17 +311,45 @@ def extract_foreground_rgba(im: Image.Image) -> tuple[Image.Image, dict[str, flo
 
 
 def make_headshot_icon(im: Image.Image, bbox: dict[str, float] | None = None) -> bytes:
-    """Generate a crisp 384x384 editorial close-up headshot JPEG for small UI avatars."""
+    """Generate a crisp 384x384 tight head-only square JPEG (never full-body/waist) for UI icons."""
     rgb = im.convert("RGB")
     w, h = rgb.size
+    # If already a near-square portrait/chibi icon, preserve centered square framing cleanly
+    if 0.85 <= (w / max(1.0, float(h))) <= 1.18:
+        side = min(w, h)
+        left = (w - side) // 2
+        top = (h - side) // 2
+        crop = rgb.crop((left, top, left + side, top + side)).resize(
+            (384, 384), Image.Resampling.LANCZOS
+        )
+        buf = io.BytesIO()
+        crop.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
+
+    fg_im, fg_bbox = extract_foreground_rgba(im)
     if bbox is None:
-        _, bbox = extract_foreground_rgba(im)
+        bbox = fg_bbox
     bx0, by0, bx1, by1 = bbox["x0"], bbox["y0"], bbox["x1"], bbox["y1"]
     bh = max(0.25, by1 - by0)
     bw = max(0.20, bx1 - bx0)
-    cx = int(round(((bx0 + bx1) * 0.5) * w))
-    is_full = (bh * h) / max(1.0, bw * w) > 1.35
-    side = int(round(min(w * 0.85, max(w * 0.38, (bh * h) * (0.34 if is_full else 0.58)))))
+
+    # Locate true head horizontal center from ONLY the top 20% foreground band
+    # (prevents wide flowing hair or a held staff from shifting crop off the face!)
+    fg_arr = np.asarray(fg_im, dtype=np.uint8)
+    fh, fw = fg_arr.shape[:2]
+    hy0 = max(0, int(by0 * fh))
+    hy1 = min(fh, max(hy0 + 6, int((by0 + bh * 0.20) * fh)))
+    _, hxs = np.where(fg_arr[hy0:hy1, :, 3] > 40)
+    if len(hxs) >= 16:
+        head_cx_norm = float(np.median(hxs)) / float(fw)
+    else:
+        head_cx_norm = (bx0 + bx1) * 0.5
+    cx = int(round(head_cx_norm * w))
+
+    # Full-body vertical illustrations (h/w >= 1.15 or tall bbox) get a tight head-only crop!
+    is_full = (h / max(1.0, float(w)) >= 1.15) or ((bh * h) / max(1.0, bw * w) > 1.25)
+    frac = 0.20 if is_full else 0.42
+    side = int(round(min(w * 0.68, max(w * 0.24, (bh * h) * frac))))
     top = max(0, int(round(by0 * h - side * 0.06)))
     left = max(0, min(w - side, cx - side // 2))
     bottom = min(h, top + side)
@@ -331,7 +359,7 @@ def make_headshot_icon(im: Image.Image, bbox: dict[str, float] | None = None) ->
         (384, 384), Image.Resampling.LANCZOS
     )
     buf = io.BytesIO()
-    crop.save(buf, format="JPEG", quality=91, optimize=True)
+    crop.save(buf, format="JPEG", quality=92, optimize=True)
     return buf.getvalue()
 
 

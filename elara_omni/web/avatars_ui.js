@@ -19,6 +19,7 @@ window.createAvatarsHub = function ({
   let studioPendingSlot = "";
   let studioActiveAv = null;
   let pendingPortraitB64 = "";
+  let pendingIconB64 = "";
   let pendingModel3dB64 = "";
   let pendingLive2dZipB64 = "";
 
@@ -781,6 +782,7 @@ window.createAvatarsHub = function ({
         <div class="av-hero-info">
           <div class="av-hero-top">
             <div class="av-hero-name">
+              <img src="${esc(iconSrc(active))}" class="av-hero-qicon" alt="${esc(active.name)} Q版头像" title="切换后全局显示的小头像（点下方按钮可 AI 生成或替换）" />
               <span>${esc(active.name)}</span>
               <span class="tag-pill active">当前启用</span>
               <span class="tag-pill">${esc(SOURCE_LABELS[active.source] || active.source)}</span>
@@ -817,6 +819,8 @@ window.createAvatarsHub = function ({
             <button type="button" id="btn-av-forge-rig" class="av-soft-btn">
               <span>${hasRig2d ? "✦ 打开 Live2D 工坊" : "✨ 单图自制 Live2D"}</span>
             </button>
+            <button type="button" id="btn-av-gen-qicon" class="av-ghost-btn" title="调用本机 ComfyUI 一键生成 Q 版大头头像">AI 生成 Q 版头像</button>
+            <button type="button" id="btn-av-upload-qicon" class="av-ghost-btn" title="上传任意 Q 版小头像图片替换当前图标">换 Q 版头像</button>
             <button type="button" id="btn-av-hero-video" class="av-ghost-btn">视频通话</button>
             <button type="button" id="btn-av-hero-sample" class="av-ghost-btn">${(effMode === "live2d" || effMode === "rig2d") ? "试听 (口型同步)" : "试听音色"}</button>
             <a class="av-ghost-btn" style="text-decoration:none;" href="${esc(studioUrl)}" target="_blank" rel="noopener">DevHub ↗</a>
@@ -826,6 +830,32 @@ window.createAvatarsHub = function ({
       $("btn-av-hero-voice").onclick = () => onStartCall?.("voice");
       $("btn-av-hero-video").onclick = () => onStartCall?.("video");
       $("btn-av-hero-sample").onclick = () => previewVoice(active.voice_id, active.name, activeStageInst);
+      $("btn-av-upload-qicon").onclick = () => $("av-hero-qicon-file")?.click();
+      $("btn-av-gen-qicon").onclick = async () => {
+        if (window.__ELARA_STANDALONE__) {
+          toast("AI 生成 Q 版头像需连接电脑主机端（也可点「换 Q 版头像」直接上传）", "info");
+          return;
+        }
+        const b = $("btn-av-gen-qicon");
+        if (b) { b.disabled = true; b.textContent = "生成 Q 版中…"; }
+        try {
+          toast("正在调用本机 ComfyUI 为角色生成 Q 版大头头像（约 10 秒）…", "info");
+          const r = await api(`/api/avatars/${encodeURIComponent(active.id)}/generate-q-icon`, {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          if (!r.ok) { toast(r.error || "生成 Q 版头像失败", "err"); return; }
+          if (Array.isArray(r.avatars)) state.boot.avatars = r.avatars;
+          if (r.active_avatar) state.boot.active_avatar = r.active_avatar;
+          onActiveChanged?.(state.boot.active_avatar);
+          render();
+          toast(`✨ 已为「${active.name}」生成专属 Q 版头像并全局同步！`, "ok");
+        } catch {
+          toast("生成 Q 版头像失败，请确认本机 ComfyUI 运行状态", "err");
+        } finally {
+          if (b) { b.disabled = false; b.textContent = "AI 生成 Q 版头像"; }
+        }
+      };
       $("btn-av-forge-rig").onclick = () => {
         if (!hasRig2d) {
           forgeAvatarRig(active, "auto", { openStudio: true });
@@ -1059,7 +1089,52 @@ window.createAvatarsHub = function ({
     });
   }
 
+  function handleQIconFile(f) {
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const side = Math.min(512, Math.max(256, Math.min(img.naturalWidth || 512, img.naturalHeight || 512)));
+        const minD = Math.min(img.naturalWidth || side, img.naturalHeight || side);
+        const sx = Math.max(0, Math.round(((img.naturalWidth || minD) - minD) / 2));
+        const sy = Math.max(0, Math.round(((img.naturalHeight || minD) - minD) / 2));
+        const cv = document.createElement("canvas");
+        cv.width = side; cv.height = side;
+        cv.getContext("2d").drawImage(img, sx, sy, minD, minD, 0, 0, side, side);
+        pendingIconB64 = cv.toDataURL("image/jpeg", 0.92);
+        if ($("av-dz-qicon-sub")) $("av-dz-qicon-sub").textContent = `✓ ${f.name} (${fmtSize(f.size)})`;
+        $("av-dz-qicon")?.classList.add("has-file");
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(f);
+  }
+
+  $("av-hero-qicon-file")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    const cur = getActive();
+    if (!f || !cur) return;
+    try {
+      const b64 = await readFileAsBase64(f);
+      const r = await api(`/api/avatars/${encodeURIComponent(cur.id)}/icon`, {
+        method: "POST",
+        body: JSON.stringify({ icon_b64: b64 }),
+      });
+      if (!r.ok) { toast(r.error || "更换 Q 版头像失败", "err"); return; }
+      if (Array.isArray(r.avatars)) state.boot.avatars = r.avatars;
+      if (r.active_avatar) state.boot.active_avatar = r.active_avatar;
+      onActiveChanged?.(state.boot.active_avatar);
+      render();
+      toast(`✓ 已更新「${cur.name}」的 Q 版小头像并全局同步！`, "ok");
+    } catch {
+      toast("更换 Q 版头像失败", "err");
+    }
+  });
+
   wireDropzone("av-dz-photo", "av-photo-file", handlePhotoFile);
+  wireDropzone("av-dz-qicon", "av-qicon-file", handleQIconFile);
   wireDropzone("av-dz-l2d", "av-l2d-file", handleLive2dZip);
   wireDropzone("av-dz-glb", "av-glb-file", handleGlbFile);
 
@@ -1095,6 +1170,7 @@ window.createAvatarsHub = function ({
 
   function resetCreateForm() {
     pendingPortraitB64 = "";
+    pendingIconB64 = "";
     pendingModel3dB64 = "";
     pendingLive2dZipB64 = "";
     if ($("av-in-name")) $("av-in-name").value = "";
@@ -1106,9 +1182,10 @@ window.createAvatarsHub = function ({
     if ($("av-create-preview")) $("av-create-preview").src = "/vendor/posters/elara.jpg";
     if ($("av-preview-badge")) $("av-preview-badge").textContent = "形象预览 · 3:4 全身";
     if ($("av-dz-photo-sub")) $("av-dz-photo-sub").textContent = "点击或拖拽 PNG / JPG / WebP";
+    if ($("av-dz-qicon-sub")) $("av-dz-qicon-sub").textContent = "留空自动截取头部；可上传专属 Q 版大头照";
     if ($("av-dz-l2d-sub")) $("av-dz-l2d-sub").textContent = "含 .model3.json 与 .moc3（≤64MB）";
     if ($("av-dz-glb-sub")) $("av-dz-glb-sub").textContent = "支持拖拽上传（≤48MB）";
-    ["av-dz-photo", "av-dz-l2d", "av-dz-glb"].forEach((id) => $(id)?.classList.remove("has-file"));
+    ["av-dz-photo", "av-dz-qicon", "av-dz-l2d", "av-dz-glb"].forEach((id) => $(id)?.classList.remove("has-file"));
     setDriverSeg("live_2d");
   }
 
@@ -1129,6 +1206,7 @@ window.createAvatarsHub = function ({
           model_3d_ref: String($("av-in-3dref")?.value || "").trim(),
           live_endpoint: String($("av-in-endpoint")?.value || "").trim(),
           portrait_b64: pendingPortraitB64,
+          icon_b64: pendingIconB64,
           model_3d_b64: pendingModel3dB64,
           live2d_zip_b64: pendingLive2dZipB64,
           auto_forge_rig2d: Boolean($("av-chk-autoforge")?.checked && pendingPortraitB64 && !pendingLive2dZipB64),

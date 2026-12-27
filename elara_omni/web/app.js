@@ -107,7 +107,11 @@
 
   function agentAvatarHtml(a, size = 36) {
     if (a.id === "elara") {
-      return `<img src="/elara-icon.png" class="brand-avatar" style="width:${size}px;height:${size}px;" alt="ELARA" />`;
+      const curAv = state.boot?.active_avatar;
+      const ico = (typeof avatarsHub !== "undefined" && avatarsHub?.iconSrc)
+        ? avatarsHub.iconSrc(curAv)
+        : (curAv?.icon_url || "/vendor/posters/elara_head.jpg?v=2");
+      return `<img src="${esc(ico)}" class="brand-avatar" data-elara-av="1" style="width:${size}px;height:${size}px;object-fit:cover;object-position:center 20%;" alt="ELARA" />`;
     }
     const cls = AGENT_COLOR[a.id] || "ico-slate";
     const svg = AGENT_SVG[a.id];
@@ -1695,14 +1699,14 @@
     : null;
 
   function syncActiveAvatarGlobally(av) {
-    const ico = avatarsHub?.iconSrc ? avatarsHub.iconSrc(av) : (av?.icon_url || "/vendor/posters/elara_head.jpg");
+    const ico = avatarsHub?.iconSrc ? avatarsHub.iconSrc(av) : (av?.icon_url || "/vendor/posters/elara_head.jpg?v=2");
     if ($("chat-av-mini")) $("chat-av-mini").src = ico;
     if ($("chat-av-name")) $("chat-av-name").textContent = av?.name || "艾拉拉";
     const heroImg = document.querySelector("#empty-hero .hero-logo");
     if (heroImg) heroImg.src = ico;
     const brandImg = document.querySelector("#btn-brand-home .brand-avatar");
     if (brandImg) brandImg.src = ico;
-    document.querySelectorAll(".pln-brief-avatar, .cmp-cloud-mascot").forEach((img) => { img.src = ico; });
+    document.querySelectorAll('.pln-brief-avatar, .cmp-cloud-mascot, img[data-elara-av="1"], .rig-top-av').forEach((img) => { img.src = ico; });
     if ($("sky-voice-sel") && av?.voice_id && [...$("sky-voice-sel").options].some((o) => o.value === av.voice_id)) {
       $("sky-voice-sel").value = av.voice_id;
     }

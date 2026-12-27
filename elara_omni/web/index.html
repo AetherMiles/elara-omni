@@ -11,9 +11,9 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.27.0" />
+  <link rel="stylesheet" href="/styles.css?v=0.27.1" />
   <link rel="stylesheet" href="/voice.css?v=31" />
-  <link rel="stylesheet" href="/call.css?v=31" />
+  <link rel="stylesheet" href="/call.css?v=32" />
   <link rel="stylesheet" href="/planner.css?v=31" />
   <link rel="stylesheet" href="/hive.css?v=12" />
   <link rel="stylesheet" href="/station.css?v=31" />
@@ -25,7 +25,7 @@
     <aside id="sidebar" class="sidebar">
       <div class="sb-top">
         <div class="brand-row" id="btn-brand-home">
-          <img src="/vendor/posters/elara_head.jpg" class="brand-avatar" alt="ELARA" />
+          <img src="/vendor/posters/elara_head.jpg?v=2" class="brand-avatar" alt="ELARA" />
           <div class="brand-meta">
             <div class="brand-name">ELARA Omni</div>
             <div id="evo-badge" class="brand-sub">ELARA Omni</div>
@@ -176,7 +176,7 @@
         <div class="st-toolbar">
           <b id="st-title">新对话</b>
           <button id="btn-chat-avatar-pill" type="button" class="chat-call-btn" title="切换当前数字人">
-            <img id="chat-av-mini" src="/elara-icon.png" style="width:18px;height:18px;border-radius:50%;object-fit:cover;" alt="" />
+            <img id="chat-av-mini" src="/vendor/posters/elara_head.jpg?v=2" style="width:18px;height:18px;border-radius:50%;object-fit:cover;" alt="" />
             <span id="chat-av-name">艾拉拉</span>
           </button>
           <button id="st-route"></button>
@@ -195,7 +195,7 @@
         <div id="messages-scroll" class="messages-scroll">
           <div class="chat-column">
             <div id="empty-hero" class="empty-hero">
-              <img src="/elara-icon.png" class="hero-logo" alt="ELARA" />
+              <img src="/vendor/posters/elara_head.jpg?v=2" class="hero-logo" alt="ELARA" />
               <h1>从一个问题开始</h1>
               <p>直接发送给当前助手，或将草稿转给蜂巢分工。</p>
               <div class="starter-grid">
@@ -299,7 +299,7 @@
 
             <!-- Proactive Companion Daily Briefing Strip + Progress Ring & Workload Budget -->
             <div class="pln-brief-strip">
-              <img src="/elara-icon.png" class="pln-brief-avatar" alt="ELARA" />
+              <img src="/vendor/posters/elara_head.jpg?v=2" class="pln-brief-avatar" alt="ELARA" />
               <div class="pln-brief-body">
                 <div class="pln-brief-head">
                   <span id="pln-brief-title" class="pln-brief-title">嗨，艾拉拉已为你准备好今天的节奏</span>
@@ -619,6 +619,7 @@
             </header>
 
             <div id="av-hero-card" class="av-hero-card"></div>
+            <input id="av-hero-qicon-file" type="file" accept="image/*" class="hidden" />
 
             <!-- Refined 2-Column Split Studio Upload & Creation Workspace -->
             <div id="av-create-card" class="av-studio-drawer hidden">
@@ -639,6 +640,7 @@
                   </div>
 
                   <input id="av-photo-file" type="file" accept="image/*" class="hidden" />
+                  <input id="av-qicon-file" type="file" accept="image/*" class="hidden" />
                   <input id="av-l2d-file" type="file" accept=".zip" class="hidden" />
                   <input id="av-glb-file" type="file" accept=".glb,.vrm" class="hidden" />
 
@@ -657,6 +659,17 @@
                       <input type="checkbox" id="av-chk-autoforge" checked />
                       <span>✨ 上传单图自动生成无缝 LBS 蒙皮 + 12 骨 FK Live2D</span>
                     </label>
+
+                    <div id="av-dz-qicon" class="av-dropzone" role="button" tabindex="0">
+                      <span class="av-dz-ico">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+                      </span>
+                      <div class="av-dz-body">
+                        <div class="av-dz-title">Q 版小头像 <small>切换后图标</small></div>
+                        <div id="av-dz-qicon-sub" class="av-dz-sub">留空自动截取头部；可上传专属 Q 版大头照</div>
+                      </div>
+                      <button type="button" id="btn-av-pick-qicon" class="av-dz-btn">上传</button>
+                    </div>
 
                     <div id="av-dz-l2d" class="av-dropzone" role="button" tabindex="0">
                       <span class="av-dz-ico is-l2d">
@@ -2268,13 +2281,13 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=31"></script>
+  <script src="/mobile_local_backend.js?v=32"></script>
   <script src="/ui_popovers.js?v=31"></script>
   <script src="/stage3d.js?v=31"></script>
   <script src="/stage_live2d.js?v=31"></script>
   <script src="/stage_rig2d.js?v=31"></script>
-  <script src="/call_stage.js?v=31"></script>
-  <script src="/avatars_ui.js?v=31"></script>
+  <script src="/call_stage.js?v=32"></script>
+  <script src="/avatars_ui.js?v=32"></script>
   <script src="/command.js?v=31"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
@@ -2282,6 +2295,6 @@
   <script src="/skydive.js?v=31"></script>
   <script src="/features.js?v=31"></script>
   <script src="/evolve.js?v=31"></script>
-  <script src="/app.js?v=31"></script>
+  <script src="/app.js?v=32"></script>
 </body>
 </html>

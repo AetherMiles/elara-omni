@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.27.0";
+  const APP_VER = "0.27.1";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const OTA_MIRRORS = [
     "https://gh-proxy.com/",
@@ -353,7 +353,7 @@
       voice_id: "xiaoyi", voice_label: "晓伊 · 灵动女声", voice_rate: "+0%",
       driver_mode: "live_2d", model_3d_ref: "elara.glb", has_live2d: true,
       live2d_model_url: "/vendor/live2d/hiyori/Hiyori.model3.json", live_endpoint: "",
-      source: "builtin", tags: ["默认", "Live2D", "全身"], portrait_url: "/vendor/posters/elara.jpg", icon_url: "/vendor/posters/elara_head.jpg",
+      source: "builtin", tags: ["默认", "Live2D", "全身"], portrait_url: "/vendor/posters/elara.jpg", icon_url: "/vendor/posters/elara_head.jpg?v=2",
     },
     {
       id: "builtin_muse", name: "小慕 · 成长教练", role: "目标与学习伴侣",
@@ -361,7 +361,7 @@
       voice_id: "xiaoxiao", voice_label: "晓晓 · 温暖女声", voice_rate: "+0%",
       driver_mode: "live_2d", model_3d_ref: "", has_live2d: true,
       live2d_model_url: "/vendor/live2d/hiyori/Hiyori.model3.json", live_endpoint: "",
-      source: "builtin", tags: ["规划", "学习", "温柔"], portrait_url: "/vendor/posters/muse.jpg", icon_url: "/vendor/posters/muse_head.jpg",
+      source: "builtin", tags: ["规划", "学习", "温柔"], portrait_url: "/vendor/posters/muse.jpg", icon_url: "/vendor/posters/muse_head.jpg?v=2",
     },
     {
       id: "builtin_architect", name: "星穹 · 研发架构师", role: "全栈与 AI 工程专家",
@@ -369,7 +369,7 @@
       voice_id: "yunxi", voice_label: "云希 · 清爽男声", voice_rate: "+5%",
       driver_mode: "live_2d", model_3d_ref: "", has_live2d: false,
       live2d_model_url: "", live_endpoint: "",
-      source: "builtin", tags: ["编程", "架构", "高效"], portrait_url: "/vendor/posters/architect.jpg", icon_url: "/vendor/posters/architect_head.jpg",
+      source: "builtin", tags: ["编程", "架构", "高效"], portrait_url: "/vendor/posters/architect.jpg", icon_url: "/vendor/posters/architect_head.jpg?v=2",
     },
   ];
   const VOICE_LABELS_SA = {
@@ -395,10 +395,17 @@
     if (!name || name.length > 60) throw new Error("请填写数字人名称（1–60 字）。");
     const vid = VOICE_LABELS_SA[body.voice_id] ? body.voice_id : "xiaoyi";
     const dm = ["live_2d", "vrm_3d", "livetalking"].includes(body.driver_mode) ? body.driver_mode : "live_2d";
-    let pUrl = "/elara-icon.png";
+    let pUrl = "/vendor/posters/elara.jpg";
     const pb64 = String(body.portrait_b64 || "").trim();
     if (pb64) {
       pUrl = pb64.startsWith("data:image/") ? pb64 : `data:image/jpeg;base64,${pb64}`;
+    }
+    let iUrl = "/vendor/posters/elara_head.jpg?v=2";
+    const ib64 = String(body.icon_b64 || "").trim();
+    if (ib64) {
+      iUrl = ib64.startsWith("data:image/") ? ib64 : `data:image/jpeg;base64,${ib64}`;
+    } else if (pb64) {
+      iUrl = pUrl;
     }
     const item = {
       id: uid("av"),
@@ -414,6 +421,7 @@
       source: "omni",
       tags: Array.isArray(body.tags) ? body.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 6) : [],
       portrait_url: pUrl,
+      icon_url: iUrl,
       updated_at: nowIso(),
     };
     customAvatars.unshift(item);
@@ -2165,6 +2173,21 @@
       } catch (e) {
         return jsonResp({ ok: false, error: e.message || String(e) }, 404);
       }
+    }
+    if (path.startsWith("/api/avatars/") && path.endsWith("/icon") && method === "POST") {
+      const aid = path.split("/")[3];
+      const rawB64 = String(body.icon_b64 || "").trim();
+      if (!rawB64) return jsonResp({ ok: false, error: "请选择一张 Q 版头像图片" }, 400);
+      const url = rawB64.startsWith("data:image/") ? rawB64 : `data:image/jpeg;base64,${rawB64}`;
+      const hitCustom = customAvatars.find((a) => a.id === aid);
+      if (hitCustom) {
+        hitCustom.icon_url = url;
+        save("avatars_custom", customAvatars);
+      } else {
+        const hitBuiltin = BUILTIN_AVATARS.find((a) => a.id === aid);
+        if (hitBuiltin) hitBuiltin.icon_url = url;
+      }
+      return jsonResp({ ok: true, avatars: listAvatarsLocal(), active_avatar: getActiveAvatarLocal() });
     }
     if (path.startsWith("/api/avatars/") && method === "DELETE") {
       try {

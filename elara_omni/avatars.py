@@ -15,8 +15,13 @@ import datetime
 import io
 import json
 import os
+import random
 import re
 import shutil
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 import zipfile
 from pathlib import Path
@@ -72,7 +77,7 @@ BUILTIN_AVATARS: list[dict[str, Any]] = [
         "source": "builtin",
         "tags": ["默认", "Live2D", "全身3D"],
         "portrait_url": "/vendor/posters/elara.jpg",
-        "icon_url": "/vendor/posters/elara_head.jpg",
+        "icon_url": "/vendor/posters/elara_head.jpg?v=2",
     },
     {
         "id": "builtin_muse",
@@ -94,7 +99,7 @@ BUILTIN_AVATARS: list[dict[str, Any]] = [
         "source": "builtin",
         "tags": ["规划", "学习", "温柔"],
         "portrait_url": "/vendor/posters/muse.jpg",
-        "icon_url": "/vendor/posters/muse_head.jpg",
+        "icon_url": "/vendor/posters/muse_head.jpg?v=2",
     },
     {
         "id": "builtin_architect",
@@ -117,7 +122,7 @@ BUILTIN_AVATARS: list[dict[str, Any]] = [
         "source": "builtin",
         "tags": ["编程", "架构", "高效"],
         "portrait_url": "/vendor/posters/architect.jpg",
-        "icon_url": "/vendor/posters/architect_head.jpg",
+        "icon_url": "/vendor/posters/architect_head.jpg?v=2",
     },
 ]
 
@@ -279,7 +284,15 @@ class AvatarHub:
         for item in [*hub_items, *omni_items, *BUILTIN_AVATARS]:
             clean = {k: v for k, v in item.items() if not k.startswith("_")}
             clean["active"] = False
-            rig_info = self._rig2d_summary(str(clean.get("id") or ""))
+            aid_s = str(clean.get("id") or "")
+            cached_ico = self.avatars_dir / f"{aid_s}_icon.jpg"
+            if cached_ico.is_file():
+                try:
+                    mtime = int(cached_ico.stat().st_mtime)
+                except OSError:
+                    mtime = 2
+                clean["icon_url"] = f"/api/avatars/{aid_s}/icon?v={mtime}"
+            rig_info = self._rig2d_summary(aid_s)
             clean["has_rig2d"] = rig_info["has_rig2d"]
             clean["rig2d_url"] = rig_info["rig2d_url"]
             clean["rig2d_mode"] = rig_info["render_mode"]
@@ -363,6 +376,7 @@ class AvatarHub:
         model_3d_ref: str = "",
         live_endpoint: str = "",
         portrait_b64: str = "",
+        icon_b64: str = "",
         model_3d_b64: str = "",
         live2d_zip_b64: str = "",
         auto_forge_rig2d: bool = False,
@@ -384,14 +398,17 @@ class AvatarHub:
                 raise ValueError("数字人形象图片不能超过 12 MB。")
             (self.avatars_dir / f"{aid}{ext}").write_bytes(raw_bytes)
             portrait_bytes = raw_bytes
-            try:
-                from PIL import Image
+            if not icon_b64.strip():
+                try:
+                    from PIL import Image
 
-                (self.avatars_dir / f"{aid}_icon.jpg").write_bytes(
-                    make_headshot_icon(Image.open(io.BytesIO(raw_bytes)))
-                )
-            except Exception:  # noqa: BLE001
-                pass
+                    (self.avatars_dir / f"{aid}_icon.jpg").write_bytes(
+                        make_headshot_icon(Image.open(io.BytesIO(raw_bytes)))
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+        if icon_b64.strip():
+            self._save_icon_bytes(aid, icon_b64)
         has_glb = False
         if model_3d_b64.strip():
             mb64 = model_3d_b64.strip()
@@ -564,9 +581,189 @@ class AvatarHub:
             return fp.read_bytes(), "image/jpeg"
         return b"", "application/octet-stream"
 
-    def read_icon(self, avatar_id: str) -> tuple[bytes, str]:
-        """Return a crisp close-up square headshot icon (never full-body!) for small UI slots."""
+    def _save_icon_bytes(self, avatar_id: str, icon_b64: str) -> Path:
         safe_id = self._safe_avatar_id(avatar_id)
+        raw = icon_b64.strip()
+        if raw.startswith("data:") and "," in raw:
+            raw = raw.split(",", 1)[1].strip()
+        raw_bytes = base64.b64decode(raw, validate=False)
+        if len(raw_bytes) > 12 * 1024 * 1024:
+            raise ValueError("Q 版头像图片不能超过 12 MB。")
+        from PIL import Image
+
+        jpg = make_headshot_icon(Image.open(io.BytesIO(raw_bytes)))
+        out_p = self.avatars_dir / f"{safe_id}_icon.jpg"
+        out_p.write_bytes(jpg)
+        return out_p
+
+    def set_custom_icon(self, avatar_id: str, icon_b64: str) -> dict[str, Any]:
+        """Upload/replace a dedicated Q-version avatar icon for any built-in or custom avatar."""
+        safe_id = self._safe_avatar_id(avatar_id)
+        if not icon_b64.strip():
+            raise ValueError("请先选择一张 Q 版头像图片。")
+        self._save_icon_bytes(safe_id, icon_b64)
+        all_av = self.list_avatars()
+        found = next((x for x in all_av if x["id"] == safe_id), None)
+        if found is None:
+            raise ValueError("未找到指定的数字人资产。")
+        return found
+
+    def generate_q_icon_via_comfyui(
+        self,
+        avatar_id: str,
+        *,
+        comfyui_url: str = "http://127.0.0.1:8188",
+        style_hint: str = "",
+    ) -> dict[str, Any]:
+        """Generate a cute 1:1 Q-version chibi headshot icon via local ComfyUI Anima img2img."""
+        safe_id = self._safe_avatar_id(avatar_id)
+        all_av = self.list_avatars()
+        target = next((x for x in all_av if x["id"] == safe_id), None)
+        if target is None:
+            raise ValueError("未找到指定的数字人资产。")
+
+        raw_portrait, _ = self.read_portrait(safe_id)
+        if not raw_portrait:
+            raise ValueError("该数字人没有参考立绘，请先上传立绘或直接上传 Q 版头像。")
+
+        from PIL import Image
+
+        head_jpg = make_headshot_icon(Image.open(io.BytesIO(raw_portrait)))
+        head_768_buf = io.BytesIO()
+        Image.open(io.BytesIO(head_jpg)).convert("RGB").resize(
+            (768, 768), Image.Resampling.LANCZOS
+        ).save(head_768_buf, format="PNG")
+        head_png_bytes = head_768_buf.getvalue()
+
+        base = comfyui_url.rstrip("/")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            u_info = json.loads(
+                opener.open(f"{base}/object_info/UNETLoader", timeout=5).read().decode("utf-8")
+            )
+            unets = list(
+                (((u_info.get("UNETLoader") or {}).get("input") or {}).get("required") or {}).get(
+                    "unet_name", [[]]
+                )[0]
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(
+                "本机 ComfyUI 未启动（默认 127.0.0.1:8188），"
+                "你也可以直接点「换 Q 版头像」上传图片。"
+            ) from exc
+
+        if "anima-aesthetic-v1.1.safetensors" not in unets:
+            raise ValueError(
+                "本机 ComfyUI 未检测到 anima-aesthetic-v1.1 模型，请直接点「换 Q 版头像」上传图片。"
+            )
+
+        # Multipart upload tight head crop as img2img reference
+        boundary = f"----ElaraQIcon{uuid.uuid4().hex[:10]}"
+        fname = f"qref_{safe_id}_{int(time.time())}.png"
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="image"; filename="{fname}"\r\n'
+            f"Content-Type: image/png\r\n\r\n"
+        ).encode() + head_png_bytes + f"\r\n--{boundary}--\r\n".encode()
+        up_req = urllib.request.Request(
+            f"{base}/upload/image",
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        up_res = json.loads(opener.open(up_req, timeout=20).read().decode("utf-8"))
+        uploaded_name = str(up_res.get("name") or fname)
+
+        extra = f", {style_hint.strip()}" if style_hint.strip() else ""
+        prompt = (
+            "masterpiece, best quality, anime chibi icon, super cute Q-version headshot portrait, "
+            "close-up face only filling frame, adorable big sparkling expressive eyes, soft blush, "
+            "clean soft pastel studio background, crisp cel shading, modern game avatar icon, "
+            f"keep exact hair color hair ornament and eye color of reference{extra}"
+        )
+        neg = (
+            "full body, upper body, torso, waist, legs, arms, hands, staff, weapon, text, "
+            "watermark, circular frame, ring border, lowres, worst quality, realistic, 3d render"
+        )
+        seed = random.SystemRandom().randint(10000, 99999999)
+        graph = {
+            "1": {
+                "class_type": "UNETLoader",
+                "inputs": {
+                    "unet_name": "anima-aesthetic-v1.1.safetensors",
+                    "weight_dtype": "default",
+                },
+            },
+            "2": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["3", 0], "text": prompt}},
+            "3": {
+                "class_type": "CLIPLoader",
+                "inputs": {
+                    "clip_name": "qwen_3_06b_base.safetensors",
+                    "type": "stable_diffusion",
+                },
+            },
+            "4": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
+            "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["3", 0], "text": neg}},
+            "load": {"class_type": "LoadImage", "inputs": {"image": uploaded_name}},
+            "6": {"class_type": "VAEEncode", "inputs": {"pixels": ["load", 0], "vae": ["4", 0]}},
+            "7": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": seed,
+                    "steps": 24,
+                    "cfg": 4.0,
+                    "sampler_name": "er_sde",
+                    "scheduler": "simple",
+                    "denoise": 0.68,
+                    "model": ["1", 0],
+                    "positive": ["2", 0],
+                    "negative": ["5", 0],
+                    "latent_image": ["6", 0],
+                },
+            },
+            "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["4", 0]}},
+            "9": {
+                "class_type": "SaveImage",
+                "inputs": {"images": ["8", 0], "filename_prefix": f"elara_qicon_{safe_id}"},
+            },
+        }
+        p_req = urllib.request.Request(
+            f"{base}/prompt",
+            data=json.dumps({"prompt": graph}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        pid = str(json.loads(opener.open(p_req, timeout=20).read().decode("utf-8"))["prompt_id"])
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 90.0:
+            hist = json.loads(
+                opener.open(f"{base}/history/{pid}", timeout=20).read().decode("utf-8")
+            )
+            if pid in hist:
+                for nd in (hist[pid].get("outputs") or {}).values():
+                    for im_meta in nd.get("images") or []:
+                        q = urllib.parse.urlencode(
+                            {
+                                "filename": im_meta["filename"],
+                                "subfolder": im_meta.get("subfolder", ""),
+                                "type": im_meta.get("type", "output"),
+                            }
+                        )
+                        out_raw = opener.open(f"{base}/view?{q}", timeout=20).read()
+                        out_buf = io.BytesIO()
+                        Image.open(io.BytesIO(out_raw)).convert("RGB").resize(
+                            (384, 384), Image.Resampling.LANCZOS
+                        ).save(out_buf, format="JPEG", quality=93, optimize=True)
+                        (self.avatars_dir / f"{safe_id}_icon.jpg").write_bytes(out_buf.getvalue())
+                        fresh = next(x for x in self.list_avatars() if x["id"] == safe_id)
+                        return fresh
+            time.sleep(0.7)
+        raise ValueError("生成 Q 版头像超时，请确认本机 ComfyUI 队列状态。")
+
+    def read_icon(self, avatar_id: str) -> tuple[bytes, str]:
+        """Return a crisp Q-version / head-only square icon (never full-body) for UI slots."""
+        safe_id = self._safe_avatar_id(avatar_id)
+        cached_icon = self.avatars_dir / f"{safe_id}_icon.jpg"
+        if cached_icon.is_file():
+            return cached_icon.read_bytes(), "image/jpeg"
         posters_dir = Path(__file__).resolve().parent / "web" / "vendor" / "posters"
         builtin_map = {
             "builtin_elara": posters_dir / "elara_head.jpg",
@@ -575,9 +772,6 @@ class AvatarHub:
         }
         if safe_id in builtin_map and builtin_map[safe_id].is_file():
             return builtin_map[safe_id].read_bytes(), "image/jpeg"
-        cached_icon = self.avatars_dir / f"{safe_id}_icon.jpg"
-        if cached_icon.is_file():
-            return cached_icon.read_bytes(), "image/jpeg"
         rig_icon = self.avatars_dir / f"{safe_id}_rig2d" / "icon.jpg"
         if rig_icon.is_file():
             return rig_icon.read_bytes(), "image/jpeg"

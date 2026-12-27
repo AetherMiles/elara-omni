@@ -197,6 +197,16 @@ class Live2DForgeAndLanTests(unittest.TestCase):
             self.assertGreater(len(b_ico), 2000)
             self.assertEqual(b_mime, "image/jpeg")
 
+            # Dedicated Q-version icon upload replaces icon for any avatar (with cache-buster ?v=)
+            q_bytes = _make_transparent_layer_png((120, 140, 240, 255), (40, 40, 280, 280))
+            q_b64 = "data:image/png;base64," + base64.b64encode(q_bytes).decode("ascii")
+            updated_av = hub.set_custom_icon(created["id"], q_b64)
+            self.assertIn("/icon?v=", updated_av["icon_url"])
+            new_ico, new_mime = hub.read_icon(created["id"])
+            self.assertEqual(new_mime, "image/jpeg")
+            with Image.open(io.BytesIO(new_ico)) as nim:
+                self.assertEqual(nim.size, (384, 384))
+
     def test_ota_mirror_candidates_and_lan_diagnostics(self) -> None:
         gh_url = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json"
         cands = _mirror_candidates(gh_url)
