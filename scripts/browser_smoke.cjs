@@ -508,13 +508,51 @@ async function main() {
     const mobCheck = await client.eval(`(async () => {
       document.getElementById("btn-brand-home").click();
       await new Promise(r => setTimeout(r, 250));
+      const homeOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      const homeVisible = !document.getElementById("view-home").classList.contains("hidden");
+      // Check Agent Center on 390px phone: ZERO button/text horizontal overlap!
+      window.__elaraOpenView?.("agents");
+      await new Promise(r => setTimeout(r, 320));
+      const agentOverlapCount = (() => {
+        let bad = 0;
+        for (const row of document.querySelectorAll("#primary-agents-card .is-agent-row")) {
+          const mainR = row.querySelector(".agent-row-main")?.getBoundingClientRect();
+          const actsR = row.querySelector(".agent-row-acts")?.getBoundingClientRect();
+          if (mainR && actsR && actsR.top < mainR.bottom - 2) bad++;
+        }
+        return bad;
+      })();
+      const activeCardStacked = (() => {
+        const card = document.getElementById("agents-active-now");
+        const l = card?.querySelector(".active-now-left")?.getBoundingClientRect();
+        const a = card?.querySelector(".active-now-acts")?.getBoundingClientRect();
+        return Boolean(l && a && a.top >= l.bottom - 2);
+      })();
+      // Check Self-Evolution 4-step pipeline + category pills on 390px
+      window.__elaraOpenView?.("evolve");
+      await new Promise(r => setTimeout(r, 280));
+      const evoSteps = document.querySelectorAll("#evo-pipeline-bar .evo-step").length;
+      const evoCats = document.querySelectorAll("#evo-cat-bar .evo-cat-pill").length;
+      const evoOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      // Check Bots mobile layout on 390px
+      window.__elaraOpenView?.("bots");
+      await new Promise(r => setTimeout(r, 220));
+      const botsOverflow = document.documentElement.scrollWidth - window.innerWidth;
       return {
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-        homeVisible: !document.getElementById("view-home").classList.contains("hidden"),
+        overflow: Math.max(homeOverflow, evoOverflow, botsOverflow),
+        homeVisible,
+        agentOverlapCount,
+        activeCardStacked,
+        evoSteps,
+        evoCats,
       };
     })()`);
     console.log("[5/5] Mobile 390px:", JSON.stringify(mobCheck));
     assert.equal(mobCheck.homeVisible, true);
+    assert.equal(mobCheck.agentOverlapCount, 0, `Mobile Agent rows must have 0 button/text overlap, got ${mobCheck.agentOverlapCount}`);
+    assert.equal(mobCheck.activeCardStacked, true, "Mobile Active-Now card must stack vertically cleanly");
+    assert.equal(mobCheck.evoSteps, 4, "Self-Evolution must display 4-step pipeline stepper");
+    assert.ok(mobCheck.evoCats >= 2, `Self-Evolution must render category filter pills, got ${mobCheck.evoCats}`);
     assert.ok(mobCheck.overflow <= 2, `Mobile horizontal overflow: ${mobCheck.overflow}px`);
 
     // Final check for runtime JS exceptions & 4xx/5xx local responses

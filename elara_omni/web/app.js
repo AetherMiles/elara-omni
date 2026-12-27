@@ -644,7 +644,7 @@
     if (hostTitleEl && window.__ELARA_STANDALONE__) {
       hostTitleEl.innerHTML = '手机独立版 <span id="sb-bal-mini" class="bal-mini hidden"></span>';
     }
-    $("host-sub").innerHTML = `<span class="live-dot"></span><span class="host-sub-txt">${window.__ELARA_STANDALONE__ ? "点此联动电脑 · " : "运行中 · "}${esc(verTag)}</span>`;
+    $("host-sub").innerHTML = `<span class="live-dot"></span><span class="host-sub-txt">${window.__ELARA_STANDALONE__ ? "独立运行中" : "运行中"}</span>`;
     $("host-sub").title = `运行中 · ${verTag}`;
     $("insp-ver-val").textContent = `ELARA ${verTag}`;
     if (state.boot.host?.short_pin && $("pair-pin-code")) {
@@ -1255,7 +1255,7 @@
     es.onopen = () => {
       state.sseRetryMs = 1500;
       if (state.boot) {
-        $("host-sub").innerHTML = `<span class="live-dot"></span> 运行中 · ${esc(buildVersionTag(state.boot))}`;
+        $("host-sub").innerHTML = `<span class="live-dot"></span><span class="host-sub-txt">${window.__ELARA_STANDALONE__ ? "独立运行中" : "运行中"}</span>`;
       }
     };
     es.onerror = () => {
@@ -2326,16 +2326,18 @@
           ? `<div style="margin-top:5px;"><button type="button" class="busy-jump-btn" data-jump-conv="${esc(activeRun.conv_id)}">⚡ 运行中：查看当前任务（${esc(String(activeRun.title || "对话").slice(0, 16))}）↗</button></div>`
           : "";
         const row = document.createElement("div");
-        row.className = "group-row";
+        row.className = "group-row is-agent-row";
         row.innerHTML = `
-          ${agentAvatarHtml(a)}
-          <div class="row-body">
-            <div class="row-title">${esc(a.name)} ${modelChip} ${protoTag}</div>
-            <div class="row-sub" ${expired ? 'style="color:var(--warn);font-weight:600;"' : ""}>${esc(subTxt)}</div>
-            ${busyJumpHtml}
-            ${a.install_log ? `<pre class="term-box" style="max-height:84px;margin-top:6px;">${esc(a.install_log)}</pre>` : ""}
+          <div class="agent-row-main">
+            ${agentAvatarHtml(a)}
+            <div class="row-body">
+              <div class="row-title">${esc(a.name)} ${modelChip} ${protoTag}</div>
+              <div class="row-sub" ${expired ? 'style="color:var(--warn);font-weight:600;"' : ""}>${esc(subTxt)}</div>
+              ${busyJumpHtml}
+              ${a.install_log ? `<pre class="term-box" style="max-height:84px;margin-top:6px;">${esc(a.install_log)}</pre>` : ""}
+            </div>
           </div>
-          <div class="row-tail">${tailHtml}</div>
+          <div class="row-tail agent-row-acts">${tailHtml}</div>
         `;
         row.querySelector('[data-act="model"]')?.addEventListener("click", () => {
           state.selectedAgentId = a.id;
@@ -3425,14 +3427,14 @@
     if (!box) return;
     const hosts = loadSavedHosts();
     if (!hosts.length) {
-      box.innerHTML = '<div class="group-row no-ico"><div class="row-sub">暂无已保存电脑主机，点上方扫码或搜局域网即可配对。</div></div>';
+      box.innerHTML = '<div class="group-row no-ico"><div class="row-sub">暂无已保存主机，点上方「扫一扫配对」或「搜附近主机」即可快速连接。</div></div>';
       return;
     }
     box.innerHTML = "";
     for (const h of hosts) {
       const row = document.createElement("div");
-      row.className = "group-row no-ico";
-      row.innerHTML = `<div class="row-body"><div class="row-title">${esc(h.name)}</div><div class="row-sub">${esc(h.origin)}${h.version ? ` · v${esc(h.version)}` : ""}</div></div><div class="row-tail"><button class="act-pill neutral" data-hl-del="1">删</button><button class="act-pill primary" data-hl-enter="1">进入</button></div>`;
+      row.className = "group-row";
+      row.innerHTML = `<span class="ico-badge ico-slate" style="width:34px;height:34px;border-radius:10px;"><svg viewBox="0 0 24 24" style="width:16px;height:16px;"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><div class="row-body"><div class="row-title" style="font-size:14px;">${esc(h.name)} ${h.version ? `<span class="tag-pill">v${esc(h.version)}</span>` : ""}</div><div class="row-sub">${esc(h.origin)}</div></div><div class="row-tail"><button class="act-pill neutral" style="height:28px;font-size:12px;" data-hl-del="1">移除</button><button class="act-pill primary" style="height:28px;font-size:12px;" data-hl-enter="1">连接</button></div>`;
       row.querySelector("[data-hl-enter]").onclick = () => connectPcHostUrl(h.fullUrl, h.name);
       row.querySelector("[data-hl-del]").onclick = () => {
         saveSavedHosts(loadSavedHosts().filter((x) => x.origin !== h.origin));
@@ -3452,8 +3454,8 @@
     box.innerHTML = "";
     for (const h of list) {
       const r = document.createElement("div");
-      r.className = "group-row no-ico";
-      r.innerHTML = `<div class="row-body"><div class="row-title">${esc(h.host || "Windows 主机")} · v${esc(h.version || "")}</div><div class="row-sub">${esc(h.lan_url)}</div></div><button class="act-pill primary">一键直连</button>`;
+      r.className = "group-row";
+      r.innerHTML = `<span class="ico-badge ico-blue" style="width:34px;height:34px;border-radius:10px;"><svg viewBox="0 0 24 24" style="width:16px;height:16px;"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><div class="row-body"><div class="row-title" style="font-size:14px;">${esc(h.host || "Windows 主机")} ${h.version ? `<span class="tag-pill ok">v${esc(h.version)}</span>` : ""}</div><div class="row-sub">${esc(h.lan_url)}</div></div><button class="act-pill primary" style="height:30px;font-size:12.5px;">连接</button>`;
       r.querySelector("button").onclick = () => connectPcHostUrl(h.lan_url, h.host || "Windows 主机");
       box.appendChild(r);
     }
@@ -3538,11 +3540,11 @@
   function openHostLinkSheet() {
     closeOverlays();
     const isSa = Boolean(window.__ELARA_STANDALONE__);
-    if ($("hl-mode-title")) $("hl-mode-title").textContent = isSa ? "当前：手机独立全功能版" : "当前：已联动电脑主机";
+    if ($("hl-mode-title")) $("hl-mode-title").textContent = isSa ? "手机独立运行中" : "已联动电脑主机";
     if ($("hl-mode-sub")) {
       $("hl-mode-sub").textContent = isSa
-        ? "不连电脑照样拥有完整界面与手机自控；扫码可随时切入电脑工作台"
-        : `正在连接 ${location.origin} · 随时可切回手机独立版`;
+        ? "离线独立全功能模式 · 扫码随时连接电脑"
+        : `${location.host || location.origin} · 运行中`;
     }
     $("btn-hl-standalone")?.classList.toggle("hidden", isSa || !window.ElaraSystemBars?.openLauncher);
     renderSavedHostsInSheet();

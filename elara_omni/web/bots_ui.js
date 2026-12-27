@@ -444,7 +444,7 @@ window.createBotsHub = function ({
           <button type="button" class="bot-pill-del" data-bot-del="${esc(b.id)}" title="删除 Bot">✕</button>
         </span>`).join("");
     } else if (!wizardActive) {
-      pillsHtml = '<div class="bots-empty-note">专属 Bot · 为不同工作定制独立角色与驱动引擎</div>';
+      pillsHtml = '<div class="bots-empty-note"><span class="bots-note-title">专属 Bot</span><span class="bots-note-sub"> · 定制独立角色与驱动引擎</span></div>';
     }
     listEl.innerHTML = pillsHtml;
 

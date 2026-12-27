@@ -1,7 +1,8 @@
-// Autonomous Open-Source Scouting & Workroom-Verified Code Self-Evolution UI.
+// Autonomous Open-Source Scouting & Workroom-Verified Code Self-Evolution UI (v0.34.0 Redesign).
 window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
   let proposals = [];
   let repos = [];
+  let activeCategory = "all";
   let pollTimer = null;
   let scouting = false;
 
@@ -18,22 +19,80 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   }
 
+  function updatePipelineBar() {
+    const bar = $("evo-pipeline-bar");
+    if (!bar) return;
+    let stage = 1;
+    if (proposals.some((p) => p.status === "verified" || p.status === "needs_review" || p.status === "merged")) {
+      stage = 4;
+    } else if (proposals.some((p) => p.status === "running")) {
+      stage = 3;
+    } else if (proposals.length > 0) {
+      stage = 2;
+    }
+    bar.querySelectorAll("[data-evo-step]").forEach((el) => {
+      const s = Number(el.dataset.evoStep || 0);
+      el.classList.toggle("is-done", s < stage);
+      el.classList.toggle("is-cur", s === stage);
+    });
+    const badge = $("evo-prop-count-pill");
+    if (badge) {
+      const readyN = proposals.filter((p) => ["verified", "needs_review"].includes(p.status)).length;
+      const runN = proposals.filter((p) => p.status === "running").length;
+      badge.textContent = runN
+        ? `${runN} 项试改中`
+        : (readyN ? `${readyN} 项待合入` : `${proposals.length} 项提案`);
+      badge.className = `tag-pill ${runN ? "warn" : (readyN ? "ok" : (proposals.length ? "active" : ""))}`;
+    }
+  }
+
+  function bucketCategory(raw) {
+    const s = String(raw || "");
+    if (/前端|UI|质感|动效|组件|浮层|交互|样式|图标/i.test(s)) return "前端与动效";
+    if (/Agent|编程|协议|MCP|ACP|工作流|推理|多智能体|CLI|模型/i.test(s)) return "Agent 架构";
+    if (/数字人|Live2D|语音|音频|3D|视觉|看屏/i.test(s)) return "数字人与多模态";
+    if (/测试|门禁|质量|评估|安全|沙箱/i.test(s)) return "测试与门禁";
+    return "规划与工具";
+  }
+
+  function renderCategoryPills() {
+    const bar = $("evo-cat-bar");
+    if (!bar) return;
+    const order = ["all", "前端与动效", "Agent 架构", "数字人与多模态", "测试与门禁", "规划与工具"];
+    const present = order.filter((c) => c === "all" || (repos || []).some((r) => bucketCategory(r.category) === c));
+    if (!present.includes(activeCategory)) activeCategory = "all";
+    bar.innerHTML = present.map((c) => {
+      const count = c === "all" ? repos.length : repos.filter((r) => bucketCategory(r.category) === c).length;
+      return `<button type="button" class="evo-cat-pill ${c === activeCategory ? "active" : ""}" data-evo-cat="${esc(c)}">${c === "all" ? "全部" : esc(c)} <span>${count}</span></button>`;
+    }).join("");
+    bar.querySelectorAll("[data-evo-cat]").forEach((btn) => {
+      btn.onclick = () => {
+        activeCategory = btn.dataset.evoCat || "all";
+        renderCategoryPills();
+        renderRepos();
+      };
+    });
+  }
+
   function renderRepos() {
     const box = $("evo-repo-grid");
     if (!box) return;
-    box.innerHTML = (repos || []).map((r) => `
+    const list = activeCategory === "all"
+      ? (repos || [])
+      : (repos || []).filter((r) => bucketCategory(r.category) === activeCategory);
+    box.innerHTML = list.map((r) => `
       <div class="evo-repo-card">
         <div class="evo-repo-top">
-          <b>${esc(r.repo)}</b>
+          <div class="evo-repo-name" title="${esc(r.repo)}">${esc(r.repo)}</div>
           <span class="tag-pill">${r.stars ? "★ " + (r.stars >= 1000 ? (r.stars / 1000).toFixed(1) + "k" : r.stars) : esc(r.category || "精选")}</span>
         </div>
-        <div class="row-sub">${esc(r.description || "")}</div>
+        <div class="evo-repo-desc">${esc(r.description || "")}</div>
         <div class="evo-repo-foot">
-          <a class="act-pill neutral" style="height:26px;font-size:12px;text-decoration:none;" href="${esc(r.url)}" target="_blank" rel="noopener">GitHub ↗</a>
-          <button type="button" class="act-pill primary" style="height:26px;font-size:12px;" data-scout-repo="${esc(r.repo)}">提炼代码升级方案</button>
+          <a class="act-pill neutral" style="height:28px;font-size:12px;text-decoration:none;" href="${esc(r.url)}" target="_blank" rel="noopener">GitHub ↗</a>
+          <button type="button" class="act-pill primary" style="height:28px;font-size:12px;" data-scout-repo="${esc(r.repo)}">✦ 提炼方案</button>
         </div>
       </div>
-    `).join("") || '<div class="row-sub">未找到匹配仓库，可直接输入 owner/repo。</div>';
+    `).join("") || '<div class="row-sub" style="padding:8px 4px;">该分类暂无匹配仓库，可直接输入 owner/repo 或切换分类。</div>';
     box.querySelectorAll("[data-scout-repo]").forEach((btn) => {
       btn.onclick = () => scoutRepo(btn.dataset.scoutRepo);
     });
@@ -42,19 +101,12 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
   function renderProposals() {
     const box = $("evo-proposals-list");
     if (!box) return;
-    const govBanner = `
-      <div class="concept-bar" style="margin-bottom:10px;">
-        <b>自主进化安全治理（4 步受控门禁）：</b>
-        ① <b>只读分析</b>（仅拉取公开 README/结构，不执行外部代码）→
-        ② <b>独立工位试改 + 跑测试</b>（原目录零改动）→
-        ③ <b>审阅 Diff 与测试报告</b> →
-        ④ <b>人工确认合入 + 自动备份快照（随时一键回滚）</b>。
-      </div>`;
+    updatePipelineBar();
     if (!proposals.length) {
-      box.innerHTML = govBanner + '<div class="group-card pad"><div class="row-sub">还没有进化提案。点上方任意热门开源项目「提炼代码升级方案」，或在输入框粘贴 GitHub 仓库地址。</div></div>';
+      box.innerHTML = '<div class="group-card pad"><div class="row-sub">还没有进化提案。点上方任意开源项目「✦ 提炼方案」，或在输入框粘贴 GitHub 仓库即可开始安全隔离进化。</div></div>';
       return;
     }
-    box.innerHTML = govBanner + proposals.map((p) => {
+    box.innerHTML = proposals.map((p) => {
       const st = STATUS_META[p.status] || { lbl: p.status, cls: "" };
       const tFinal = p.tests?.final;
       const testBadge = tFinal
@@ -75,7 +127,7 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
             <span class="tag-pill ${st.cls}">${esc(st.lbl)}</span>
           </div>
           <div class="row-sub" style="margin:4px 0 8px;">
-            来源 <a href="${esc(p.repo_url)}" target="_blank" rel="noopener">${esc(p.repo)}</a>${p.stars ? ` (★ ${p.stars.toLocaleString()})` : ""} · 目标项目 <b>${esc(p.target)}</b> · 风险 ${esc(p.risk || "low")}
+            来源 <a href="${esc(p.repo_url)}" target="_blank" rel="noopener">${esc(p.repo)}</a>${p.stars ? ` (★ ${p.stars.toLocaleString()})` : ""} · 目标 <b>${esc(p.target)}</b> · 风险 ${esc(p.risk || "low")}
           </div>
           <div class="evo-essence"><b>吸收精华：</b>${esc(p.essence)}</div>
           <details class="evo-plan-det"><summary>展开代码改造方案与验收点</summary>
@@ -119,6 +171,8 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
     const slug = String(repo || $("evo-repo-input")?.value || "").trim();
     if (!slug) { toast("请输入或选择一个 GitHub 开源仓库", "err"); return; }
     scouting = true;
+    const btn = $("btn-evo-scout");
+    if (btn) { btn.disabled = true; btn.textContent = "提炼中…"; }
     const statusEl = $("evo-scout-status");
     if (statusEl) statusEl.textContent = `正在读取 ${slug} 源码说明并提炼代码升级方案…`;
     try {
@@ -135,13 +189,15 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
         if (statusEl) statusEl.textContent = r.error || "提炼失败";
         return;
       }
-      if (statusEl) statusEl.textContent = `已生成代码级升级提案：「${r.proposal.title}」`;
+      if (statusEl) statusEl.textContent = `✓ 已生成代码级升级提案：「${r.proposal.title}」`;
       toast("已生成代码级进化提案，可点击「隔离工位试改」验证", "ok");
       await load();
+      $("evo-proposals-list")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch {
       toast("网络异常，提炼提案失败", "err");
     } finally {
       scouting = false;
+      if (btn) { btn.disabled = false; btn.textContent = "✦ 提炼方案"; }
     }
   }
 
@@ -210,6 +266,7 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
       const data = await api(`/api/self-evolve/catalog${qs}`);
       repos = data.repos || [];
       proposals = data.proposals || [];
+      renderCategoryPills();
       renderRepos();
       renderProposals();
       if (state.view === "evolve" && proposals.some((p) => p.status === "running")) {
@@ -229,6 +286,18 @@ window.createSelfEvolve = function ({ $, api, esc, state, toast, openDialog }) {
   if ($("btn-evo-scout")) {
     $("btn-evo-scout").onclick = () => scoutRepo($("evo-repo-input")?.value || "");
   }
+  $("evo-repo-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); scoutRepo($("evo-repo-input").value); }
+  });
+  document.querySelectorAll("[data-evo-focus]").forEach((btn) => {
+    btn.onclick = () => {
+      const inp = $("evo-focus-input");
+      if (inp) { inp.value = btn.dataset.evoFocus || ""; inp.focus(); }
+    };
+  });
+  $("evo-prop-count-pill")?.addEventListener("click", () => {
+    $("evo-proposals-list")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   return { show: () => load(), pause };
 };

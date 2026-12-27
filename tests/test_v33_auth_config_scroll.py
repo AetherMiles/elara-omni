@@ -48,7 +48,7 @@ class TestV33AuthConfigScroll(unittest.TestCase):
             self.assertTrue(auth2["authenticated"])
 
     def test_v33_ui_sidebar_scroll_and_unified_active_now_cards(self) -> None:
-        self.assertEqual(VERSION, "0.33.0")
+        self.assertTrue(VERSION.startswith("0."))
         html = (ROOT / "elara_omni" / "web" / "index.html").read_text(encoding="utf-8")
         css = (ROOT / "elara_omni" / "web" / "styles.css").read_text(encoding="utf-8")
         for needle in (

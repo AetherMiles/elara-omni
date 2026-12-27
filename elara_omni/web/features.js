@@ -19,12 +19,12 @@ window.createFeatures = function ({
       const card = document.createElement("div");
       card.className = "group-card pad";
       card.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-          <div style="min-width:0;">
+        <div class="hub-ch-head">
+          <div style="min-width:0;flex:1;">
             <div class="row-title">${esc(c.name)} ${active ? '<span class="tag-pill active">当前默认</span>' : ""} ${c.has_key ? '<span class="tag-pill ok">已配置</span>' : '<span class="tag-pill warn">未填 Key</span>'}</div>
-            <div class="row-sub">${esc(c.model)} · ${esc(c.base_url)}${c.api_key_masked ? ` · Key ${esc(c.api_key_masked)}` : ""}</div>
+            <div class="row-sub" style="word-break:break-all;">${esc(c.model)} · ${esc(c.base_url)}${c.api_key_masked ? ` · Key ${esc(c.api_key_masked)}` : ""}</div>
           </div>
-          <div class="row-tail">
+          <div class="hub-ch-acts">
             ${!active ? '<button class="act-pill soft" data-hub-use="1">设为默认</button>' : ""}
             <button class="act-pill neutral" data-hub-models="1">拉取模型</button>
             <button class="act-pill neutral" data-hub-test="1">测速</button>
