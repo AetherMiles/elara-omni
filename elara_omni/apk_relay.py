@@ -581,7 +581,10 @@ def diagnose_lan_connectivity(http_port: int = 8765, udp_port: int = 8769) -> di
         "third_party_firewall": third_party_firewall,
         "public_wifi": public_wifi,
         "clash_tun": clash_tun,
-        "issues": issues,
+        "issues": issues
+        or [
+            "局域网端口已放行；若使用手机个人热点偶尔连不上，重启一次手机热点或切一次飞行模式通常即可恢复。"
+        ],
         "fix_script": fix_script,
     }
 

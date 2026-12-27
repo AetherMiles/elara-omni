@@ -408,25 +408,51 @@ async function main() {
       const watchRect = document.getElementById("btn-sky-watch")?.getBoundingClientRect();
       const estopRect = document.getElementById("btn-sky-estop")?.getBoundingClientRect();
       const skyAboveFold = Boolean(watchRect && estopRect && watchRect.bottom <= 640 && estopRect.bottom <= 640);
-      // Verify Model Sheet opens, has unified 1M context (no 1.05M dup), & closes via Escape key
+      // Verify left sidebar .sb-scroll-body actually scrolls when "更多功能" is expanded at 1024x640!
+      const moreBtn = document.getElementById("btn-sb-more-toggle");
+      const moreMenu = document.getElementById("sb-nav-more");
+      if (moreMenu?.classList.contains("collapsed")) moreBtn?.click();
+      await new Promise(r => setTimeout(r, 220));
+      const sbSc = document.getElementById("sb-scroll-body");
+      let sbScrollable = false;
+      if (sbSc) {
+        const beforeTop = sbSc.scrollTop;
+        sbSc.scrollTop = 180;
+        sbScrollable = sbSc.scrollHeight > sbSc.clientHeight && sbSc.scrollTop > beforeTop;
+        sbSc.scrollTop = 0;
+      }
+      // Verify Model Sheet opens with quick engine strip at top, has unified 1M context, & closes via Esc
       document.querySelector('[data-nav="chat"]').click();
       await new Promise(r => setTimeout(r, 200));
-      // Open right inspector at 1024x640 and check stacked permission explanation width >= 200px
+      // Open right inspector at 1024x640 and check stacked permission explanation width >= 200px + scrollability
       document.getElementById("btn-inspector-toggle")?.click();
       await new Promise(r => setTimeout(r, 220));
       const permExplainRect = document.getElementById("insp-perm-explain")?.getBoundingClientRect();
       const permExplainWidth = permExplainRect ? Math.round(permExplainRect.width) : 0;
       const permExplainHasDetail = (document.getElementById("insp-perm-explain")?.textContent || "").includes("读写");
+      const hasInspEngineRow = !!document.getElementById("insp-row-engine");
+      const inspBody = document.getElementById("insp-body-info");
+      let inspScrollable = false;
+      if (inspBody) {
+        inspBody.scrollTop = 120;
+        inspScrollable = inspBody.scrollHeight > inspBody.clientHeight && inspBody.scrollTop > 0;
+        inspBody.scrollTop = 0;
+      }
       document.getElementById("drawer-backdrop")?.click();
       await new Promise(r => setTimeout(r, 150));
       document.getElementById("btn-model-capsule")?.click();
       await new Promise(r => setTimeout(r, 150));
       const modelOpened = !document.getElementById("model-sheet").classList.contains("hidden");
+      const quickEngines = document.querySelectorAll("#sheet-agents-quick .sheet-eng-pill").length;
       const dsModelsTxt = document.getElementById("sheet-ds-models")?.textContent || "";
       const no105Dup = !dsModelsTxt.includes("1.05M");
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await new Promise(r => setTimeout(r, 120));
       const modelClosedByEsc = document.getElementById("model-sheet").classList.contains("hidden");
+      // Verify unified Active-Now card renders in both API Hub and Agent Center
+      document.querySelector('[data-nav="apihub"]').click();
+      await new Promise(r => setTimeout(r, 200));
+      const hasHubActiveNow = (document.getElementById("hub-active-now")?.textContent || "").length > 10;
       // Verify Goal preview sheet opens & closes via Esc without creating orphan goal
       document.querySelector('[data-nav="companion"]').click();
       await new Promise(r => setTimeout(r, 220));
@@ -440,19 +466,26 @@ async function main() {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await new Promise(r => setTimeout(r, 120));
       const goalSheetClosedByEsc = document.getElementById("goal-preview-sheet").classList.contains("hidden");
-      // Verify fresh entry to Agents resets scrollTop to 0
+      // Verify fresh entry to Agents resets scrollTop to 0 and shows unified Active-Now card
       document.querySelector('[data-nav="agents"]').click();
       await new Promise(r => setTimeout(r, 260));
       const agentsScrollTop = Math.round(document.querySelector("#view-agents .scroll-view")?.scrollTop || 0);
+      const hasAgentsActiveNow = (document.getElementById("agents-active-now")?.textContent || "").length > 10;
       // Verify Avatars always shows Cubism requirement hint
       document.querySelector('[data-nav="avatars"]').click();
       await new Promise(r => setTimeout(r, 250));
       const hasCubismHint = !!document.querySelector(".av-cubism-hint");
       const overflow1024 = document.documentElement.scrollWidth - window.innerWidth;
-      return { skyAboveFold, permExplainWidth, permExplainHasDetail, modelOpened, no105Dup, modelClosedByEsc, goalSheetOpened, goalHasMilestones, goalSheetClosedByEsc, compScrollTop, agentsScrollTop, hasCubismHint, overflow1024 };
+      return { skyAboveFold, sbScrollable, inspScrollable, hasInspEngineRow, quickEngines, hasHubActiveNow, hasAgentsActiveNow, permExplainWidth, permExplainHasDetail, modelOpened, no105Dup, modelClosedByEsc, goalSheetOpened, goalHasMilestones, goalSheetClosedByEsc, compScrollTop, agentsScrollTop, hasCubismHint, overflow1024 };
     })()`);
     console.log("[4.5/5] Laptop 1024x640 Audit:", JSON.stringify(laptopCheck));
     assert.equal(laptopCheck.skyAboveFold, true, "Skydive watch & E-stop must be visible above 640px fold");
+    assert.equal(laptopCheck.sbScrollable, true, "Left sidebar .sb-scroll-body must scroll smoothly when expanded at 1024x640");
+    assert.equal(laptopCheck.inspScrollable, true, "Right inspector .inspector-body must scroll smoothly at 1024x640");
+    assert.equal(laptopCheck.hasInspEngineRow, true, "Right inspector must explicitly show active engine & billing row");
+    assert.ok(laptopCheck.quickEngines >= 1, "Model sheet must show quick engine strip at top");
+    assert.equal(laptopCheck.hasHubActiveNow, true, "API Hub must show unified Active-Now banner");
+    assert.equal(laptopCheck.hasAgentsActiveNow, true, "Agent Center must show unified Active-Now banner");
     assert.ok(laptopCheck.permExplainWidth >= 200, `Right inspector permission block must be full-width (>=200px) at 1024x640, got ${laptopCheck.permExplainWidth}px`);
     assert.equal(laptopCheck.permExplainHasDetail, true, "Permission explanation must clearly state 读写/命令/联网 boundaries");
     assert.equal(laptopCheck.modelOpened, true, "Model sheet must open");

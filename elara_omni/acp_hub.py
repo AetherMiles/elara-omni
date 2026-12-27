@@ -101,6 +101,10 @@ class AgentCredentialStore:
             "verified_auth": bool(rec.get("verified_auth", False)),
             "verified_label": str(rec.get("verified_label") or ""),
             "verified_at": float(rec.get("verified_at") or 0.0),
+            "auth_expired": bool(rec.get("auth_expired", False)),
+            "auth_expired_reason": str(rec.get("auth_expired_reason") or ""),
+            "auth_expired_at": float(rec.get("auth_expired_at") or 0.0),
+            "auth_file_mtime_at_fail": float(rec.get("auth_file_mtime_at_fail") or 0.0),
         }
 
     def record_verified_auth(self, agent_id: str, ok: bool, label: str = "") -> None:
@@ -113,6 +117,44 @@ class AgentCredentialStore:
             rec["verified_auth"] = bool(ok)
             rec["verified_label"] = label.strip()[:80] if ok else ""
             rec["verified_at"] = time.time() if ok else 0.0
+            if ok:
+                rec["auth_expired"] = False
+                rec["auth_expired_reason"] = ""
+                rec["auth_expired_at"] = 0.0
+                rec["auth_file_mtime_at_fail"] = 0.0
+            data[aid] = rec
+            self._save(data)
+
+    def record_auth_expired(
+        self, agent_id: str, reason: str, auth_file_mtime: float = 0.0
+    ) -> None:
+        aid = agent_id.strip()
+        if not aid:
+            return
+        with self._lock:
+            data = self._load()
+            rec = dict(data.get(aid) or {})
+            rec["verified_auth"] = False
+            rec["auth_expired"] = True
+            rec["auth_expired_reason"] = reason.strip()[:140]
+            rec["auth_expired_at"] = time.time()
+            rec["auth_file_mtime_at_fail"] = float(auth_file_mtime or 0.0)
+            data[aid] = rec
+            self._save(data)
+
+    def clear_auth_expired(self, agent_id: str) -> None:
+        aid = agent_id.strip()
+        if not aid:
+            return
+        with self._lock:
+            data = self._load()
+            rec = dict(data.get(aid) or {})
+            if not rec.get("auth_expired"):
+                return
+            rec["auth_expired"] = False
+            rec["auth_expired_reason"] = ""
+            rec["auth_expired_at"] = 0.0
+            rec["auth_file_mtime_at_fail"] = 0.0
             data[aid] = rec
             self._save(data)
 
@@ -136,6 +178,8 @@ class AgentCredentialStore:
                 rec["pat_token"] = ""
             elif pat_token is not None and pat_token.strip():
                 rec["pat_token"] = pat_token.strip()
+                rec["auth_expired"] = False
+                rec["auth_expired_reason"] = ""
             if region is not None:
                 reg = region.strip().lower()
                 if reg in ("global", "cn", "internal", "external"):
@@ -306,6 +350,60 @@ def _dir_has_any_file(d: Path, names: tuple[str, ...]) -> bool:
     if not d.is_dir():
         return False
     return any(_file_nonempty(d / name) for name in names)
+
+
+def _workbuddy_auth_file_mtime(home: Path | None = None) -> float:
+    """Return latest mtime of CodeBuddy/WorkBuddy local auth session file (0.0 if absent)."""
+    local_app = Path(os.environ.get("LOCALAPPDATA", "")) if os.environ.get("LOCALAPPDATA") else None
+    candidates: list[Path] = []
+    if local_app is not None:
+        candidates.append(
+            local_app
+            / "CodeBuddyExtension"
+            / "Data"
+            / "Public"
+            / "auth"
+            / "Tencent-Cloud.coding-copilot.info"
+        )
+    h = home or Path.home()
+    candidates.extend(
+        [
+            h / ".codebuddy" / "auth.json",
+            h / ".workbuddy" / "auth.json",
+        ]
+    )
+    best = 0.0
+    for fp in candidates:
+        try:
+            if fp.is_file():
+                best = max(best, fp.stat().st_mtime)
+        except OSError:
+            continue
+    return best
+
+
+def detect_cli_auth_error(output: str) -> str:
+    """Detect CLI authentication / 401 session-expiry errors even when CLI exits with code 0."""
+    low = (output or "")[:6000].lower()
+    if not low.strip():
+        return ""
+    patterns = (
+        ("401 authentication required", "登录态已过期（HTTP 401），需重新 /login 授权"),
+        ("please use /login", "登录态已过期，需在终端执行 /login 重新扫码登录"),
+        ("please run /login", "尚未登录或会话已失效，需重新执行 /login"),
+        ("auth_expired", "登录会话已过期，需重新登录"),
+        ("request failed with status code 401", "认证被拒（HTTP 401），需重新登录"),
+        ("not logged in", "当前 CLI 尚未登录"),
+        ("please login", "当前 CLI 尚未登录"),
+        ("authentication required", "认证已失效，需重新登录"),
+        ("invalid api key", "API Key 无效或已过期"),
+        ("account_sign_in_required", "需要登录官方账号"),
+        ("unauthorized", "认证未通过（Unauthorized）"),
+    )
+    for needle, msg in patterns:
+        if needle in low:
+            return msg
+    return ""
 
 
 def _dir_has_glob_nonempty(d: Path, pattern: str) -> bool:
@@ -517,8 +615,21 @@ def probe_agent_auth(
         method = "local_cli"
         label = str(cred_pub.get("verified_label") or "本机 CLI 实测已登录")
 
+    expired = False
+    if authenticated and method == "local_cli" and cred_pub.get("auth_expired"):
+        fail_mtime = float(cred_pub.get("auth_file_mtime_at_fail") or 0.0)
+        cur_mtime = _workbuddy_auth_file_mtime(home) if agent_id == "workbuddy" else 0.0
+        if agent_id == "workbuddy" and cur_mtime > fail_mtime + 1.0:
+            if creds is not None:
+                creds.clear_auth_expired(agent_id)
+        else:
+            authenticated = False
+            expired = True
+            label = "登录已过期 · 点「认证」重新 /login（或填永久 API Key）"
+
     return {
         "authenticated": authenticated,
+        "expired": expired,
         "method": method,
         "label": label,
         "credentials": cred_pub,
@@ -1542,6 +1653,12 @@ class AcpAgentHub:
         try:
             if os.name == "nt":
                 cmdline = subprocess.list2cmdline(argv)
+                if agent_id == "workbuddy":
+                    banner = (
+                        "echo. && echo [ELARA Omni] 已打开 WorkBuddy 终端：请在提示符中输入 "
+                        "/login 并回车扫码重新登录，完成后回网页点「刷新状态」即可。 && echo. && "
+                    )
+                    cmdline = banner + cmdline
                 subprocess.Popen(  # noqa: S603
                     ["cmd.exe", "/k", cmdline],
                     env=env,
@@ -1591,20 +1708,32 @@ class AcpAgentHub:
                     creationflags=cf,
                 )
                 out = _decode_output(proc.stdout or proc.stderr).strip()
-                low = out.lower()
-                bad = any(
-                    k in low
-                    for k in ("not logged in", "please login", "unauthorized", "auth required")
-                )
-                ok = proc.returncode == 0 and bool(out) and not bad
+                auth_err = detect_cli_auth_error(out)
+                ok = proc.returncode == 0 and bool(out) and not auth_err
                 reg_txt = "国内版" if cred_pub["region"] == "internal" else "国际版"
                 lbl = f"实测已登录 WorkBuddy（{reg_txt}）"
-                self.creds.record_verified_auth(agent_id, ok, lbl)
+                if ok:
+                    self.creds.record_verified_auth(agent_id, True, lbl)
+                elif auth_err:
+                    self.creds.record_auth_expired(
+                        agent_id, auth_err, _workbuddy_auth_file_mtime()
+                    )
+                else:
+                    self.creds.record_verified_auth(agent_id, False, "")
                 return (
                     ok,
                     f"✓ WorkBuddy CLI 实测连通正常（返回：{out[:40]}）"
                     if ok
-                    else f"WorkBuddy CLI 尚未完成登录（{out[:120] or f'exit={proc.returncode}'}）",
+                    else (
+                        "WorkBuddy 登录态已过期（HTTP 401）：点「打开终端登录」后输入 /login "
+                        "回车重新扫码；若想免反复过期，可在控制台申请 CODEBUDDY_API_KEY "
+                        "粘贴到「官方 API Key」栏。"
+                        if auth_err
+                        else (
+                            f"WorkBuddy CLI 尚未完成登录"
+                            f"（{out[:120] or f'exit={proc.returncode}'}）"
+                        )
+                    ),
                 )
 
             if agent_id == "qoder":
@@ -1928,9 +2057,20 @@ class AcpAgentHub:
                         collected.append(line)
                         on_chunk(line)
                 rc = proc.wait(timeout=10)
+                full_out = "".join(collected).strip()
                 if abort_event.is_set():
-                    return False, "".join(collected) + "\n⏹ 已中止外部 Agent。"
-                return rc == 0, "".join(collected).strip()
+                    return False, full_out + "\n⏹ 已中止外部 Agent。"
+                auth_err = detect_cli_auth_error(full_out)
+                if auth_err:
+                    self.creds.record_auth_expired(
+                        agent_id,
+                        auth_err,
+                        _workbuddy_auth_file_mtime() if agent_id == "workbuddy" else 0.0,
+                    )
+                    return False, full_out
+                if rc == 0 and full_out and agent_id == "workbuddy":
+                    self.creds.clear_auth_expired(agent_id)
+                return rc == 0, full_out
             finally:
                 finished.set()
                 watcher.join(timeout=1)

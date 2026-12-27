@@ -8,6 +8,7 @@ window.createFeatures = function ({
   function renderApiHubPage() {
     renderAccountUI(state.boot?.account);
     updateRouteUI();
+    window.__elaraRenderActiveNow?.();
     station.stats();
     queueMicrotask(station.filter);
     const wrap = $("hub-channels-wrap");

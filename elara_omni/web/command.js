@@ -213,11 +213,20 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
         dhPend?`DevHub 待审 ${dhPend} 项 ↗`:
         omniPend?`Omni 待确认 ${omniPend} 项 ↗`:"当前全部已处理";
     }
-    $("st-model").textContent=route();
-    $("st-model-id").textContent=`${model()} · 权限：${permLbl}`;
-    $("st-title").textContent=(state.activeConv?.title||"新对话").slice(0,48);
-    $("st-route").textContent=`${route()} · ${model()} · ${permLbl}`;
-    $("st-channel").textContent=route()+"　/　"+model();
+    const sum=window.__elaraActiveSummary?.();
+    if(sum){
+      $("st-model").textContent=sum.engineName;
+      $("st-model-id").textContent=`${sum.modelName} · ${sum.billingShort} · ${permLbl}`;
+      $("st-title").textContent=(state.activeConv?.title||"新对话").slice(0,48);
+      $("st-route").textContent=`${sum.billingShort} · ${permLbl}`;
+      $("st-channel").textContent=`当前生效：${sum.engineName} / ${sum.modelName}（${sum.billingShort}）`;
+    }else{
+      $("st-model").textContent=route();
+      $("st-model-id").textContent=`${model()} · 权限：${permLbl}`;
+      $("st-title").textContent=(state.activeConv?.title||"新对话").slice(0,48);
+      $("st-route").textContent=`${route()} · ${model()} · ${permLbl}`;
+      $("st-channel").textContent=route()+"　/　"+model();
+    }
     $("st-activity").innerHTML=boot.conversations.slice(0,5).map(c=>
       '<button data-cid="'+esc(c.id)+'"><b>'+esc(c.title)+'</b><small>'+esc(c.updated_at.slice(5,16).replace("T"," "))+'　›</small></button>').join("")||"<p>从一条新对话开始。</p>";
     const tb=$("st-today-box");
@@ -261,7 +270,7 @@ window.createStation=function({$,state,esc,api,setView,hive,selectConversation,i
   $("st-chat").onclick=()=>$("btn-new-chat").click();
   $("st-refresh").onclick=()=>$("btn-top-action").click();
   $("st-work").onclick=()=>setView("hive");
-  $("st-route").onclick=()=>setView("apihub");
+  $("st-route").onclick=()=>{if(window.__elaraOpenModelSheet)window.__elaraOpenModelSheet();else setView("apihub");};
   $("st-team").onclick=()=>setView("agents");
   $("st-billing").onclick=()=>setView("apihub");
   $("st-activity").onclick=e=>{

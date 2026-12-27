@@ -268,40 +268,169 @@
       : (selId ? { id: selId, name: shortModel(selId), credits: "", free: false } : null);
   }
 
+  function getActiveRuntimeSummary() {
+    const s = state.boot?.settings || {};
+    const route = s.billing_route || "deepseek_account";
+    const a = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId)
+      || { id: "elara", name: "ELARA Omni", builtin: true, auth: { authenticated: true, label: "已就绪" } };
+    const chs = state.boot?.channels || [];
+    let c = chs.find((x) => x.id === state.selectedChannelId) || chs[0];
+    if (route === "local_free") c = chs.find((x) => x.kind === "ollama") || c;
+    const acc = state.boot?.account || {};
+    const bal = acc.balance || {};
+    const balStr = bal.status === "ok" && typeof bal.total === "number"
+      ? `${bal.symbol || "¥"}${Number(bal.total).toFixed(2)}`
+      : "";
+    const isExt = !a.builtin && a.id !== "elara";
+    if (isExt) {
+      const am = getAgentModelChoice(a);
+      const modelName = am ? am.name : "默认模型";
+      const credTag = am?.free ? "0x 免费" : (am?.credits ? am.credits : "");
+      let billingShort = `${a.name} 自身账号`;
+      let billingDetail = `走 ${a.name} 自身登录账号与额度（不消耗 ELARA 的 DeepSeek 余额${balStr ? ` ${balStr}` : ""}）`;
+      if (a.id === "workbuddy") {
+        billingShort = credTag ? `WorkBuddy 积分 (${credTag})` : "WorkBuddy 自身积分";
+        billingDetail = `走 WorkBuddy 腾讯官方账号与积分（${credTag || "按模型倍率"}），当前不走下方 DeepSeek 余额${balStr ? `（${balStr}）` : ""}`;
+      } else if (a.id === "dsh") {
+        billingShort = balStr ? `DeepSeek 官方账号 ${balStr}` : "DeepSeek 官方账号";
+        billingDetail = `与 ELARA 共享同一套 DeepSeek 官方账号额度${balStr ? `（余额 ${balStr}）` : ""}`;
+      }
+      return {
+        agent: a,
+        engineId: a.id,
+        engineName: a.name,
+        modelName,
+        isExternal: true,
+        usesDeepSeekRoute: a.id === "dsh",
+        billingShort,
+        billingDetail,
+        authOk: Boolean(a.auth?.authenticated),
+        authExpired: Boolean(a.auth?.expired),
+        authLabel: a.auth?.label || (a.auth?.authenticated ? "已登录" : "未登录"),
+      };
+    }
+    const mName = c ? shortModel(c.model) : "V4.1 Flash";
+    const billingShort = route === "local_free"
+      ? "本地 Ollama ¥0"
+      : (route === "api_key"
+        ? `API Key (${c?.name?.split("（")[0] || "自定义"})`
+        : (balStr ? `DeepSeek 账号 ${balStr}` : "DeepSeek 官方账号"));
+    const billingDetail = route === "local_free"
+      ? "纯本机 Ollama 显卡推理，零 API 费用"
+      : (route === "api_key"
+        ? `通过自定义渠道「${c?.name || "API Key"}」按量计费`
+        : `直连 DeepSeek 官方账号额度${balStr ? `（当前余额 ${balStr}）` : ""}`);
+    return {
+      agent: a,
+      engineId: "elara",
+      engineName: "ELARA Omni",
+      modelName: mName,
+      isExternal: false,
+      usesDeepSeekRoute: true,
+      billingShort,
+      billingDetail,
+      authOk: Boolean(a.auth?.authenticated !== false),
+      authExpired: false,
+      authLabel: a.auth?.label || "已就绪",
+    };
+  }
+  window.__elaraActiveSummary = getActiveRuntimeSummary;
+
+  function renderActiveNowCards() {
+    const sum = getActiveRuntimeSummary();
+    const statusPill = sum.authExpired
+      ? '<span class="tag-pill warn">⚠ 登录已过期</span>'
+      : (sum.authOk ? '<span class="tag-pill ok">✓ 已就绪</span>' : '<span class="tag-pill warn">尚未登录</span>');
+    const htmlFor = (where) => `
+      <div class="active-now-left">
+        <div class="active-now-eyebrow">${sum.authExpired ? "⚠ 当前引擎认证已过期（需重新登录才可发消息）" : "当前对话正在使用（唯一生效配置）"}</div>
+        <div class="active-now-main">
+          <span>${esc(sum.engineName)}</span>
+          <span style="opacity:.45;">·</span>
+          <span>${esc(sum.modelName)}</span>
+          ${statusPill}
+        </div>
+        <div class="active-now-sub">${esc(sum.billingDetail)}</div>
+      </div>
+      <div class="active-now-acts">
+        ${!sum.authOk && sum.isExternal ? `<button type="button" class="act-pill primary" data-an-auth="1">${sum.authExpired ? "🔑 重新登录" : "去登录"}</button>` : ""}
+        <button type="button" class="act-pill soft" data-an-pick="1">切换引擎 / 模型</button>
+        ${sum.isExternal ? '<button type="button" class="act-pill neutral" data-an-elara="1">切回 ELARA</button>' : ""}
+      </div>
+    `;
+    for (const id of ["hub-active-now", "agents-active-now"]) {
+      const box = $(id);
+      if (!box) continue;
+      box.classList.toggle("is-warn", !sum.authOk);
+      box.innerHTML = htmlFor(id);
+      box.querySelector("[data-an-pick]")?.addEventListener("click", openModelSheet);
+      box.querySelector("[data-an-auth]")?.addEventListener("click", () => {
+        if (sum.agent) openAgentAuthSheet(sum.agent);
+      });
+      box.querySelector("[data-an-elara]")?.addEventListener("click", async () => {
+        state.selectedAgentId = "elara";
+        await api("/api/settings", { method: "POST", body: JSON.stringify({ default_agent: "elara" }) });
+        updateEngineBadges();
+        renderActiveNowCards();
+        if (state.view === "agents") renderAgentsPage();
+        toast("已切回 ELARA Omni（使用 DeepSeek 官方账号 / 自定义渠道）", "ok");
+      });
+    }
+    const dsWrap = $("hub-ds-routes-wrap");
+    const dsPill = $("hub-ds-scope-pill");
+    if (dsWrap) dsWrap.classList.toggle("route-section-dim", !sum.usesDeepSeekRoute);
+    if (dsPill) {
+      dsPill.textContent = sum.usesDeepSeekRoute ? "当前正在生效" : `当前由 ${sum.engineName} 计费 · 切回 ELARA 生效`;
+      dsPill.className = `tag-pill ${sum.usesDeepSeekRoute ? "ok" : ""}`;
+    }
+  }
+  window.__elaraRenderActiveNow = renderActiveNowCards;
+
   function updateEngineBadges() {
     const s = state.boot?.settings || {};
     const route = s.billing_route || "deepseek_account";
-    const a = (state.boot?.agents || []).find((x) => x.id === state.selectedAgentId) || { id: "elara", name: "ELARA Omni", builtin: true };
+    const sum = getActiveRuntimeSummary();
+    const a = sum.agent;
     const chs = state.boot?.channels || [];
     let c = chs.find((x) => x.id === state.selectedChannelId) || chs[0];
     if (route === "local_free") {
       c = chs.find((x) => x.kind === "ollama") || c;
     }
     const eff = EFFORT_LABELS[s.thinking_effort || "high"] || "高";
-    const mName = c ? shortModel(c.model) : "V4.1 Flash";
+    const mName = sum.modelName;
     const rTag = ROUTE_LABELS[route] || "账号额度";
     $("chip-engine-lbl").textContent = a.name;
 
-    if (!a.builtin && a.id !== "elara") {
+    if (sum.isExternal) {
       const am = getAgentModelChoice(a);
-      const dispModel = am ? am.name : mName;
       const credShort = am?.free ? " · 0x免费" : (am?.credits ? ` · ${am.credits.replace(/\s*积分$/, "")}` : "");
-      $("header-pill-text").textContent = `${a.name} · ${dispModel}${credShort}`;
-      if ($("insp-model-val")) $("insp-model-val").textContent = dispModel;
-      if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${a.name} · ${dispModel}`;
+      const warnPrefix = sum.authExpired ? "⚠ " : "";
+      $("header-pill-text").textContent = `${warnPrefix}${a.name} · ${mName}${credShort}`;
+      if ($("insp-model-val")) $("insp-model-val").textContent = mName;
+      if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${a.name} · ${mName}`;
     } else {
       $("header-pill-text").textContent = route === "local_free"
-        ? `${mName} · 本地 ¥0`
-        : `${mName} · ${eff} · ${rTag}`;
-      if ($("insp-model-val") && c) $("insp-model-val").textContent = mName;
-      if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `${mName} (${rTag})`;
+        ? `ELARA · ${mName} · 本地 ¥0`
+        : `ELARA · ${mName} · ${eff} · ${rTag}`;
+      if ($("insp-model-val")) $("insp-model-val").textContent = mName;
+      if ($("set-cur-model-lbl")) $("set-cur-model-lbl").textContent = `ELARA · ${mName} (${rTag})`;
     }
-    if ($("active-ch-tag") && c) $("active-ch-tag").textContent = mName;
+    if ($("insp-engine-val")) $("insp-engine-val").textContent = sum.engineName;
+    if ($("insp-billing-sub")) $("insp-billing-sub").textContent = sum.billingShort;
+    if ($("insp-engine-auth")) {
+      $("insp-engine-auth").textContent = sum.authExpired ? "已过期" : (sum.authOk ? "已就绪" : "需登录");
+      $("insp-engine-auth").className = `tag-pill ${sum.authOk ? "ok" : "warn"}`;
+    }
+    if ($("active-ch-tag") && c) $("active-ch-tag").textContent = shortModel(c.model);
     if ($("insp-effort-val")) $("insp-effort-val").textContent = eff;
     if ($("insp-steps-val")) $("insp-steps-val").textContent = `${Number(s.max_tool_steps || 24)} 步`;
     $("btn-toggle-plan").classList.toggle("on", Boolean(s.plan_mode));
     if ($("insp-plan-chk")) $("insp-plan-chk").checked = Boolean(s.plan_mode);
+    const permLbl = { confirm_writes: "写前确认", auto_safe: "安全自动", read_only: "仅只读" }[s.permission_mode || "confirm_writes"] || "写前确认";
+    if ($("st-route")) $("st-route").textContent = `${sum.billingShort} · ${permLbl}`;
+    if ($("st-channel")) $("st-channel").textContent = `当前生效：${sum.engineName} / ${sum.modelName}（${sum.billingShort}）`;
     updateRouteUI();
+    renderActiveNowCards();
   }
 
   function renderAccountUI(acc) {
@@ -812,14 +941,20 @@
 
   function isErrorContent(txt) {
     const s = String(txt || "");
+    const low = s.toLowerCase();
     return (
       s.startsWith("❌") ||
       s.includes("Error:") ||
       s.includes("MISSING_CREDENTIAL") ||
       s.includes("ACCOUNT_SIGN_IN_REQUIRED") ||
-      s.includes("Not logged in") ||
-      s.includes("Please run /login") ||
+      low.includes("401 authentication required") ||
+      low.includes("please use /login") ||
+      low.includes("please run /login") ||
+      low.includes("not logged in") ||
+      low.includes("auth_expired") ||
+      low.includes("request failed with status code 401") ||
       s.includes("尚未认证") ||
+      s.includes("登录已过期") ||
       s.includes("HTTP 401") ||
       s.includes("HTTP 403") ||
       s.includes("at async ")
@@ -910,16 +1045,25 @@
         bubble = `<div class="msg-bubble">${callTag}${attRow}${imgTag}${esc(m.content)}</div>`;
       } else if (isErrorContent(m.content)) {
         const isStepLimit = m.content.includes("轮次上限") || m.content.includes("步数上限");
+        const lowMsg = String(m.content || "").toLowerCase();
         const isAuthErr = (
           m.content.includes("尚未认证") ||
+          m.content.includes("登录已过期") ||
           m.content.includes("MISSING_CREDENTIAL") ||
-          m.content.includes("Not logged in") ||
-          m.content.includes("Please run /login") ||
+          lowMsg.includes("401 authentication required") ||
+          lowMsg.includes("please use /login") ||
+          lowMsg.includes("please run /login") ||
+          lowMsg.includes("not logged in") ||
+          lowMsg.includes("auth_expired") ||
+          lowMsg.includes("status code 401") ||
           m.content.includes("ACCOUNT_SIGN_IN_REQUIRED")
         );
+        const isExpired401 = lowMsg.includes("401") || lowMsg.includes("/login") || lowMsg.includes("auth_expired");
         const headline = isStepLimit
           ? "已达当前执行步数上限"
-          : (isAuthErr ? "当前引擎尚未完成登录或认证" : "本次执行遇到异常");
+          : (isExpired401
+            ? "当前引擎登录会话已过期（HTTP 401）· 请重新 /login 或改用永久 API Key"
+            : (isAuthErr ? "当前引擎尚未完成登录或认证" : "本次执行遇到异常"));
         bubble = `
           <div class="err-recovery-card">
             <div class="err-recovery-head">${headline}</div>
@@ -1764,6 +1908,33 @@
     const isExtEngine = !curAgent.builtin && curAgent.id !== "elara";
     const isNonDsExt = isExtEngine && curAgent.id !== "dsh";
 
+    const qStrip = $("sheet-agents-quick");
+    if (qStrip) {
+      qStrip.innerHTML = "";
+      for (const a of (state.boot?.agents || []).filter(isHealthy)) {
+        const authed = Boolean(a.auth?.authenticated);
+        const expired = Boolean(a.auth?.expired);
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = `sheet-eng-pill ${a.id === state.selectedAgentId ? "active" : ""} ${!authed ? "is-warn" : ""}`;
+        pill.innerHTML = `<span class="sheet-eng-dot"></span><span>${esc(a.name)}${expired ? " (过期)" : (!authed ? " (需登录)" : "")}</span>`;
+        pill.onclick = () => {
+          const applyQuick = () => {
+            state.selectedAgentId = a.id;
+            updateEngineBadges();
+            openModelSheet();
+          };
+          if (!authed) {
+            $("model-sheet").classList.add("hidden");
+            openAgentAuthSheet(a, { onProceed: applyQuick });
+          } else {
+            applyQuick();
+          }
+        };
+        qStrip.appendChild(pill);
+      }
+    }
+
     const engWrap = $("sheet-engine-models-wrap");
     const dsWrap = $("sheet-ds-only-wrap");
     const chWrap = $("sheet-channels-wrap");
@@ -1936,6 +2107,7 @@
     }
     $("model-sheet").classList.remove("hidden");
   }
+  window.__elaraOpenModelSheet = openModelSheet;
 
   const hive = window.createHiveView({
     $, api, esc, state, isHealthy, toast, openDialog, refresh: refreshConversations,
@@ -2125,6 +2297,9 @@
         const isDef = a.id === state.boot.settings.default_agent;
         const broken = a.installed && !a.builtin && !a.version;
         const authed = Boolean(a.auth?.authenticated);
+        const expired = Boolean(a.auth?.expired);
+        const mChoice = !a.builtin ? getAgentModelChoice(a) : null;
+        const modelChip = mChoice ? `<span class="tag-pill">${esc(mChoice.name)}</span>` : "";
         const subTxt = a.builtin
           ? `ELARA Omni 自带 · v${a.version} · ${a.auth?.label || ""}`
           : a.installing ? "后台安装中…"
@@ -2135,13 +2310,16 @@
           ? `<span class="tag-pill agent-proto-tag ${a.transport === "acp_stdio" ? "ok" : ""}">${esc(a.transport_label)}</span>`
           : "";
         const authBtnHtml = (!a.installing && !a.builtin && (a.installed || a.auth?.pat_label))
-          ? `<button class="act-pill ${authed ? "neutral" : (a.installed ? "primary" : "neutral")}" data-act="auth">${authed ? "认证" : (a.installed ? "去登录" : "配置")}</button>`
+          ? `<button class="act-pill ${expired ? "primary" : (authed ? "neutral" : (a.installed ? "primary" : "neutral"))}" data-act="auth">${expired ? "重新登录" : (authed ? "认证" : (a.installed ? "去登录" : "配置"))}</button>`
+          : "";
+        const pickModelHtml = (!a.installing && a.installed && !broken && (a.builtin || (Array.isArray(a.models) && a.models.length)))
+          ? '<button class="act-pill neutral" data-act="model">选模型</button>'
           : "";
         const tailHtml = a.builtin
-          ? (isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>')
+          ? `${pickModelHtml}${isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>'}`
           : a.installing ? '<span class="tag-pill warn">安装中</span>'
             : (!a.installed || broken) ? `${authBtnHtml}<button class="act-pill soft" data-act="install">${broken ? "重装" : "安装"}</button>`
-              : `${authBtnHtml}${isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>'}`;
+              : `${pickModelHtml}${authBtnHtml}${isDef ? '<span class="tag-pill active">使用中</span>' : '<button class="act-pill soft" data-act="use">启用</button>'}`;
 
         const activeRun = runByAgent[a.id];
         const busyJumpHtml = activeRun?.conv_id
@@ -2152,13 +2330,18 @@
         row.innerHTML = `
           ${agentAvatarHtml(a)}
           <div class="row-body">
-            <div class="row-title">${esc(a.name)} ${protoTag}</div>
-            <div class="row-sub">${esc(subTxt)}</div>
+            <div class="row-title">${esc(a.name)} ${modelChip} ${protoTag}</div>
+            <div class="row-sub" ${expired ? 'style="color:var(--warn);font-weight:600;"' : ""}>${esc(subTxt)}</div>
             ${busyJumpHtml}
             ${a.install_log ? `<pre class="term-box" style="max-height:84px;margin-top:6px;">${esc(a.install_log)}</pre>` : ""}
           </div>
           <div class="row-tail">${tailHtml}</div>
         `;
+        row.querySelector('[data-act="model"]')?.addEventListener("click", () => {
+          state.selectedAgentId = a.id;
+          updateEngineBadges();
+          openModelSheet();
+        });
         row.querySelector("[data-jump-conv]")?.addEventListener("click", (ev) => {
           const cid = ev.currentTarget.dataset.jumpConv;
           if (cid) { setView("chat"); selectConversation(cid); }
@@ -2208,6 +2391,7 @@
     $("set-idle-min").value = String(state.boot.settings.idle_reclaim_minutes || 10);
     $("set-max-agents").value = String(state.boot.settings.max_concurrent_agents || 2);
     enhanceSelects($("view-agents"));
+    renderActiveNowCards();
   }
 
   function openChannelEditor(c) {
@@ -2561,6 +2745,7 @@
     const next = await openDialog({ title: "设置默认工作区", input: true, defaultValue: state.boot?.settings?.default_workspace || "", confirmText: "保存" });
     if (next) { await saveSetting({ default_workspace: next }); toast("工作区已更新", "ok"); }
   };
+  $("insp-row-engine")?.addEventListener("click", openModelSheet);
   $("insp-row-model").onclick = openModelSheet;
   $("insp-row-effort").onclick = async () => {
     const order = ["off", "low", "medium", "high"];
