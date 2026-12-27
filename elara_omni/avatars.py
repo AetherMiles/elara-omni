@@ -23,6 +23,12 @@ from pathlib import Path
 from typing import Any
 
 from elara_omni.config import DATA_DIR, resolve_devhub_root
+from elara_omni.live2d_forge import (
+    export_rig2d_zip,
+    forge_rig2d_from_image,
+    make_headshot_icon,
+    update_rig2d_config,
+)
 
 AVATARS_DIR = DATA_DIR / "avatars"
 ACTIVE_FILE = DATA_DIR / "active_avatar.json"
@@ -64,6 +70,7 @@ BUILTIN_AVATARS: list[dict[str, Any]] = [
         "source": "builtin",
         "tags": ["默认", "Live2D", "全身3D"],
         "portrait_url": "/vendor/posters/elara.jpg",
+        "icon_url": "/vendor/posters/elara_head.jpg",
     },
     {
         "id": "builtin_muse",
@@ -85,6 +92,7 @@ BUILTIN_AVATARS: list[dict[str, Any]] = [
         "source": "builtin",
         "tags": ["规划", "学习", "温柔"],
         "portrait_url": "/vendor/posters/muse.jpg",
+        "icon_url": "/vendor/posters/muse_head.jpg",
     },
     {
         "id": "builtin_architect",
@@ -107,6 +115,7 @@ BUILTIN_AVATARS: list[dict[str, Any]] = [
         "source": "builtin",
         "tags": ["编程", "架构", "高效"],
         "portrait_url": "/vendor/posters/architect.jpg",
+        "icon_url": "/vendor/posters/architect_head.jpg",
     },
 ]
 
@@ -213,6 +222,9 @@ class AvatarHub:
                         "portrait_url": f"/api/avatars/{aid}/portrait"
                         if has_img
                         else "/vendor/posters/elara.jpg",
+                        "icon_url": f"/api/avatars/{aid}/icon"
+                        if has_img
+                        else "/vendor/posters/elara_head.jpg",
                         "updated_at": str(raw.get("updated_at") or ""),
                     }
                 )
@@ -247,6 +259,7 @@ class AvatarHub:
                             "source": "devhub",
                             "tags": ["DevHub", *list(raw.get("tags") or [])][:6],
                             "portrait_url": f"/api/avatars/{aid}/portrait",
+                            "icon_url": f"/api/avatars/{aid}/icon",
                             "updated_at": str(raw.get("updated_at") or ""),
                             "_hub_portrait_path": str(owner_dir / f"{hid}.png"),
                             "_hub_active": bool(raw.get("active", False)),
@@ -264,6 +277,11 @@ class AvatarHub:
         for item in [*hub_items, *omni_items, *BUILTIN_AVATARS]:
             clean = {k: v for k, v in item.items() if not k.startswith("_")}
             clean["active"] = False
+            rig_info = self._rig2d_summary(str(clean.get("id") or ""))
+            clean["has_rig2d"] = rig_info["has_rig2d"]
+            clean["rig2d_url"] = rig_info["rig2d_url"]
+            clean["rig2d_layers_count"] = rig_info["layers_count"]
+            clean["rig2d_bones_count"] = rig_info["bones_count"]
             all_items.append(clean)
         if not active_id:
             hub_def = next((x["id"] for x in hub_items if x.get("_hub_active")), "")
@@ -343,6 +361,7 @@ class AvatarHub:
         portrait_b64: str = "",
         model_3d_b64: str = "",
         live2d_zip_b64: str = "",
+        auto_forge_rig2d: bool = False,
         tags: list[str] | None = None,
         make_active: bool = True,
     ) -> dict[str, Any]:
@@ -350,6 +369,7 @@ class AvatarHub:
         if not 1 <= len(clean_name) <= 60:
             raise ValueError("请填写数字人名称（1–60 字）。")
         aid = f"av_{uuid.uuid4().hex[:10]}"
+        portrait_bytes = b""
         if portrait_b64.strip():
             raw_b64 = portrait_b64.strip()
             ext = ".jpg" if "image/jpeg" in raw_b64[:40] else ".png"
@@ -359,6 +379,15 @@ class AvatarHub:
             if len(raw_bytes) > 12 * 1024 * 1024:
                 raise ValueError("数字人形象图片不能超过 12 MB。")
             (self.avatars_dir / f"{aid}{ext}").write_bytes(raw_bytes)
+            portrait_bytes = raw_bytes
+            try:
+                from PIL import Image
+
+                (self.avatars_dir / f"{aid}_icon.jpg").write_bytes(
+                    make_headshot_icon(Image.open(io.BytesIO(raw_bytes)))
+                )
+            except Exception:  # noqa: BLE001
+                pass
         has_glb = False
         if model_3d_b64.strip():
             mb64 = model_3d_b64.strip()
@@ -413,20 +442,136 @@ class AvatarHub:
         tmp = self.avatars_dir / f"{aid}.json.tmp"
         tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.avatars_dir / f"{aid}.json")
+        if auto_forge_rig2d and portrait_bytes:
+            try:
+                forge_rig2d_from_image(portrait_bytes, self._rig2d_dir(aid))
+            except Exception:  # noqa: BLE001
+                pass
         if make_active:
             _write_active_id(aid)
         return next(x for x in self.list_avatars() if x["id"] == aid)
 
+    def _safe_avatar_id(self, avatar_id: str) -> str:
+        clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(avatar_id or "").strip())
+        if not clean or len(clean) > 64:
+            raise ValueError("无效的数字人编号。")
+        return clean
+
+    def _rig2d_dir(self, avatar_id: str) -> Path:
+        return (self.avatars_dir / f"{self._safe_avatar_id(avatar_id)}_rig2d").resolve()
+
+    def _rig2d_summary(self, avatar_id: str) -> dict[str, Any]:
+        try:
+            rdir = self._rig2d_dir(avatar_id)
+            rp = rdir / "rig.json"
+            if rp.is_file():
+                obj = json.loads(rp.read_text(encoding="utf-8"))
+                return {
+                    "has_rig2d": True,
+                    "rig2d_url": f"/api/avatars/{avatar_id}/rig2d/rig.json",
+                    "layers_count": len(obj.get("layers") or []),
+                    "bones_count": len(obj.get("bones") or []),
+                }
+        except Exception:  # noqa: BLE001
+            pass
+        return {"has_rig2d": False, "rig2d_url": "", "layers_count": 0, "bones_count": 0}
+
+    def forge_rig2d(
+        self, avatar_id: str, *, framing: str = "auto", portrait_b64: str = ""
+    ) -> dict[str, Any]:
+        """Auto-split a single portrait into 10 RGBA layers + FK bone tree for any avatar."""
+        safe_id = self._safe_avatar_id(avatar_id)
+        if portrait_b64.strip():
+            raw_b64 = portrait_b64.strip()
+            if raw_b64.startswith("data:") and "," in raw_b64:
+                raw_b64 = raw_b64.split(",", 1)[1].strip()
+            img_bytes = base64.b64decode(raw_b64, validate=False)
+        else:
+            img_bytes, _ = self.read_portrait(safe_id)
+        if not img_bytes:
+            raise ValueError("该数字人没有可用立绘图片，无法自动拆层与绑骨。")
+        rdir = self._rig2d_dir(safe_id)
+        rig = forge_rig2d_from_image(img_bytes, rdir, framing=framing)
+        return rig
+
+    def update_rig2d(
+        self,
+        avatar_id: str,
+        *,
+        bones: list[dict[str, Any]] | None = None,
+        layer_visibility: dict[str, bool] | None = None,
+        params: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        rdir = self._rig2d_dir(avatar_id)
+        return update_rig2d_config(
+            rdir, bones=bones, layer_visibility=layer_visibility, params=params
+        )
+
+    def export_rig2d(self, avatar_id: str) -> bytes:
+        return export_rig2d_zip(self._rig2d_dir(avatar_id))
+
+    def read_rig2d_asset(self, avatar_id: str, rel_path: str) -> tuple[bytes, str]:
+        try:
+            root = self._rig2d_dir(avatar_id)
+        except ValueError:
+            return b"", "application/octet-stream"
+        clean = rel_path.replace("\\", "/").lstrip("/")
+        if not clean or ".." in clean.split("/"):
+            return b"", "application/octet-stream"
+        fp = (root / clean).resolve()
+        if not str(fp).startswith(str(root) + os.sep) or not fp.is_file():
+            return b"", "application/octet-stream"
+        suf = fp.suffix.lower()
+        if suf == ".json":
+            return fp.read_bytes(), "application/json; charset=utf-8"
+        if suf == ".png":
+            return fp.read_bytes(), "image/png"
+        if suf in (".jpg", ".jpeg"):
+            return fp.read_bytes(), "image/jpeg"
+        return b"", "application/octet-stream"
+
+    def read_icon(self, avatar_id: str) -> tuple[bytes, str]:
+        """Return a crisp close-up square headshot icon (never full-body!) for small UI slots."""
+        safe_id = self._safe_avatar_id(avatar_id)
+        posters_dir = Path(__file__).resolve().parent / "web" / "vendor" / "posters"
+        builtin_map = {
+            "builtin_elara": posters_dir / "elara_head.jpg",
+            "builtin_muse": posters_dir / "muse_head.jpg",
+            "builtin_architect": posters_dir / "architect_head.jpg",
+        }
+        if safe_id in builtin_map and builtin_map[safe_id].is_file():
+            return builtin_map[safe_id].read_bytes(), "image/jpeg"
+        cached_icon = self.avatars_dir / f"{safe_id}_icon.jpg"
+        if cached_icon.is_file():
+            return cached_icon.read_bytes(), "image/jpeg"
+        rig_icon = self.avatars_dir / f"{safe_id}_rig2d" / "icon.jpg"
+        if rig_icon.is_file():
+            return rig_icon.read_bytes(), "image/jpeg"
+        raw, _ = self.read_portrait(safe_id)
+        if raw:
+            try:
+                from PIL import Image
+
+                jpg = make_headshot_icon(Image.open(io.BytesIO(raw)))
+                cached_icon.write_bytes(jpg)
+                return jpg, "image/jpeg"
+            except Exception:  # noqa: BLE001
+                pass
+        if (posters_dir / "elara_head.jpg").is_file():
+            return (posters_dir / "elara_head.jpg").read_bytes(), "image/jpeg"
+        return b"", "image/jpeg"
+
     def delete_avatar(self, avatar_id: str) -> None:
         if not re.fullmatch(r"av_[0-9a-f]{10}", avatar_id):
             raise ValueError("内置与 Developer Hub 托管数字人请在对应来源页管理。")
-        for ext in (".json", ".png", ".jpg", ".glb"):
+        for ext in (".json", ".png", ".jpg", ".glb", "_icon.jpg"):
             p = self.avatars_dir / f"{avatar_id}{ext}"
             if p.is_file():
                 p.unlink()
-        l2d_dir = self.avatars_dir / f"{avatar_id}_live2d"
-        if l2d_dir.is_dir():
-            shutil.rmtree(l2d_dir, ignore_errors=True)
+        for suf in ("_live2d", "_rig2d"):
+            d = self.avatars_dir / f"{avatar_id}{suf}"
+            if d.is_dir():
+                shutil.rmtree(d, ignore_errors=True)
         if _read_active_id() == avatar_id:
             _write_active_id("builtin_elara")
 
@@ -471,6 +616,14 @@ class AvatarHub:
         return b""
 
     def read_portrait(self, avatar_id: str) -> tuple[bytes, str]:
+        posters_dir = Path(__file__).resolve().parent / "web" / "vendor" / "posters"
+        builtin_map = {
+            "builtin_elara": posters_dir / "elara.jpg",
+            "builtin_muse": posters_dir / "muse.jpg",
+            "builtin_architect": posters_dir / "architect.jpg",
+        }
+        if avatar_id in builtin_map and builtin_map[avatar_id].is_file():
+            return builtin_map[avatar_id].read_bytes(), "image/jpeg"
         if avatar_id.startswith("hub_"):
             hid = avatar_id[4:]
             for d in _hub_avatars_dirs():

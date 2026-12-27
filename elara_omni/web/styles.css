@@ -185,12 +185,18 @@ html, body {
   cursor: pointer;
 }
 .brand-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
   object-fit: cover;
+  object-position: center 18%;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(76, 99, 182, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 3px 10px rgba(45, 65, 130, 0.18);
+}
+.hero-logo, .chat-av-mini, .call-id-thumb {
+  object-fit: cover;
+  object-position: center 18%;
 }
 .brand-meta { min-width: 0; }
 .brand-name { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
@@ -1551,6 +1557,20 @@ body[data-theme="midnight"] .ico-purple { background: rgba(190, 174, 222, 0.16);
   flex-wrap: wrap;
   gap: 8px;
   margin: 0 0 14px;
+}
+.lan-diag-box {
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 0.5px solid var(--rule-hair);
+  background: var(--input-fill);
+}
+.lan-diag-box.is-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: var(--warn-soft);
+}
+.lan-diag-box.is-ok {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: var(--ok-soft);
 }
 
 /* Native iOS Toggle Switch (zero HTML blue checkboxes!) */

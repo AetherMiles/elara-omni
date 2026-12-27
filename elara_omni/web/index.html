@@ -11,12 +11,12 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/elara-icon.png" />
   <link rel="stylesheet" href="/vendor/github-dark.min.css" />
-  <link rel="stylesheet" href="/styles.css?v=0.24.0" />
-  <link rel="stylesheet" href="/voice.css?v=28" />
-  <link rel="stylesheet" href="/call.css?v=28" />
-  <link rel="stylesheet" href="/planner.css?v=28" />
+  <link rel="stylesheet" href="/styles.css?v=0.26.0" />
+  <link rel="stylesheet" href="/voice.css?v=30" />
+  <link rel="stylesheet" href="/call.css?v=30" />
+  <link rel="stylesheet" href="/planner.css?v=30" />
   <link rel="stylesheet" href="/hive.css?v=12" />
-  <link rel="stylesheet" href="/station.css?v=28" />
+  <link rel="stylesheet" href="/station.css?v=30" />
   <link rel="stylesheet" href="/lab.css?v=12" />
 </head>
 <body data-theme="mist_blue">
@@ -25,7 +25,7 @@
     <aside id="sidebar" class="sidebar">
       <div class="sb-top">
         <div class="brand-row" id="btn-brand-home">
-          <img src="/elara-icon.png" class="brand-avatar" alt="ELARA" />
+          <img src="/vendor/posters/elara_head.jpg" class="brand-avatar" alt="ELARA" />
           <div class="brand-meta">
             <div class="brand-name">ELARA Omni</div>
             <div id="evo-badge" class="brand-sub">ELARA Omni</div>
@@ -620,6 +620,9 @@
 
             <div id="av-hero-card" class="av-hero-card"></div>
 
+            <!-- Interactive Live2D Single-Image Auto-Split & FK Bone Rigging Studio -->
+            <div id="av-rig-studio" class="rig-studio-card hidden"></div>
+
             <!-- Refined 2-Column Split Studio Upload & Creation Workspace -->
             <div id="av-create-card" class="av-studio-drawer hidden">
               <div class="av-studio-head">
@@ -653,6 +656,10 @@
                       </div>
                       <button type="button" id="btn-av-pick-photo" class="av-dz-btn">选择</button>
                     </div>
+                    <label class="av-autoforge-opt">
+                      <input type="checkbox" id="av-chk-autoforge" checked />
+                      <span>✨ 单图立绘自动拆 10 层并绑定 Live2D FK 骨骼</span>
+                    </label>
 
                     <div id="av-dz-l2d" class="av-dropzone" role="button" tabindex="0">
                       <span class="av-dz-ico is-l2d">
@@ -1537,6 +1544,16 @@
 
             <div class="section-eyebrow">手机直连与扫码配对</div>
             <div class="group-card pad">
+              <div id="lan-diag-box" class="lan-diag-box hidden" style="margin-bottom:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div id="lan-diag-title" class="row-title" style="font-size:13.5px;">局域网连通体检</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button id="btn-fix-lan-fw" class="act-pill primary hidden" style="height:28px;font-size:12px;">🔧 一键放行局域网端口 (8765/8769)</button>
+                    <button id="btn-lan-recheck" class="act-pill neutral" style="height:28px;font-size:12px;">↻ 重新检测</button>
+                  </div>
+                </div>
+                <div id="lan-diag-sub" class="row-sub" style="margin-top:4px;line-height:1.55;"></div>
+              </div>
               <div class="qr-wrap">
                 <img id="pair-qr-img" class="qr-img" alt="配对二维码" />
                 <div style="flex:1;min-width:180px;">
@@ -2251,19 +2268,20 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js"></script>
-  <script src="/mobile_local_backend.js?v=29"></script>
-  <script src="/ui_popovers.js?v=29"></script>
-  <script src="/stage3d.js?v=29"></script>
-  <script src="/stage_live2d.js?v=29"></script>
-  <script src="/call_stage.js?v=29"></script>
-  <script src="/avatars_ui.js?v=29"></script>
-  <script src="/command.js?v=29"></script>
+  <script src="/mobile_local_backend.js?v=30"></script>
+  <script src="/ui_popovers.js?v=30"></script>
+  <script src="/stage3d.js?v=30"></script>
+  <script src="/stage_live2d.js?v=30"></script>
+  <script src="/stage_rig2d.js?v=30"></script>
+  <script src="/call_stage.js?v=30"></script>
+  <script src="/avatars_ui.js?v=30"></script>
+  <script src="/command.js?v=30"></script>
   <script src="/hive.js?v=17"></script>
   <script src="/lab.js?v=17"></script>
-  <script src="/planner.js?v=29"></script>
-  <script src="/skydive.js?v=29"></script>
-  <script src="/features.js?v=29"></script>
-  <script src="/evolve.js?v=29"></script>
-  <script src="/app.js?v=29"></script>
+  <script src="/planner.js?v=30"></script>
+  <script src="/skydive.js?v=30"></script>
+  <script src="/features.js?v=30"></script>
+  <script src="/evolve.js?v=30"></script>
+  <script src="/app.js?v=30"></script>
 </body>
 </html>

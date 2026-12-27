@@ -76,6 +76,26 @@ CURATED_REPOS: list[dict[str, str]] = [
         "summary": "工业级 PixiJS Live2D Cubism WebGL 渲染引擎、眼动追踪与触摸命中系统",
     },
     {
+        "repo": "Misakago/langcore-live2d-studio",
+        "category": "单图自制 Live2D",
+        "summary": "零 SDK WebGL2 2.5D 角色动画工坊（4×4 Bézier FFD + FK 骨骼 + 摆锤物理）",
+    },
+    {
+        "repo": "pengx17/live2d-forge",
+        "category": "单图拆层绑骨",
+        "summary": "单张立绘自动语义拆层、遮挡补全与骨骼自动绑定流水线（layer_ir + WebGPU/WebGL）",
+    },
+    {
+        "repo": "zeikar/iki",
+        "category": "开源 Live2D 替代",
+        "summary": "轻量开源 WebGL2 2D 虚拟形象与自动拆件绑骨替代方案，兼容 AI Agent 口型驱动",
+    },
+    {
+        "repo": "shitagaki-lab/see-through",
+        "category": "二次元自动拆层",
+        "summary": "SIGGRAPH 单张二次元插画自动深度语义拆层算法，输出可绑骨分层素材",
+    },
+    {
         "repo": "pipecat-ai/pipecat",
         "category": "实时语音",
         "summary": "全双工流式语音管线、即时打断（barge-in）与低延迟播报",

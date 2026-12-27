@@ -1695,20 +1695,19 @@
     : null;
 
   function syncActiveAvatarGlobally(av) {
-    if (!av) return;
-    const src = avatarsHub?.portraitSrc ? avatarsHub.portraitSrc(av) : (av.portrait_url || "/elara-icon.png");
-    if ($("chat-av-mini")) $("chat-av-mini").src = src;
-    if ($("chat-av-name")) $("chat-av-name").textContent = av.name || "艾拉拉";
+    const ico = avatarsHub?.iconSrc ? avatarsHub.iconSrc(av) : (av?.icon_url || "/vendor/posters/elara_head.jpg");
+    if ($("chat-av-mini")) $("chat-av-mini").src = ico;
+    if ($("chat-av-name")) $("chat-av-name").textContent = av?.name || "艾拉拉";
     const heroImg = document.querySelector("#empty-hero .hero-logo");
-    if (heroImg) heroImg.src = src;
+    if (heroImg) heroImg.src = ico;
     const brandImg = document.querySelector("#btn-brand-home .brand-avatar");
-    if (brandImg) brandImg.src = src;
-    document.querySelectorAll(".pln-brief-avatar, .cmp-cloud-mascot").forEach((img) => { img.src = src; });
-    if ($("sky-voice-sel") && av.voice_id && [...$("sky-voice-sel").options].some((o) => o.value === av.voice_id)) {
+    if (brandImg) brandImg.src = ico;
+    document.querySelectorAll(".pln-brief-avatar, .cmp-cloud-mascot").forEach((img) => { img.src = ico; });
+    if ($("sky-voice-sel") && av?.voice_id && [...$("sky-voice-sel").options].some((o) => o.value === av.voice_id)) {
       $("sky-voice-sel").value = av.voice_id;
     }
     callStage?.syncActiveAvatar?.(av);
-    if (state.boot?.settings && av.name && state.boot.settings.companion_name !== av.name) {
+    if (state.boot?.settings && av?.name && state.boot.settings.companion_name !== av.name) {
       state.boot.settings.companion_name = av.name;
       companionPlanner?.syncWidget?.();
     }
@@ -1952,6 +1951,7 @@
       $("pair-pin-code").textContent = p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
     }
     refreshApkRelayCard().catch(() => {});
+    refreshLanDoctor().catch(() => {});
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
     if ($("set-max-steps")) {
@@ -1980,6 +1980,38 @@
     $("about-ver").textContent = `${buildVersionTag(state.boot)} · ${state.boot.host.lan_url}`;
     enhanceSelects($("view-settings"));
     updateEngineBadges();
+  }
+
+  async function refreshLanDoctor() {
+    const box = $("lan-diag-box");
+    if (!box || window.__ELARA_STANDALONE__) return;
+    try {
+      const d = await api("/api/network/diagnose");
+      box.classList.remove("hidden");
+      box.classList.toggle("is-warn", !d.firewall_allowed);
+      box.classList.toggle("is-ok", Boolean(d.firewall_allowed));
+      $("lan-diag-title").textContent = d.firewall_allowed
+        ? `✓ 局域网端口已放行（${d.lan_ip}:${d.http_port}）`
+        : `⚠ 检测到 Windows 防火墙拦截手机连接（${d.lan_ip}:${d.http_port}）`;
+      $("lan-diag-sub").textContent = (d.issues && d.issues.length)
+        ? d.issues.join(" ")
+        : "同一 Wi-Fi 或手机热点下可直接扫码或输入 6 位短码秒连本机。";
+      $("btn-fix-lan-fw")?.classList.toggle("hidden", Boolean(d.firewall_allowed));
+    } catch {}
+  }
+
+  if ($("btn-lan-recheck")) {
+    $("btn-lan-recheck").onclick = async () => {
+      await refreshLanDoctor();
+      toast("已刷新局域网与防火墙状态");
+    };
+  }
+  if ($("btn-fix-lan-fw")) {
+    $("btn-fix-lan-fw").onclick = async () => {
+      const r = await api("/api/network/fix-firewall", { method: "POST", body: "{}" });
+      toast(r.message || r.error || "已发起放行", r.ok ? "ok" : "err");
+      if (r.ok) setTimeout(() => refreshLanDoctor().catch(() => {}), 3800);
+    };
   }
 
   async function refreshApkRelayCard() {
@@ -2773,9 +2805,24 @@
     const fullUrl = tok ? `${u.origin}/?token=${encodeURIComponent(tok)}` : u.origin;
     if ($("hl-status")) $("hl-status").textContent = `正在连接 ${u.origin} …`;
     try {
-      const r = await fetch(`${u.origin}/api/health`, { cache: "no-store" });
-      const d = await r.json();
-      if (!d.ok) throw new Error("主机未就绪");
+      let d = null;
+      if (window.ElaraNet?.httpGetJson) {
+        try {
+          const raw = JSON.parse(window.ElaraNet.httpGetJson(`${u.origin}/api/health`, "{}"));
+          if (raw && raw.ok && raw.body) d = JSON.parse(raw.body);
+        } catch {}
+      }
+      if (!d) {
+        const ctrl = new AbortController();
+        const tm = setTimeout(() => ctrl.abort(), 4500);
+        try {
+          const r = await fetch(`${u.origin}/api/health`, { cache: "no-store", signal: ctrl.signal });
+          d = await r.json();
+        } finally {
+          clearTimeout(tm);
+        }
+      }
+      if (!d || !d.ok) throw new Error("主机未响应（请点电脑「设置 → 一键放行局域网端口 8765/8769」）");
       const list = loadSavedHosts().filter((h) => h.origin !== u.origin);
       list.unshift({ name: label, origin: u.origin, token: tok, fullUrl, version: d.version || "" });
       saveSavedHosts(list.slice(0, 6));

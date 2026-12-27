@@ -6,7 +6,9 @@ import hashlib
 import html
 import json
 import os
+import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -14,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from elara_omni import VERSION
-from elara_omni.config import DATA_DIR, PROJECT_ROOT, detect_windows_proxy
+from elara_omni.config import DATA_DIR, PROJECT_ROOT, detect_windows_proxy, get_lan_ip
 from elara_omni.providers import build_opener
 
 APK_CACHE_DIR = DATA_DIR / "apk_cache"
@@ -22,22 +24,42 @@ APK_META_FILE = APK_CACHE_DIR / "latest_meta.json"
 DEFAULT_OTA_MANIFEST = (
     "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json"
 )
+OTA_MIRROR_PREFIXES: tuple[str, ...] = (
+    "https://gh-proxy.com/",
+    "https://hk.gh-proxy.com/",
+    "https://v6.gh-proxy.com/",
+)
 _SYNC_LOCK = threading.Lock()
 
 
+def _mirror_candidates(url: str) -> list[str]:
+    u = url.strip()
+    if not u:
+        return []
+    out = [u]
+    if u.startswith("https://github.com/"):
+        for pref in OTA_MIRROR_PREFIXES:
+            out.append(f"{pref}{u}")
+    return out
+
+
 def fetch_remote_manifest(manifest_url: str = "", *, proxy_url: str = "") -> dict[str, Any]:
-    """Fetch remote OTA latest.json using the host's configured/system proxy."""
+    """Fetch remote OTA latest.json via configured proxy, falling back to domestic mirrors."""
     url = (manifest_url or DEFAULT_OTA_MANIFEST).strip()
     if not url.startswith(("http://", "https://")):
         return {}
-    opener = build_opener(url, proxy_url=proxy_url)
-    req = urllib.request.Request(url, headers={"User-Agent": f"ELARA-Omni/{VERSION}"})
-    try:
-        with opener.open(req, timeout=8.0) as resp:
-            obj = json.loads(resp.read(128 * 1024).decode("utf-8", errors="replace"))
-        return obj if isinstance(obj, dict) else {}
-    except Exception:  # noqa: BLE001
-        return {}
+    for cand in _mirror_candidates(url):
+        use_proxy = proxy_url if cand == url else ""
+        opener = build_opener(cand, proxy_url=use_proxy)
+        req = urllib.request.Request(cand, headers={"User-Agent": f"ELARA-Omni/{VERSION}"})
+        try:
+            with opener.open(req, timeout=7.5) as resp:
+                obj = json.loads(resp.read(128 * 1024).decode("utf-8", errors="replace"))
+            if isinstance(obj, dict) and obj.get("version"):
+                return obj
+        except Exception:  # noqa: BLE001
+            continue
+    return {}
 
 
 class ApkRelay:
@@ -116,47 +138,63 @@ class ApkRelay:
             target = self.cache_dir / fname
             part = self.cache_dir / f"{fname}.part"
 
-            opener = build_opener(apk_url, proxy_url=proxy_url)
-            req = urllib.request.Request(apk_url, headers={"User-Agent": f"ELARA-Omni/{VERSION}"})
-            hasher = hashlib.sha256()
-            total = 0
-            try:
-                with opener.open(req, timeout=60.0) as resp, part.open("wb") as fout:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        fout.write(chunk)
-                        hasher.update(chunk)
-                        total += len(chunk)
-                if total < 10240:
-                    part.unlink(missing_ok=True)
-                    return {"ok": False, "error": "下载到的 APK 文件异常过小，已中止缓存。"}
-                part.replace(target)
-                meta = {
-                    "version": ver,
-                    "filename": fname,
-                    "size_bytes": total,
-                    "sha256": hasher.hexdigest(),
-                    "notes": notes,
-                    "apk_url": apk_url,
-                    "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                }
-                self.meta_file.write_text(
-                    json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+            last_err = ""
+            downloaded = False
+            for dl_url in _mirror_candidates(apk_url):
+                opener = build_opener(dl_url, proxy_url=proxy_url if dl_url == apk_url else "")
+                req = urllib.request.Request(
+                    dl_url, headers={"User-Agent": f"ELARA-Omni/{VERSION}"}
                 )
-                mb = total / 1048576
-                return {
-                    "ok": True,
-                    "from_cache": False,
-                    "cached": True,
-                    "path": str(target),
-                    "message": f"已缓存最新安装包 v{ver}（{mb:.1f} MB），手机扫码即可高速安装。",
-                    **meta,
-                }
-            except Exception as exc:  # noqa: BLE001
-                part.unlink(missing_ok=True)
-                return {"ok": False, "error": f"拉取最新 APK 失败：{type(exc).__name__} · {exc}"}
+                hasher = hashlib.sha256()
+                total = 0
+                head_magic = b""
+                try:
+                    with opener.open(req, timeout=50.0) as resp, part.open("wb") as fout:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            if len(head_magic) < 4:
+                                head_magic += chunk[: 4 - len(head_magic)]
+                            fout.write(chunk)
+                            hasher.update(chunk)
+                            total += len(chunk)
+                    if total < 10240 or not head_magic.startswith(b"PK"):
+                        part.unlink(missing_ok=True)
+                        last_err = "下载到的文件不是有效 APK 安装包"
+                        continue
+                    downloaded = True
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    part.unlink(missing_ok=True)
+                    last_err = f"{type(exc).__name__} · {exc}"
+                    continue
+
+            if not downloaded:
+                return {"ok": False, "error": f"拉取最新 APK 失败：{last_err or '网络不可达'}"}
+
+            part.replace(target)
+            meta = {
+                "version": ver,
+                "filename": fname,
+                "size_bytes": total,
+                "sha256": hasher.hexdigest(),
+                "notes": notes,
+                "apk_url": apk_url,
+                "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            self.meta_file.write_text(
+                json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            mb = total / 1048576
+            return {
+                "ok": True,
+                "from_cache": False,
+                "cached": True,
+                "path": str(target),
+                "message": f"已缓存最新安装包 v{ver}（{mb:.1f} MB），手机扫码即可高速安装。",
+                **meta,
+            }
 
 
 def render_apk_download_page(lan_url: str, cached: dict[str, Any]) -> bytes:
@@ -359,6 +397,184 @@ def apply_host_update(
         "output": (pull.stdout.strip() or "已更新至最新版本")[:400],
         "restart_recommended": old_c != new_c,
     }
+
+
+def list_local_lan_ips() -> list[str]:
+    """Return all non-loopback, non-TUN LAN IPv4 addresses on this host."""
+    out: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip.startswith(("127.", "169.254.", "198.18.", "198.19.")):
+                continue
+            if ip not in out:
+                out.append(ip)
+    except OSError:
+        pass
+    primary = get_lan_ip()
+    if primary and primary not in out:
+        out.insert(0, primary)
+    return out
+
+
+def diagnose_lan_connectivity(http_port: int = 8765, udp_port: int = 8769) -> dict[str, Any]:
+    """Diagnose Windows Firewall, Public Wi-Fi profile & TUN adapter blockers for LAN phones."""
+    lan_ip = get_lan_ip()
+    all_ips = list_local_lan_ips()
+    issues: list[str] = []
+    firewall_allowed = True
+    public_wifi = False
+    clash_tun = False
+
+    if os.name == "nt":
+        cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # 1. Check if ELARA explicit TCP rule or current python.exe is allowed inbound
+        try:
+            r_elara = subprocess.run(
+                [
+                    "netsh",
+                    "advfirewall",
+                    "firewall",
+                    "show",
+                    "rule",
+                    f"name=ELARA Omni TCP {http_port} (LAN)",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+                creationflags=cf,
+            )
+            has_elara_rule = r_elara.returncode == 0 and "Allow" in (r_elara.stdout or "")
+        except Exception:  # noqa: BLE001
+            has_elara_rule = False
+
+        has_py_rule = False
+        if not has_elara_rule:
+            try:
+                cur_py = str(Path(sys.executable).resolve()).lower()
+                r_py = subprocess.run(
+                    [
+                        "netsh",
+                        "advfirewall",
+                        "firewall",
+                        "show",
+                        "rule",
+                        "name=all",
+                        "dir=in",
+                        "verbose",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    errors="ignore",
+                    timeout=4.0,
+                    check=False,
+                    creationflags=cf,
+                )
+                txt_low = (r_py.stdout or "").lower()
+                port_needle = f"localport:                            {http_port}"
+                if cur_py in txt_low or port_needle in txt_low:
+                    has_py_rule = True
+            except Exception:  # noqa: BLE001
+                has_py_rule = False
+
+        firewall_allowed = has_elara_rule or has_py_rule
+
+        # 2. Check if active Wi-Fi/hotspot profile is Public or Clash Meta TUN is active
+        try:
+            ps = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    (
+                        "Get-NetConnectionProfile | "
+                        "Select-Object Name,InterfaceAlias,NetworkCategory "
+                        "| ConvertTo-Json -Compress"
+                    ),
+                ],
+                capture_output=True,
+                text=True,
+                errors="ignore",
+                timeout=4.0,
+                check=False,
+                creationflags=cf,
+            )
+            raw_ps = (ps.stdout or "").strip()
+            if raw_ps:
+                parsed = json.loads(raw_ps)
+                profiles = parsed if isinstance(parsed, list) else [parsed]
+                for prof in profiles:
+                    alias = str(prof.get("InterfaceAlias") or "")
+                    cat = str(prof.get("NetworkCategory") or "")
+                    if "meta" in alias.lower() or "clash" in alias.lower():
+                        clash_tun = True
+                    elif cat.lower() == "public" and alias:
+                        public_wifi = True
+        except Exception:  # noqa: BLE001
+            pass
+
+        if not firewall_allowed:
+            issues.append(
+                f"Windows 防火墙尚未放行 ELARA 入站端口（TCP {http_port} / UDP {udp_port}），"
+                "同一 Wi-Fi 或热点下的手机访问会被系统静默拦截。"
+            )
+        if public_wifi and not firewall_allowed:
+            issues.append(
+                "当前 Wi-Fi / 热点被识别为「公用网络 (Public)」，默认拦截全部局域网入站连接。"
+            )
+        if clash_tun:
+            issues.append(
+                "检测到系统代理 TUN 虚拟网卡，如热点直连偶发超时，请在代理设置中"
+                "开启「允许局域网连接 / 绕过局域网段」。"
+            )
+
+    fix_script = str((PROJECT_ROOT / "scripts" / "fix_lan_firewall.ps1").resolve())
+    return {
+        "ok": len([x for x in issues if "防火墙" in x]) == 0,
+        "platform": os.name,
+        "lan_ip": lan_ip,
+        "lan_urls": [f"http://{ip}:{http_port}" for ip in all_ips],
+        "http_port": http_port,
+        "udp_port": udp_port,
+        "firewall_allowed": firewall_allowed,
+        "public_wifi": public_wifi,
+        "clash_tun": clash_tun,
+        "issues": issues,
+        "fix_script": fix_script,
+    }
+
+
+def launch_firewall_fixer(http_port: int = 8765, udp_port: int = 8769) -> tuple[bool, str]:
+    """Invoke Windows UAC-elevated script to allow ELARA Omni LAN TCP/UDP ports."""
+    if os.name != "nt":
+        return False, "当前非 Windows 系统，请在防火墙放行 TCP 8765 与 UDP 8769。"
+    script = (PROJECT_ROOT / "scripts" / "fix_lan_firewall.ps1").resolve()
+    if not script.is_file():
+        return False, f"未找到放行脚本：{script}"
+    py_exe = str(Path(sys.executable).resolve())
+    arg_str = (
+        f"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" "
+        f"-HttpPort {int(http_port)} -UdpPort {int(udp_port)} -PythonPath \"{py_exe}\""
+    )
+    try:
+        subprocess.Popen(  # noqa: S603
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"Start-Process powershell.exe -Verb RunAs -ArgumentList '{arg_str}'",
+            ],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return (
+            True,
+            "已弹出 Windows 管理员授权提示，请点击「是」放行 TCP 8765 / UDP 8769，"
+            "随后点「重新检测」。",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return False, f"启动防火墙放行脚本失败：{exc}"
 
 
 APK_RELAY = ApkRelay()

@@ -428,79 +428,141 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    private void downloadAndInstallApk(final String rawUrl) {
-        new Thread(() -> {
-            pushApkProgress(1, "正在连接安装包下载地址…");
-            HttpURLConnection conn = null;
-            File tmp = new File(getCacheDir(), "elara_update.apk.part");
-            File dest = new File(getCacheDir(), "elara_update.apk");
-            try {
-                String current = rawUrl;
-                for (int hop = 0; hop < 6; hop++) {
-                    conn = (HttpURLConnection) new URL(current).openConnection();
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(45000);
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setRequestProperty("User-Agent", "ELARA-Omni-Android/0.15");
-                    int code = conn.getResponseCode();
-                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (loc == null || loc.isEmpty()) {
-                            throw new RuntimeException("重定向地址为空");
-                        }
-                        current = new URL(new URL(current), loc).toString();
-                        continue;
-                    }
-                    if (code < 200 || code >= 300) {
-                        throw new RuntimeException("HTTP " + code);
-                    }
-                    break;
-                }
-                if (conn == null) {
-                    throw new RuntimeException("无法建立下载连接");
-                }
-                long total = conn.getContentLengthLong();
-                long done = 0L;
-                long lastEmit = 0L;
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(tmp)) {
-                    byte[] buf = new byte[32768];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                        done += n;
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmit > 140L) {
-                            lastEmit = now;
-                            int pct = total > 0
-                                    ? Math.min(99, (int) ((done * 100L) / total))
-                                    : 50;
-                            String mb = String.format(Locale.US, "%.1f MB", done / 1048576.0);
-                            pushApkProgress(pct, "正在下载安装包 " + pct + "% (" + mb + ")…");
-                        }
-                    }
-                }
-                if (done < 50000L) {
-                    throw new RuntimeException("安装包不完整，请重试");
-                }
-                if (dest.exists()) {
-                    dest.delete();
-                }
-                if (!tmp.renameTo(dest)) {
-                    throw new RuntimeException("保存安装包失败");
-                }
-                pushApkProgress(100, "下载完成，正在调起安装…");
-                launchApkInstaller(dest);
-            } catch (Exception e) {
-                tmp.delete();
-                pushApkProgress(-1, "下载失败：" + e.getMessage() + "，正在改用系统浏览器打开…");
-                openExternalUrl(rawUrl);
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
+    private List<String> buildApkDownloadCandidates(String rawUrl) {
+        List<String> list = new ArrayList<>();
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            return list;
+        }
+        String u = rawUrl.trim();
+        // Unwrap stale mirror wrappers if present to extract canonical GitHub URL
+        String ghUrl = "";
+        int ghIdx = u.indexOf("https://github.com/");
+        if (ghIdx >= 0) {
+            ghUrl = u.substring(ghIdx);
+        }
+        boolean isLan = u.startsWith("http://192.168.")
+                || u.startsWith("http://10.")
+                || u.startsWith("http://172.");
+        if (isLan) {
+            list.add(u);
+        }
+        if (!ghUrl.isEmpty()) {
+            // Prioritize fast verified domestic mirrors first, then direct GitHub
+            String[] mirrors = new String[]{
+                "https://gh-proxy.com/",
+                "https://hk.gh-proxy.com/",
+                "https://v6.gh-proxy.com/",
+            };
+            for (String m : mirrors) {
+                String cand = m + ghUrl;
+                if (!list.contains(cand)) {
+                    list.add(cand);
                 }
             }
+            if (!list.contains(ghUrl)) {
+                list.add(ghUrl);
+            }
+        } else if (!list.contains(u)) {
+            list.add(u);
+        }
+        return list;
+    }
+
+    private void downloadAndInstallApk(final String rawUrl) {
+        new Thread(() -> {
+            List<String> candidates = buildApkDownloadCandidates(rawUrl);
+            if (candidates.isEmpty()) {
+                pushApkProgress(-1, "安装包地址为空");
+                return;
+            }
+            File tmp = new File(getCacheDir(), "elara_update.apk.part");
+            File dest = new File(getCacheDir(), "elara_update.apk");
+            String lastErr = "网络连接超时";
+            for (int cIdx = 0; cIdx < candidates.size(); cIdx++) {
+                String candUrl = candidates.get(cIdx);
+                pushApkProgress(
+                        2,
+                        cIdx == 0
+                                ? "正在连接高速通道下载安装包…"
+                                : ("正在切换备用加速源 (" + (cIdx + 1) + "/" + candidates.size() + ")…")
+                );
+                HttpURLConnection conn = null;
+                try {
+                    String current = candUrl;
+                    for (int hop = 0; hop < 6; hop++) {
+                        conn = (HttpURLConnection) new URL(current).openConnection();
+                        conn.setConnectTimeout(10000);
+                        conn.setReadTimeout(35000);
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setRequestProperty("User-Agent", "ELARA-Omni-Android/0.26");
+                        int code = conn.getResponseCode();
+                        if (code == 301 || code == 302 || code == 303
+                                || code == 307 || code == 308) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            if (loc == null || loc.isEmpty()) {
+                                throw new RuntimeException("重定向地址为空");
+                            }
+                            current = new URL(new URL(current), loc).toString();
+                            continue;
+                        }
+                        if (code < 200 || code >= 300) {
+                            throw new RuntimeException("HTTP " + code);
+                        }
+                        break;
+                    }
+                    if (conn == null) {
+                        throw new RuntimeException("无法建立下载连接");
+                    }
+                    long total = conn.getContentLengthLong();
+                    long done = 0L;
+                    long lastEmit = 0L;
+                    boolean validPk = false;
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            if (done == 0L && n >= 2) {
+                                validPk = (buf[0] == 0x50 && buf[1] == 0x4B);
+                            }
+                            out.write(buf, 0, n);
+                            done += n;
+                            long now = System.currentTimeMillis();
+                            if (now - lastEmit > 140L) {
+                                lastEmit = now;
+                                int pct = total > 0
+                                        ? Math.min(99, (int) ((done * 100L) / total))
+                                        : 50;
+                                String mb = String.format(Locale.US, "%.1f MB", done / 1048576.0);
+                                pushApkProgress(pct, "正在下载安装包 " + pct + "% (" + mb + ")…");
+                            }
+                        }
+                    }
+                    if (!validPk || done < 50000L) {
+                        tmp.delete();
+                        throw new RuntimeException("镜像返回内容非 APK 安装包");
+                    }
+                    if (dest.exists()) {
+                        dest.delete();
+                    }
+                    if (!tmp.renameTo(dest)) {
+                        throw new RuntimeException("保存安装包失败");
+                    }
+                    pushApkProgress(100, "下载完成，正在调起安装…");
+                    launchApkInstaller(dest);
+                    return;
+                } catch (Exception e) {
+                    tmp.delete();
+                    lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+            pushApkProgress(-1, "全部下载通道均失败：" + lastErr + "，正在尝试浏览器打开…");
+            openExternalUrl(candidates.get(0));
         }).start();
     }
 
@@ -1513,6 +1575,82 @@ public class MainActivity extends BridgeActivity {
             } finally {
                 if (sock != null) {
                     sock.close();
+                }
+            }
+            // Fallback for Android hotspot (ap0/wlan1) where UDP 255.255.255.255 may be dropped:
+            // read active ARP peers and probe :8765/api/health concurrently (<500ms)!
+            if (found.length() == 0) {
+                Set<String> peerIps = new HashSet<>();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(
+                                new FileInputStream("/proc/net/arp"), StandardCharsets.UTF_8
+                        )
+                )) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        String[] cols = line.trim().split("\\s+");
+                        if (cols.length >= 4 && cols[0].contains(".")
+                                && !"00:00:00:00:00:00".equals(cols[3])
+                                && !"IP".equals(cols[0])) {
+                            peerIps.add(cols[0]);
+                            if (peerIps.size() >= 18) {
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                List<Thread> probes = new ArrayList<>();
+                for (final String ip : peerIps) {
+                    Thread t = new Thread(() -> {
+                        HttpURLConnection c = null;
+                        try {
+                            String urlStr = "http://" + ip + ":8765/api/health";
+                            c = (HttpURLConnection) new URL(urlStr).openConnection();
+                            c.setConnectTimeout(450);
+                            c.setReadTimeout(450);
+                            if (c.getResponseCode() == 200) {
+                                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                try (InputStream in = c.getInputStream()) {
+                                    byte[] b = new byte[1024];
+                                    int n;
+                                    while ((n = in.read(b)) > 0) {
+                                        bos.write(b, 0, n);
+                                    }
+                                }
+                                JSONObject h = new JSONObject(
+                                        new String(bos.toByteArray(), StandardCharsets.UTF_8)
+                                );
+                                if (h.optBoolean("ok", false)) {
+                                    String lanUrl = "http://" + ip + ":8765";
+                                    synchronized (seen) {
+                                        if (seen.add(lanUrl)) {
+                                            JSONObject item = new JSONObject();
+                                            item.put("app", "elara-omni");
+                                            item.put("host", "电脑主机 (" + ip + ")");
+                                            item.put("lan_url", lanUrl);
+                                            item.put("port", 8765);
+                                            item.put("version", h.optString("version", ""));
+                                            found.put(item);
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            if (c != null) {
+                                c.disconnect();
+                            }
+                        }
+                    });
+                    t.start();
+                    probes.add(t);
+                }
+                for (Thread t : probes) {
+                    try {
+                        t.join(550L);
+                    } catch (InterruptedException ignored) {
+                    }
                 }
             }
             return found.toString();

@@ -778,6 +778,147 @@ body[data-theme="midnight"] .av-fullbody-stage {
 .av-dz-title { font-size: 12.5px; font-weight: 700; color: var(--ink); }
 .av-dz-title small { font-weight: 600; color: var(--ink-faint); margin-left: 3px; }
 .av-dz-sub { font-size: 11px; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.av-autoforge-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-on-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.av-autoforge-opt input { accent-color: var(--accent); margin: 0; }
+
+/* Single-Image Live2D Auto-Split & FK Bone Rigging Studio */
+.rig-studio-card {
+  border-radius: 22px;
+  background: var(--glass-card);
+  border: 0.5px solid var(--rule-hair);
+  box-shadow: var(--shadow-chrome);
+  padding: 18px 20px;
+  margin-bottom: 18px;
+}
+.rig-studio-card.hidden { display: none; }
+.rig-studio-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 0.5px solid var(--rule-inset);
+}
+.rig-studio-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rig-studio-sub { font-size: 12px; color: var(--ink-faint); margin-top: 3px; }
+.rig-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--input-fill);
+  border: 0.5px solid var(--rule-inset);
+  margin-bottom: 14px;
+}
+.rig-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 0.5px solid var(--rule-inset);
+}
+.rig-chk input { accent-color: var(--accent); margin: 0; }
+.rig-sel { width: auto; height: 32px; padding: 0 10px; font-size: 12px; border-radius: 10px; }
+.rig-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 16px;
+}
+.rig-col {
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: var(--input-fill);
+  border: 0.5px solid var(--rule-inset);
+}
+.rig-sec-k {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-bottom: 8px;
+}
+.rig-exp-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.rig-exp-row .av-chip-btn.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.rig-sliders { display: flex; flex-direction: column; gap: 8px; }
+.rig-slider-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.rig-slider-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+.rig-slider-row b { text-align: right; font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--ink-muted); }
+.rig-layers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.rig-layer-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 0.5px solid var(--rule-inset);
+  background: var(--surface);
+  color: var(--ink-faint);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms, background 140ms, color 140ms;
+}
+.rig-layer-chip.on {
+  border-color: rgba(79, 70, 229, 0.34);
+  background: var(--glass-card);
+  color: var(--ink);
+}
+.rig-ly-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rule);
+  margin-bottom: 2px;
+}
+.rig-layer-chip.on .rig-ly-dot { background: #10B981; }
+.rig-ly-name { font-size: 12.5px; font-weight: 700; }
+.rig-layer-chip small { font-size: 10.5px; color: var(--ink-faint); }
+@media (max-width: 780px) {
+  .rig-studio-grid { grid-template-columns: 1fr; }
+  .rig-layers-grid { grid-template-columns: 1fr; }
+}
 .av-dz-btn {
   height: 26px; padding: 0 9px; border-radius: 7px;
   border: 0.5px solid var(--rule); background: var(--surface);

@@ -30,7 +30,13 @@ window.createCallStage = function ({
   let partialTranscript = "";
 
   function avatarImgUrl(av) {
-    const raw = av?.portrait_url || "/elara-icon.png";
+    const raw = av?.portrait_url || "/vendor/posters/elara.jpg";
+    if (!state.token || !raw.startsWith("/api/")) return raw;
+    return `${raw}${raw.includes("?") ? "&" : "?"}token=${encodeURIComponent(state.token)}`;
+  }
+
+  function avatarIconUrl(av) {
+    const raw = av?.icon_url || av?.portrait_url || "/vendor/posters/elara_head.jpg";
     if (!state.token || !raw.startsWith("/api/")) return raw;
     return `${raw}${raw.includes("?") ? "&" : "?"}token=${encodeURIComponent(state.token)}`;
   }
@@ -69,10 +75,26 @@ window.createCallStage = function ({
     if (!orb) return;
     const useFull = mode === "voice" && fullBodyMode;
     orb.classList.toggle("fullbody", useFull);
+    const hasRig2d = Boolean(av?.has_rig2d && av?.rig2d_url);
     const hasL2d = Boolean(av?.live2d_model_url || av?.has_live2d);
-    const wantL2d = useFull && hasL2d && typeof window.mountElaraLive2DStage === "function" && (av?.driver_mode === "live_2d" || !av?.has_model_3d);
-    const can3d = useFull && !wantL2d && !window.__ELARA_STANDALONE__ && typeof window.mountElara3DStage === "function" && (av?.driver_mode === "vrm_3d" || av?.has_model_3d);
-    if (wantL2d && cv) {
+    const wantRig2d = useFull && hasRig2d && typeof window.mountElaraRig2DStage === "function";
+    const wantL2d = useFull && !wantRig2d && hasL2d && typeof window.mountElaraLive2DStage === "function" && (av?.driver_mode === "live_2d" || !av?.has_model_3d);
+    const can3d = useFull && !wantRig2d && !wantL2d && !window.__ELARA_STANDALONE__ && typeof window.mountElara3DStage === "function" && (av?.driver_mode === "vrm_3d" || av?.has_model_3d);
+    if (wantRig2d && cv) {
+      cv.classList.remove("hidden");
+      img?.classList.add("hidden");
+      disposeCall3d();
+      callStageInst = window.mountElaraRig2DStage(cv, orb, {
+        rigUrl: withTokenUrl(av.rig2d_url),
+        cameraPreset: "portrait",
+        onState: (st) => {
+          if (st === "fallback") {
+            cv.classList.add("hidden");
+            img?.classList.remove("hidden");
+          }
+        },
+      });
+    } else if (wantL2d && cv) {
       cv.classList.remove("hidden");
       img?.classList.add("hidden");
       disposeCall3d();
@@ -111,10 +133,11 @@ window.createCallStage = function ({
   }
 
   function syncActiveAvatar(av) {
-    const cur = av || getActiveAvatar?.() || { name: "艾拉拉", role: "全能个人伴侣", portrait_url: "/elara-icon.png", voice_id: "xiaoyi" };
-    const src = avatarImgUrl(cur);
-    if ($("call-id-thumb")) $("call-id-thumb").src = src;
-    if ($("call-avatar-img")) $("call-avatar-img").src = src;
+    const cur = av || getActiveAvatar?.() || { name: "艾拉拉", role: "全能个人伴侣", icon_url: "/vendor/posters/elara_head.jpg", portrait_url: "/vendor/posters/elara.jpg", voice_id: "xiaoyi" };
+    const ico = avatarIconUrl(cur);
+    const full = avatarImgUrl(cur);
+    if ($("call-id-thumb")) $("call-id-thumb").src = ico;
+    if ($("call-avatar-img")) $("call-avatar-img").src = full;
     if ($("call-id-name")) $("call-id-name").textContent = cur.name || "艾拉拉";
     if (active) applyCallPresentation(cur);
   }
@@ -127,9 +150,17 @@ window.createCallStage = function ({
       orb.classList.toggle("thinking", nextState === "thinking");
     }
     if (callStageInst) {
-      if (nextState === "thinking") callStageInst.setMood("thinking");
-      else if (nextState === "speaking") callStageInst.setMood("happy");
-      else { callStageInst.setMouthOpen?.(0); callStageInst.setMood("idle"); }
+      if (nextState === "thinking") {
+        callStageInst.setMood?.("thinking");
+        callStageInst.setExpression?.("focus");
+      } else if (nextState === "speaking") {
+        callStageInst.setMood?.("happy");
+        callStageInst.setExpression?.("happy");
+      } else {
+        callStageInst.setMouthOpen?.(0);
+        callStageInst.setMood?.("idle");
+        callStageInst.setExpression?.("default");
+      }
     }
     if ($("call-status-text")) {
       $("call-status-text").textContent = label || (

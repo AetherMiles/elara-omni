@@ -252,8 +252,11 @@ async function main() {
       document.querySelector('[data-nav="avatars"]').click();
       await new Promise(r => setTimeout(r, 900));
       const avCards = document.querySelectorAll("#av-grid .av-card").length;
+      const brandSrc = document.querySelector("#btn-brand-home .brand-avatar")?.getAttribute("src") || "";
+      const brandUsesHeadshot = brandSrc.includes("_head") || brandSrc.includes("/icon");
       const hasFullBodyStage = !!document.getElementById("av-stage-wrap");
       const hasLive2dDropzone = !!document.getElementById("av-dz-l2d");
+      const hasForgeBtn = !!document.getElementById("btn-av-forge-rig");
       const live2dState = document.getElementById("av-stage-wrap")?.dataset?.live2dState || "";
       const hasCallStage = !!document.getElementById("call-stage");
       const hasCall3d = !!document.getElementById("call-3d-canvas");
@@ -281,10 +284,11 @@ async function main() {
       await new Promise(r => setTimeout(r, 200));
       const phonePaneVisible = !document.getElementById("sky-phone-pane").classList.contains("hidden");
       document.getElementById("btn-nav-settings").click();
-      await new Promise(r => setTimeout(r, 250));
+      await new Promise(r => setTimeout(r, 350));
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
+      const hasLanDiag = !!document.getElementById("lan-diag-box");
       return {
-        seen, evoCards, avCards, hasFullBodyStage, hasLive2dDropzone, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasLanDiag, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -295,8 +299,11 @@ async function main() {
     assert.deepEqual(navCheck.seen, { chat: true, companion: true, avatars: true, apihub: true, skydive: true, evolve: true, settings: true });
     assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.ok(navCheck.avCards >= 3, `Expected built-in Digital Humans, got ${navCheck.avCards}`);
+    assert.equal(navCheck.brandUsesHeadshot, true, "Sidebar brand icon must use crisp close-up headshot");
     assert.equal(navCheck.hasFullBodyStage, true, "Triple-mode full-body Live2D / 3D avatar stage must exist");
     assert.equal(navCheck.hasLive2dDropzone, true, "Refined studio Live2D .zip upload dropzone must exist");
+    assert.equal(navCheck.hasForgeBtn, true, "Single-image auto Live2D forge button must exist");
+    assert.equal(navCheck.hasLanDiag, true, "LAN firewall doctor strip must exist in Settings");
     assert.equal(navCheck.hasCallStage, true, "Fullscreen Live Voice/Video Call stage must exist");
     assert.equal(navCheck.hasCall3d, true, "Call stage 3D full-body canvas must exist");
     assert.equal(navCheck.hasCortexBtn, true, "ELARA Cortex global memory compress button must exist");

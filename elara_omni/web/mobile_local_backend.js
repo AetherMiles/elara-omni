@@ -12,9 +12,13 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.25.0";
+  const APP_VER = "0.26.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
-  const MIRROR_OTA = `https://ghfast.top/${FALLBACK_OTA}`;
+  const OTA_MIRRORS = [
+    "https://gh-proxy.com/",
+    "https://hk.gh-proxy.com/",
+    "https://v6.gh-proxy.com/",
+  ];
   const DS_PLATFORM = "https://platform.deepseek.com";
   const DS_API = "https://api.deepseek.com";
   const DS_CLIENT_HDRS = { "x-client-platform": "desktop-linux", "x-client-version": "0.3.0" };
@@ -349,7 +353,7 @@
       voice_id: "xiaoyi", voice_label: "晓伊 · 灵动女声", voice_rate: "+0%",
       driver_mode: "live_2d", model_3d_ref: "elara.glb", has_live2d: true,
       live2d_model_url: "/vendor/live2d/hiyori/Hiyori.model3.json", live_endpoint: "",
-      source: "builtin", tags: ["默认", "Live2D", "全身"], portrait_url: "/vendor/posters/elara.jpg",
+      source: "builtin", tags: ["默认", "Live2D", "全身"], portrait_url: "/vendor/posters/elara.jpg", icon_url: "/vendor/posters/elara_head.jpg",
     },
     {
       id: "builtin_muse", name: "小慕 · 成长教练", role: "目标与学习伴侣",
@@ -357,7 +361,7 @@
       voice_id: "xiaoxiao", voice_label: "晓晓 · 温暖女声", voice_rate: "+0%",
       driver_mode: "live_2d", model_3d_ref: "", has_live2d: true,
       live2d_model_url: "/vendor/live2d/hiyori/Hiyori.model3.json", live_endpoint: "",
-      source: "builtin", tags: ["规划", "学习", "温柔"], portrait_url: "/vendor/posters/muse.jpg",
+      source: "builtin", tags: ["规划", "学习", "温柔"], portrait_url: "/vendor/posters/muse.jpg", icon_url: "/vendor/posters/muse_head.jpg",
     },
     {
       id: "builtin_architect", name: "星穹 · 研发架构师", role: "全栈与 AI 工程专家",
@@ -365,7 +369,7 @@
       voice_id: "yunxi", voice_label: "云希 · 清爽男声", voice_rate: "+5%",
       driver_mode: "live_2d", model_3d_ref: "", has_live2d: false,
       live2d_model_url: "", live_endpoint: "",
-      source: "builtin", tags: ["编程", "架构", "高效"], portrait_url: "/vendor/posters/architect.jpg",
+      source: "builtin", tags: ["编程", "架构", "高效"], portrait_url: "/vendor/posters/architect.jpg", icon_url: "/vendor/posters/architect_head.jpg",
     },
   ];
   const VOICE_LABELS_SA = {
@@ -1948,13 +1952,17 @@
     return false;
   }
 
-  // ── CORS-Free Standalone OTA Checker (PC LAN Fast Cache -> GitHub -> Mirror!) ──
+  // ── CORS-Free Standalone OTA Checker (PC LAN Fast Cache -> Domestic Fast Mirrors -> GitHub!) ──
   async function checkStandaloneVersion() {
     const pc = savedPcHost();
     if (pc?.origin) {
       const hdrs = pc.token ? { "X-Elara-Token": pc.token } : {};
-      const r = await universalGetText(`${pc.origin}/api/version/check`, hdrs);
-      if (r.ok && r.body) {
+      const pcPromise = universalGetText(`${pc.origin}/api/version/check`, hdrs);
+      const r = await Promise.race([
+        pcPromise,
+        new Promise((res) => setTimeout(() => res({ ok: false }), 2600)),
+      ]);
+      if (r && r.ok && r.body) {
         try {
           const d = JSON.parse(r.body);
           const latest = d.latest_version || APP_VER;
@@ -1968,19 +1976,28 @@
         } catch {}
       }
     }
-    const candidates = [settings.ota_manifest_url || FALLBACK_OTA, FALLBACK_OTA, MIRROR_OTA];
+    const baseManifest = settings.ota_manifest_url || FALLBACK_OTA;
+    const candidates = [
+      ...OTA_MIRRORS.map((m) => ({ url: `${m}${FALLBACK_OTA}`, mirror: m })),
+      { url: baseManifest, mirror: "" },
+      { url: FALLBACK_OTA, mirror: "" },
+    ];
     const seen = new Set();
-    for (const url of candidates) {
-      if (!url || seen.has(url)) continue;
-      seen.add(url);
-      const r = await universalGetText(url);
-      if (r.ok && r.body) {
+    for (const item of candidates) {
+      if (!item.url || seen.has(item.url)) continue;
+      seen.add(item.url);
+      const r = await Promise.race([
+        universalGetText(item.url),
+        new Promise((res) => setTimeout(() => res({ ok: false }), 6500)),
+      ]);
+      if (r && r.ok && r.body) {
         try {
           const d = JSON.parse(r.body);
+          if (!d.version) continue;
           const latest = d.version || APP_VER;
           let apkUrl = d.apk_url || "";
-          if (url === MIRROR_OTA && apkUrl.startsWith("https://github.com/")) {
-            apkUrl = `https://ghfast.top/${apkUrl}`;
+          if (item.mirror && apkUrl.startsWith("https://github.com/")) {
+            apkUrl = `${item.mirror}${apkUrl}`;
           }
           return {
             current_version: APP_VER, latest_version: latest,
@@ -1994,6 +2011,9 @@
   }
 
   const CURATED_EVO = [
+    { repo: "Misakago/langcore-live2d-studio", category: "单图自制 Live2D", description: "零 SDK WebGL2 2.5D 网格变形、FK 骨骼与发丝摆锤物理工坊", url: "https://github.com/Misakago/langcore-live2d-studio" },
+    { repo: "pengx17/live2d-forge", category: "单图拆层绑骨", description: "单张立绘自动语义拆层与骨骼绑定流水线", url: "https://github.com/pengx17/live2d-forge" },
+    { repo: "zeikar/iki", category: "开源 Live2D", description: "开源 WebGL2 2D 虚拟形象与自动拆件绑骨替代方案", url: "https://github.com/zeikar/iki" },
     { repo: "Open-LLM-VTuber/Open-LLM-VTuber", category: "Live2D 伴侣", description: "开源全离线 Live2D 实时语音交互伴侣，支持打断、动作与口型同步", url: "https://github.com/Open-LLM-VTuber/Open-LLM-VTuber" },
     { repo: "moeru-ai/airi", category: "Live2D / VRM", description: "自托管全能虚拟伴侣生态（Live2D + VRM + 语音交互）", url: "https://github.com/moeru-ai/airi" },
     { repo: "guansss/pixi-live2d-display", category: "Live2D 引擎", description: "工业级 PixiJS Live2D Cubism WebGL 渲染引擎与眼动追踪", url: "https://github.com/guansss/pixi-live2d-display" },

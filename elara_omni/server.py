@@ -29,7 +29,10 @@ from elara_omni.apk_relay import (
     APK_RELAY,
     apply_host_update,
     check_host_update,
+    diagnose_lan_connectivity,
     fetch_remote_manifest,
+    launch_firewall_fixer,
+    list_local_lan_ips,
     render_apk_download_page,
 )
 from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
@@ -337,6 +340,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/call_stage.js",
                 "/stage3d.js",
                 "/stage_live2d.js",
+                "/stage_rig2d.js",
                 "/avatars_ui.js",
                 "/hive.js",
                 "/command.js",
@@ -713,6 +717,57 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     )
                     return
 
+            if path.startswith("/api/avatars/") and path.endswith("/icon"):
+                aid = path.split("/")[3]
+                raw_ico, mime_ico = engine.avatars.read_icon(aid)
+                if not raw_ico:
+                    self._send_json({"error": "头像图标不存在"}, status=404)
+                    return
+                self._send_bytes(
+                    raw_ico,
+                    mime_ico,
+                    extra_headers={
+                        "Cache-Control": "private, max-age=600",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/rig2d/export.zip"):
+                aid = path.split("/")[3]
+                try:
+                    zblob = engine.avatars.export_rig2d(aid)
+                    self._send_bytes(
+                        zblob,
+                        "application/zip",
+                        extra_headers={
+                            "Content-Disposition": (
+                                f'attachment; filename="{aid}-live2d-rig.zip"'
+                            ),
+                            "Cache-Control": "no-store",
+                        },
+                    )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=404)
+                return
+
+            if path.startswith("/api/avatars/") and "/rig2d/" in path:
+                parts_rg = path.split("/", 5)
+                if len(parts_rg) == 6 and parts_rg[4] == "rig2d":
+                    raw_rg, mime_rg = engine.avatars.read_rig2d_asset(parts_rg[3], parts_rg[5])
+                    if not raw_rg:
+                        self._send_json({"error": "自制 Live2D 骨骼资源不存在"}, status=404)
+                        return
+                    self._send_bytes(
+                        raw_rg,
+                        mime_rg,
+                        extra_headers={
+                            "Cache-Control": "no-store",
+                            "X-Content-Type-Options": "nosniff",
+                        },
+                    )
+                    return
+
             if path.startswith("/api/avatars/") and path.endswith("/model3d"):
                 aid = path.split("/")[3]
                 raw_glb = engine.avatars.read_model_3d(aid)
@@ -947,6 +1002,10 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_bytes(qr_svg_bytes(dl_url), "image/svg+xml; charset=utf-8")
                 return
 
+            if path == "/api/network/diagnose":
+                self._send_json(diagnose_lan_connectivity(http_port=port, udp_port=8769))
+                return
+
             if path == "/api/apk/status":
                 lan_url = f"http://{get_lan_ip()}:{port}"
                 self._send_json(
@@ -1169,6 +1228,7 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         portrait_b64=str(body_av.get("portrait_b64") or ""),
                         model_3d_b64=str(body_av.get("model_3d_b64") or ""),
                         live2d_zip_b64=str(body_av.get("live2d_zip_b64") or ""),
+                        auto_forge_rig2d=bool(body_av.get("auto_forge_rig2d", False)),
                         tags=list(body_av.get("tags") or [])
                         if isinstance(body_av.get("tags"), list)
                         else [],
@@ -1183,6 +1243,57 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         }
                     )
                 except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/forge-rig2d"):
+                aid = path.split("/")[3]
+                body_fg = self._read_json(max_bytes=20_000_000)
+                try:
+                    rig = engine.avatars.forge_rig2d(
+                        aid,
+                        framing=str(body_fg.get("framing") or "auto"),
+                        portrait_b64=str(body_fg.get("portrait_b64") or ""),
+                    )
+                    all_av = engine.avatars.list_avatars()
+                    cur_av = next((x for x in all_av if x["id"] == aid), None)
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "rig": rig,
+                            "avatar": cur_av,
+                            "avatars": all_av,
+                            "active_avatar": engine.avatars.get_active(),
+                        }
+                    )
+                except (ValueError, OSError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path.startswith("/api/avatars/") and path.endswith("/rig2d"):
+                aid = path.split("/")[3]
+                body_up = self._read_json()
+                try:
+                    rig = engine.avatars.update_rig2d(
+                        aid,
+                        bones=(
+                            body_up.get("bones")
+                            if isinstance(body_up.get("bones"), list)
+                            else None
+                        ),
+                        layer_visibility=(
+                            body_up.get("layer_visibility")
+                            if isinstance(body_up.get("layer_visibility"), dict)
+                            else None
+                        ),
+                        params=(
+                            body_up.get("params")
+                            if isinstance(body_up.get("params"), dict)
+                            else None
+                        ),
+                    )
+                    self._send_json({"ok": True, "rig": rig})
+                except ValueError as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
 
@@ -2144,6 +2255,17 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json(PHONE_BRIDGE.emergency_stop())
                 return
 
+            if path == "/api/network/fix-firewall":
+                client_ip = str(self.client_address[0] or "")
+                if client_ip not in ("127.0.0.1", "::1"):
+                    self._send_json(
+                        {"ok": False, "error": "仅允许在电脑本机界面触发防火墙放行"}, status=403
+                    )
+                    return
+                ok_fw, msg_fw = launch_firewall_fixer(http_port=port, udp_port=8769)
+                self._send_json({"ok": ok_fw, "message": msg_fw}, status=200 if ok_fw else 500)
+                return
+
             if path == "/api/apk/sync":
                 s = engine.settings.get()
                 res_sync = APK_RELAY.sync_latest(
@@ -2470,12 +2592,19 @@ def _start_lan_discovery_beacon(http_port: int, udp_port: int = 8769) -> None:
                 data, addr = sock.recvfrom(1024)
                 if data.strip() != b"ELARA_OMNI_DISCOVER":
                     continue
-                lan_ip = get_lan_ip()
+                peer_ip = str(addr[0] or "")
+                peer_prefix = ".".join(peer_ip.split(".")[:3]) + "." if "." in peer_ip else ""
+                all_ips = list_local_lan_ips()
+                best_ip = next(
+                    (ip for ip in all_ips if peer_prefix and ip.startswith(peer_prefix)),
+                    get_lan_ip(),
+                )
                 reply = json.dumps(
                     {
                         "app": "elara-omni",
                         "host": socket.gethostname(),
-                        "lan_url": f"http://{lan_ip}:{http_port}",
+                        "lan_url": f"http://{best_ip}:{http_port}",
+                        "all_lan_urls": [f"http://{ip}:{http_port}" for ip in all_ips],
                         "port": http_port,
                         "version": VERSION,
                     },
