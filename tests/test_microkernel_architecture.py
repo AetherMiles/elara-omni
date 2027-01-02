@@ -299,6 +299,16 @@ class TestMicrokernelArchitecture(unittest.TestCase):
         self.assertLessEqual(
             len(app_js.splitlines()), 2050, "app.js must stay modularized (<= 2050 lines)"
         )
+        self.assertIn("window.__elaraBootReady = true", app_js)
+        from elara_omni.store import OmniStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = OmniStore(Path(tmp) / "wal_check.sqlite3")
+            with store._conn() as conn:
+                jmode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+                btimeout = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+                self.assertEqual(jmode, "wal")
+                self.assertGreaterEqual(btimeout, 15000)
         for fname in (
             "chat_stream.js",
             "agents_view.js",

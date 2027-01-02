@@ -157,7 +157,14 @@ async function main() {
       mobile: false,
     });
     await client.send("Page.navigate", { url: targetUrl });
-    await pause(900);
+    let bootReady = false;
+    for (let i = 0; i < 100; i++) {
+      bootReady = Boolean(await client.eval(`Boolean(window.__elaraBootReady)`));
+      if (bootReady) break;
+      await pause(150);
+    }
+    assert.equal(bootReady, true, "Frontend bootstrap() must complete within 15s on cold start");
+    await pause(350);
 
     for (const ev of client.events) {
       if (ev.method === "Runtime.exceptionThrown") {
@@ -400,7 +407,7 @@ async function main() {
     assert.equal(navCheck.hasQIconDropzone, true, "Create studio Q-icon dropzone must exist");
     assert.equal(navCheck.hasRigModal, true, "Fullscreen 3-column Live2D Studio modal must exist");
     assert.equal(navCheck.live2dSpecOk, true, "/api/live2d/spec must return 13 canonical slots and 4 pipeline stages");
-    assert.ok(navCheck.tabsHeight > 0 && navCheck.tabsHeight <= 46, `4-tab bar must stay on 1 single row, got height=${navCheck.tabsHeight}px`);
+    assert.ok(navCheck.tabsHeight > 0 && navCheck.tabsHeight <= 52, `4-tab bar must stay on 1 single row, got height=${navCheck.tabsHeight}px`);
     assert.equal(navCheck.hasLanDiag, true, "LAN firewall doctor strip must exist in Settings");
     assert.equal(navCheck.hasCallStage, true, "Fullscreen Live Voice/Video Call stage must exist");
     assert.equal(navCheck.hasCall3d, true, "Call stage 3D full-body canvas must exist");

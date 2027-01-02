@@ -20,7 +20,10 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
+_CUSTOM_DATA_DIR = os.environ.get("ELARA_OMNI_DATA_DIR", "").strip()
+DATA_DIR = (
+    Path(_CUSTOM_DATA_DIR).expanduser().resolve() if _CUSTOM_DATA_DIR else (PROJECT_ROOT / "data")
+)
 CHANNELS_FILE = DATA_DIR / "model_channels.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 MEMORY_FILE = DATA_DIR / "memory.md"

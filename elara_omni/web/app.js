@@ -717,6 +717,7 @@
       }
     }
     setView(state.view);
+    window.__elaraBootReady = true;
     companionPlanner?.consumeWidgetToggles?.();
     companionPlanner?.syncWidget?.();
     if (state.view === "chat" && !state.activeConvId && state.boot.conversations.length) {
