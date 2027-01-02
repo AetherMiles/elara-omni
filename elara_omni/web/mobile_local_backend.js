@@ -2753,6 +2753,76 @@
       if (tok) nativePostAsync(`${DS_PLATFORM}/auth-api/v0/users/logout`, Object.assign({ "x-dsh-auth-token": tok }, DS_CLIENT_HDRS), "{}").catch(() => {});
       return jsonResp({ ok: true, account: accountSnapshotObj() });
     }
+    if (path === "/api/modules" && method === "GET") {
+      const disabled = new Set(load("disabled_modules", []));
+      return jsonResp({
+        ok: true,
+        modules: [{
+          id: "mobile_pilot",
+          name: "手机快脑驾驶 · Mobile Pilot",
+          description: "仅 Windows 主机可用，可按需在侧栏隐藏",
+          version: "3.0.0",
+          view_id: "pilot",
+          nav_group: "more",
+          nav_label: "手机快脑驾驶",
+          builtin_html: true,
+          source: "builtin",
+          can_toggle: true,
+          active: !disabled.has("mobile_pilot"),
+          web_scripts: [],
+          web_styles: [],
+          route_count: 7,
+        }],
+      });
+    }
+    if (path === "/api/modules/toggle" && method === "POST") {
+      const pid = String(body.id || "").trim();
+      const disabled = new Set(load("disabled_modules", []));
+      if (body.enabled) disabled.delete(pid); else disabled.add(pid);
+      save("disabled_modules", [...disabled]);
+      return jsonResp({
+        ok: true,
+        id: pid,
+        active: !disabled.has(pid),
+        modules: [{
+          id: "mobile_pilot",
+          name: "手机快脑驾驶 · Mobile Pilot",
+          description: "仅 Windows 主机可用，可按需在侧栏隐藏",
+          version: "3.0.0",
+          view_id: "pilot",
+          nav_group: "more",
+          nav_label: "手机快脑驾驶",
+          builtin_html: true,
+          source: "builtin",
+          can_toggle: true,
+          active: !disabled.has("mobile_pilot"),
+          web_scripts: [],
+          web_styles: [],
+          route_count: 7,
+        }],
+      });
+    }
+    if (path === "/api/mobile-pilot/status" || path === "/api/mobile-pilot/progress") {
+      return jsonResp({
+        ok: true,
+        runtime: { ready: false, scrcpy_version: "5.2", detail: "仅 Windows 主机可用，请联动电脑端" },
+        decoders: { available: false, preferred: "", decoders: [] },
+        devices: [],
+        profile: { profile_id: "qq_speed_landscape", buttons: {} },
+        policy: { loaded: false, backend: "", meta: {} },
+        training: {
+          status: "idle",
+          stage_label: "请连接电脑主机查看 RTX 5080 实时训练进度",
+          percent: 0,
+          epoch: 0,
+          epochs: 18,
+          running: false,
+          history: [],
+        },
+        recordings: [],
+        recordings_summary: { count: 0, total_frames: 0, total_labeled_frames: 0 },
+      });
+    }
     if (path === "/api/tts" && method === "POST") {
       if (window.ElaraVoice?.speak && body.text) window.ElaraVoice.speak(String(body.text));
       return new Response(null, { status: 204 });

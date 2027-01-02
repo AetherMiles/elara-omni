@@ -35,17 +35,14 @@ class TestV30Regressions(unittest.TestCase):
         self.assertEqual(m.group(1), VERSION)
 
     def test_server_do_post_has_no_duplicate_bots_get_shadow(self) -> None:
-        src = (ROOT / "elara_omni" / "server.py").read_text(encoding="utf-8")
-        post_idx = src.index("def do_POST(")
-        post_body = src[post_idx:]
-        # Ensure the real POST /api/bots creates a bot rather than returning only list_bots()
-        matches = list(re.finditer(r'if path == "/api/bots":', post_body))
-        self.assertEqual(
-            len(matches),
-            1,
-            f"Expected single /api/bots in do_POST, got {len(matches)}",
-        )
-        snippet = post_body[matches[0].start() : matches[0].start() + 1400]
+        srv_src = (ROOT / "elara_omni" / "server.py").read_text(encoding="utf-8")
+        # `/api/bots` is now owned declaratively by OmniRouter in `routes/bots_routes.py`
+        # (where duplicate routes raise ValueError at startup).
+        self.assertEqual(len(re.findall(r'if path == "/api/bots":', srv_src)), 0)
+        bots_src = (ROOT / "elara_omni" / "routes" / "bots_routes.py").read_text(encoding="utf-8")
+        post_matches = list(re.finditer(r'@router\.post\("/api/bots"', bots_src))
+        self.assertEqual(len(post_matches), 1)
+        snippet = bots_src[post_matches[0].start() : post_matches[0].start() + 1400]
         self.assertIn("engine.bots.create_bot", snippet)
 
     def test_qr_svg_versions_1_to_10_and_iso_quiet_zone(self) -> None:

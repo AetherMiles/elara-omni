@@ -8,6 +8,7 @@ import json
 import mimetypes
 import os
 import queue
+import re
 import socket
 import sys
 import threading
@@ -34,6 +35,7 @@ from elara_omni.apk_relay import (
 )
 from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
 from elara_omni.engine import OmniEngine
+from elara_omni.feature_plugins import FeatureRegistry
 from elara_omni.media_ingest import ingest_chat_attachment
 from elara_omni.pairing import (
     _HANDOFF_TTL_SECONDS,
@@ -49,6 +51,9 @@ from elara_omni.pairing import (
 from elara_omni.phone_bridge import PHONE_BRIDGE
 from elara_omni.providers import fetch_channel_models, test_channel
 from elara_omni.qr_svg import qr_svg_bytes
+from elara_omni.router import OmniRouter
+from elara_omni.routes.bots_routes import register_bots_routes
+from elara_omni.routes.phone_routes import register_phone_routes
 from elara_omni.skydive import synthesize_tts_mp3
 from elara_omni.stt_audio import (
     _decode_audio_to_f32_16k as _decode_audio_to_f32_16k,
@@ -63,9 +68,45 @@ from elara_omni.tools import classify_shell_risk, run_platform_shell
 from elara_omni.transfer_hub import TRANSFER_HUB, merge_brain_payload
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+_LOCAL_ASSET_RE = re.compile(
+    r'((?:src|href)=["\'])(/[A-Za-z0-9_./-]+\.(?:js|css))(?:\?[^"\']*)?(["\'])'
+)
+
+
+def render_versioned_index_html(web_dir: Path = WEB_DIR) -> bytes:
+    """Serve `index.html` with automatic file-mtime cache-busting on local JS/CSS assets."""
+    raw = (web_dir / "index.html").read_text(encoding="utf-8")
+
+    def _stamp(match: re.Match[str]) -> str:
+        prefix, rel_url, suffix = match.group(1), match.group(2), match.group(3)
+        rel = rel_url.lstrip("/")
+        if rel.startswith("vendor/") or ".." in rel:
+            return match.group(0)
+        asset = (web_dir / rel).resolve()
+        if asset.is_file():
+            tag = format(int(asset.stat().st_mtime), "x")
+            return f"{prefix}{rel_url}?v={tag}{suffix}"
+        return match.group(0)
+
+    return _LOCAL_ASSET_RE.sub(_stamp, raw).encode("utf-8")
+
+
+def build_runtime_router(engine: OmniEngine) -> tuple[OmniRouter, FeatureRegistry]:
+    """Assemble the declarative HTTP router and discover all full-stack FeaturePlugins."""
+    router = OmniRouter()
+    features = FeatureRegistry()
+    features.discover()
+    register_bots_routes(router, engine)
+    register_phone_routes(router, engine)
+    features.mount_routes(router, engine)
+    if getattr(engine, "registry", None) is not None:
+        features.mount_tools(engine.registry)
+    return router, features
 
 
 def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]:
+    router, features = build_runtime_router(engine)
+
     class OmniHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -185,6 +226,8 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 "/skydive.js",
                 "/features.js",
                 "/evolve.js",
+                "/module_registry.js",
+                "/mobile_pilot_ui.js",
                 "/mobile_local_backend.js",
                 "/station.css",
                 "/lab.js",
@@ -196,6 +239,13 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 fname = "index.html" if path == "/" else path.lstrip("/")
                 fpath = WEB_DIR / fname
                 if fpath.exists():
+                    if fname == "index.html":
+                        self._send_bytes(
+                            render_versioned_index_html(WEB_DIR),
+                            "text/html; charset=utf-8",
+                            extra_headers={"Cache-Control": "no-store, must-revalidate"},
+                        )
+                        return
                     ctype, _ = mimetypes.guess_type(str(fpath))
                     final_ct = (
                         ctype
@@ -205,6 +255,17 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_bytes(
                         fpath.read_bytes(),
                         final_ct,
+                        extra_headers={"Cache-Control": "no-store, must-revalidate"},
+                    )
+                    return
+
+            if path.startswith("/modules/"):
+                mod_asset = features.serve_static(path)
+                if mod_asset is not None:
+                    raw_mod, mod_ct = mod_asset
+                    self._send_bytes(
+                        raw_mod,
+                        mod_ct,
                         extra_headers={"Cache-Control": "no-store, must-revalidate"},
                     )
                     return
@@ -314,6 +375,9 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                     self._send_json({"error": "交接票据不存在或已过期"}, status=404)
                     return
                 self._send_json(item)
+                return
+
+            if router.dispatch("GET", path, parsed, qs, self, engine, port):
                 return
 
             if not self._check_auth(parsed):
@@ -560,10 +624,6 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                         "Cache-Control": "no-store",
                     },
                 )
-                return
-
-            if path == "/api/bots":
-                self._send_json({"bots": engine.bots.list_bots()})
                 return
 
             if path == "/api/avatars":
@@ -1001,22 +1061,6 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
-            if path == "/api/phone/status":
-                self._send_json(PHONE_BRIDGE.status())
-                return
-
-            if path == "/api/phone/poll":
-                self._send_json({"command": PHONE_BRIDGE.poll_command()})
-                return
-
-            if path == "/api/phone/screen.jpg":
-                raw_jpg = PHONE_BRIDGE.latest_screen_jpeg()
-                if not raw_jpg:
-                    self._send_bytes(b"", "image/jpeg", status=HTTPStatus.NO_CONTENT)
-                    return
-                self._send_bytes(raw_jpg, "image/jpeg")
-                return
-
             if path == "/api/version/check":
                 s = engine.settings.get()
                 latest = VERSION
@@ -1092,6 +1136,11 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 cip = str(self.client_address[0] or "")
                 dev = str(body_r.get("device") or "手机设备")
                 self._send_json(create_pair_request(cip, dev))
+                return
+
+            if router.dispatch(
+                "POST", path, parsed, urllib.parse.parse_qs(parsed.query), self, engine, port
+            ):
                 return
 
             if not self._check_auth(parsed):
@@ -1885,75 +1934,6 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 self._send_json({"ok": inst_ok, "message": inst_msg})
                 return
 
-            if path == "/api/bots":
-                s_cur = engine.settings.get()
-                bot_agent = str(body.get("agent_id") or s_cur.default_agent or "elara").strip()
-                bot_ws = str(body.get("workspace") or s_cur.default_workspace).strip()
-                goal_cat = str(body.get("goal_category") or "work").strip()
-                custom_goal = str(body.get("custom_goal") or "").strip()
-                av_id = str(body.get("avatar_id") or "").strip()
-                ico_url = str(body.get("icon_url") or "").strip()
-                if av_id and not ico_url:
-                    av_match = next(
-                        (a for a in engine.avatars.list_avatars() if a["id"] == av_id), None
-                    )
-                    if av_match:
-                        ico_url = str(av_match.get("icon_url") or "")
-                conv = engine.store.create_conversation(
-                    title=str(body.get("name") or custom_goal[:24] or "专属 Bot"),
-                    agent_id=bot_agent,
-                    workspace=bot_ws,
-                )
-                bot = engine.bots.create_bot(
-                    name=str(body.get("name") or ""),
-                    goal_category=goal_cat,
-                    custom_goal=custom_goal,
-                    role=str(body.get("role") or ""),
-                    persona_prompt=str(body.get("persona_prompt") or ""),
-                    avatar_id=av_id,
-                    icon_url=ico_url,
-                    agent_id=bot_agent,
-                    workspace=bot_ws,
-                    conv_id=str(conv["id"]),
-                )
-                engine.store.update_conversation(str(conv["id"]), title=str(bot["name"]))
-                greeting = (
-                    f"Hi！我是你的专属 **{bot['name']}**（{bot['role']}）。\n\n"
-                    f"已就绪目标方向：**{bot['goal_summary']}**，"
-                    f"当前由 `{bot['agent_id']}` 引擎驱动。"
-                    "现在直接告诉我你的第一项任务吧！"
-                )
-                engine.store.add_message(
-                    str(conv["id"]),
-                    "assistant",
-                    greeting,
-                    meta={"bot_id": bot["id"], "agent_id": bot_agent},
-                )
-                self._send_json(
-                    {
-                        "ok": True,
-                        "bot": bot,
-                        "bots": engine.bots.list_bots(),
-                        "conversation": engine.store.get_conversation(str(conv["id"])),
-                    }
-                )
-                return
-
-            if path.startswith("/api/bots/") and path.count("/") == 3:
-                bid = path.split("/")[3]
-                upd = engine.bots.update_bot(bid, **body)
-                if upd is None:
-                    self._send_json({"ok": False, "error": "未找到该 Bot"}, status=404)
-                    return
-                if upd.get("conv_id") and upd.get("name"):
-                    engine.store.update_conversation(
-                        str(upd["conv_id"]),
-                        title=str(upd["name"]),
-                        agent_id=str(upd.get("agent_id") or "elara"),
-                    )
-                self._send_json({"ok": True, "bot": upd, "bots": engine.bots.list_bots()})
-                return
-
             if path == "/api/agents/verify-auth":
                 aid = str(body.get("agent_id") or "").strip()
                 ok_v, msg_v = engine.hub.verify_agent_auth_live(aid)
@@ -2347,39 +2327,6 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
                 )
                 return
 
-            if path == "/api/phone/heartbeat":
-                self._send_json(PHONE_BRIDGE.heartbeat(body))
-                return
-
-            if path == "/api/phone/result":
-                cid_cmd = str(body.get("id") or "")
-                raw_res = body.get("result")
-                res_obj: dict[str, Any] = raw_res if isinstance(raw_res, dict) else {}
-                ok_done = PHONE_BRIDGE.complete_command(cid_cmd, res_obj)
-                self._send_json({"ok": ok_done})
-                return
-
-            if path == "/api/phone/config":
-                en = body.get("enabled")
-                perms = body.get("permissions")
-                self._send_json(
-                    PHONE_BRIDGE.update_config(
-                        enabled=bool(en) if en is not None else None,
-                        permissions=perms if isinstance(perms, dict) else None,
-                    )
-                )
-                return
-
-            if path == "/api/phone/action":
-                act = str(body.get("action") or "").strip()
-                res_act = PHONE_BRIDGE.execute(act, body)
-                self._send_json(res_act)
-                return
-
-            if path == "/api/phone/stop":
-                self._send_json(PHONE_BRIDGE.emergency_stop())
-                return
-
             if path == "/api/network/adb-reverse":
                 client_ip = str(self.client_address[0] or "")
                 if client_ip not in ("127.0.0.1", "::1"):
@@ -2446,13 +2393,12 @@ def _make_handler(engine: OmniEngine, port: int) -> type[BaseHTTPRequestHandler]
         def do_DELETE(self) -> None:  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+            if router.dispatch(
+                "DELETE", path, parsed, urllib.parse.parse_qs(parsed.query), self, engine, port
+            ):
+                return
             if not self._check_auth(parsed):
                 self._send_json({"error": "Unauthorized"}, status=401)
-                return
-            if path.startswith("/api/bots/"):
-                bid = path.split("/")[3]
-                ok_del = engine.bots.delete_bot(bid)
-                self._send_json({"ok": ok_del, "bots": engine.bots.list_bots()})
                 return
             if path.startswith("/api/conversations/"):
                 cid = path.split("/")[3]

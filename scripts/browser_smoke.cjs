@@ -348,8 +348,25 @@ async function main() {
       seen.settings = !document.getElementById("view-settings").classList.contains("hidden");
       const hasLanDiag = !!document.getElementById("lan-diag-box");
       const hasAdbBtn = !!document.getElementById("btn-lan-adb-reverse");
+      const hasModulesCard = !!document.getElementById("set-modules-list");
+      const modInp = document.querySelector('#set-modules-list input[data-module-toggle="mobile_pilot"]');
+      let moduleToggleRoundtrip = false;
+      if (modInp) {
+        modInp.checked = false;
+        modInp.dispatchEvent(new Event("change", { bubbles: true }));
+        await new Promise(r => setTimeout(r, 320));
+        const hiddenOff = document.querySelector('.sb-nav-btn[data-nav="pilot"]')?.classList.contains("hidden");
+        const modInp2 = document.querySelector('#set-modules-list input[data-module-toggle="mobile_pilot"]');
+        if (modInp2) {
+          modInp2.checked = true;
+          modInp2.dispatchEvent(new Event("change", { bubbles: true }));
+          await new Promise(r => setTimeout(r, 320));
+        }
+        const visibleBack = !document.querySelector('.sb-nav-btn[data-nav="pilot"]')?.classList.contains("hidden");
+        moduleToggleRoundtrip = Boolean(hiddenOff && visibleBack);
+      }
       return {
-        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, hasAdbBtn, noDoubleBotSidebar, hasMoreToggle, hasRealJsQr, botCreateOk, hasEngineModelsWrap, hasBotOnboardCta, botWizardOpts, hasBotStep2Create, hasBotWsBrowse, hasBotNameMsg, hasBotWsMsg, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
+        seen, evoCards, avCards, brandUsesHeadshot, hasFullBodyStage, hasLive2dDropzone, hasForgeBtn, hasGenQIconBtn, hasUploadQIconBtn, hasQIconDropzone, hasRigModal, live2dSpecOk, tabsHeight, hasLanDiag, hasAdbBtn, hasModulesCard, moduleToggleRoundtrip, noDoubleBotSidebar, hasMoreToggle, hasRealJsQr, botCreateOk, hasEngineModelsWrap, hasBotOnboardCta, botWizardOpts, hasBotStep2Create, hasBotWsBrowse, hasBotNameMsg, hasBotWsMsg, live2dState, hasCallStage, hasCall3d, hasVoiceCallBtn, hasVideoCallBtn,
         hasCortexBtn, hasFetchModelsBtn,
         universalAcceptOk: fileAccept.includes(".pdf") && fileAccept.includes("video/*") && fileAccept.includes("audio/*"),
         hasAuthSheet, hasOtaSheet, hasMinimalVoiceDock,
@@ -370,6 +387,8 @@ async function main() {
     assert.equal(navCheck.hasBotNameMsg, true, "Bot wizard Step 2 must include live duplicate-name check container");
     assert.equal(navCheck.hasBotWsMsg, true, "Bot wizard Step 2 must include live workspace validity check container");
     assert.equal(navCheck.hasAdbBtn, true, "Settings LAN Doctor USB adb reverse button must render");
+    assert.equal(navCheck.hasModulesCard, true, "Settings Feature Modules Center must render");
+    assert.equal(navCheck.moduleToggleRoundtrip, true, "Toggling mobile_pilot must hide & restore sidebar nav live");
     assert.ok(navCheck.evoCards >= 10, `Expected curated evolve repos, got ${navCheck.evoCards}`);
     assert.ok(navCheck.avCards >= 3, `Expected built-in Digital Humans, got ${navCheck.avCards}`);
     assert.equal(navCheck.brandUsesHeadshot, true, "Sidebar brand icon must use crisp close-up headshot");
@@ -559,8 +578,14 @@ async function main() {
       document.getElementById("btn-hl-close")?.click();
       await new Promise(r => setTimeout(r, 120));
       const hostSheetClosed = Boolean(document.getElementById("host-link-sheet")?.classList.contains("hidden"));
+      // Check Mobile Pilot view + RTX 5080 training progress panel on 390px
+      document.querySelector('[data-nav="pilot"]')?.click();
+      await new Promise(r => setTimeout(r, 350));
+      const pilotVisible = !document.getElementById("view-pilot")?.classList.contains("hidden");
+      const pilotHasProg = !!document.getElementById("mp-prog-fill");
+      const pilotOverflow = document.documentElement.scrollWidth - window.innerWidth;
       return {
-        overflow: Math.max(homeOverflow, evoOverflow, botsOverflow, chatOverflow, settingsOverflow, hostSheetOverflow),
+        overflow: Math.max(homeOverflow, evoOverflow, botsOverflow, chatOverflow, settingsOverflow, hostSheetOverflow, pilotOverflow),
         homeVisible,
         agentOverlapCount,
         activeCardStacked,
@@ -572,6 +597,8 @@ async function main() {
         hasApkCachePill,
         hostSheetOpen,
         hostSheetClosed,
+        pilotVisible,
+        pilotHasProg,
       };
     })()`);
     console.log("[5/5] Mobile 390px:", JSON.stringify(mobCheck));
@@ -586,12 +613,15 @@ async function main() {
     assert.equal(mobCheck.hasApkCachePill, true, "Settings APK cache pill must exist");
     assert.equal(mobCheck.hostSheetOpen, true, "Host Link Sheet must open on 390px mobile");
     assert.equal(mobCheck.hostSheetClosed, true, "Host Link Sheet must close cleanly");
+    assert.equal(mobCheck.pilotVisible, true, "Mobile Pilot view must open cleanly on 390px");
+    assert.equal(mobCheck.pilotHasProg, true, "Mobile Pilot must render live training progress bar");
     assert.ok(mobCheck.overflow <= 2, `Mobile horizontal overflow: ${mobCheck.overflow}px`);
 
     // Final check for runtime JS exceptions & 4xx/5xx local responses
     for (const ev of client.events) {
       if (ev.method === "Runtime.exceptionThrown") {
-        const txt = JSON.stringify(ev.params?.exceptionDetails?.text || ev.params);
+        const d = ev.params?.exceptionDetails || {};
+        const txt = JSON.stringify(d.exception?.description || d.text || ev.params);
         if (!consoleErrors.includes(txt)) consoleErrors.push(txt);
       }
     }

@@ -78,6 +78,7 @@ window.createCapabilityLab=function({$,api,esc,toast,openDialog,state,openConver
       (p.changes.length?p.changes.map(c=>'<p>'+esc(c.at.replace("T"," "))+' · '+esc(c.reason)+'</p>').join(""):"<p>尚无自动切换记录。</p>");
   }
   function render(){
+    if(!data)return;
     syncSuiteSelect();
     const job=data.job, busy=!!job.running;
     const curSuite=suiteInfo(suite);

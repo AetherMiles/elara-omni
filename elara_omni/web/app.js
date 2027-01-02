@@ -169,13 +169,19 @@
       }
     }
     state.view = name;
-    for (const v of ["home", "chat", "bots", "companion", "avatars", "hive", "skydive", "apihub", "agents", "evolve", "features", "settings"]) {
-      $(`view-${v}`).classList.toggle("hidden", v !== name);
+    const allViews = window.ElaraModules
+      ? window.ElaraModules.allViewIds()
+      : ["home", "chat", "bots", "companion", "avatars", "hive", "skydive", "pilot", "apihub", "agents", "evolve", "features", "settings"];
+    for (const v of allViews) {
+      $(`view-${v}`)?.classList.toggle("hidden", v !== name);
     }
     document.querySelectorAll(".sb-nav-btn[data-nav]").forEach((b) => {
       b.classList.toggle("active", b.dataset.nav === name);
     });
-    if (["chat", "hive", "avatars", "skydive", "agents", "apihub", "evolve"].includes(name)) {
+    if (
+      ["chat", "hive", "avatars", "skydive", "pilot", "agents", "apihub", "evolve"].includes(name)
+      || Boolean($("sb-nav-more")?.querySelector(`[data-nav="${name}"]`))
+    ) {
       $("sb-nav-more")?.classList.remove("collapsed");
       $("btn-sb-more-toggle")?.classList.add("expanded");
     }
@@ -201,6 +207,7 @@
     if (name === "avatars") avatarsHub?.show?.(); else avatarsHub?.pause?.();
     if (name === "hive") hive.show(); else hive.pause();
     if (name === "skydive") syncSkydiveStatus();
+    window.ElaraModules?.onViewChange(name);
     if (name === "apihub") renderApiHubPage();
     if (name === "agents") renderAgentsPage(); else capabilityLab.pause();
     if (name === "evolve") selfEvolve.show(); else selfEvolve.pause();
@@ -1719,6 +1726,12 @@
     openConversation(id) { setView("chat"); selectConversation(id); },
   });
   const selfEvolve=window.createSelfEvolve({$,api,esc,state,toast,openDialog});
+  const mobilePilotUI = window.createMobilePilotUI
+    ? window.createMobilePilotUI({ $, api, esc, toast })
+    : null;
+  if (mobilePilotUI) window.ElaraModules?.register("pilot", mobilePilotUI);
+  if ($("btn-sky-open-pilot")) $("btn-sky-open-pilot").onclick = () => setView("pilot");
+  if ($("btn-feat-open-pilot")) $("btn-feat-open-pilot").onclick = () => setView("pilot");
   const station=window.createStation({$,state,esc,api,setView,hive,selectConversation,isHealthy,toast,resolveDevhubUrl});
   function openHiveSheet() { hive.sheet(); }
 
@@ -2029,6 +2042,9 @@
     }
     refreshApkRelayCard().catch(() => {});
     refreshLanDoctor().catch(() => {});
+    window.ElaraModules?.renderModulesSettingsCard($("set-modules-list"), {
+      api, esc, toast, setView, getCurrentView: () => state.view,
+    }).catch(() => {});
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
     if ($("set-max-steps")) {
@@ -3079,5 +3095,7 @@
   function renderCortexPanel(explicitData = null) { return cortexUI.renderCortexPanel(explicitData); }
 
   if (isWide()) $("btn-inspector-toggle").classList.add("active");
-  bootstrap().catch(() => {});
+  bootstrap()
+    .then(() => window.ElaraModules?.bootDynamicModules({ api, $, esc, toast, setView }))
+    .catch(() => {});
 })();

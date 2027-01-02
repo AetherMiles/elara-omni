@@ -595,6 +595,7 @@ class HostSettings:
         )
     )
     pairing_token: str = field(default_factory=lambda: secrets.token_urlsafe(12))
+    disabled_modules: list[str] = field(default_factory=list)
     ota_manifest_url: str = (
         "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json"
     )
@@ -617,6 +618,13 @@ class SettingsStore:
                             valid["max_tool_steps"] = max(4, min(200, int(valid["max_tool_steps"])))
                         except (TypeError, ValueError):
                             valid["max_tool_steps"] = 24
+                    if "disabled_modules" in valid:
+                        raw_dm = valid["disabled_modules"]
+                        valid["disabled_modules"] = (
+                            sorted({str(x).strip() for x in raw_dm if str(x).strip()})
+                            if isinstance(raw_dm, list)
+                            else []
+                        )
                     settings_obj = HostSettings(**valid)
                     env_devhub = (os.environ.get("ELARA_DEVHUB_URL") or "").strip().rstrip("/")
                     if env_devhub and settings_obj.devhub_url == "http://127.0.0.1:8000":
@@ -647,6 +655,12 @@ class SettingsStore:
                         cur[k] = max(4, min(200, int(v)))
                     except (TypeError, ValueError):
                         cur[k] = 24
+                elif k == "disabled_modules":
+                    cur[k] = (
+                        sorted({str(x).strip() for x in v if str(x).strip()})
+                        if isinstance(v, list)
+                        else []
+                    )
                 else:
                     cur[k] = v
         if patch.get("rotate_token"):

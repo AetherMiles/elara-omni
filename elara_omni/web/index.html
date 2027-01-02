@@ -74,6 +74,9 @@
             <button class="sb-nav-btn" data-nav="skydive">
               <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>Skydive 控屏
             </button>
+            <button class="sb-nav-btn" data-nav="pilot">
+              <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 12h4M8 10v4"/><circle cx="16.5" cy="10.5" r="1"/><circle cx="18.5" cy="12.5" r="1"/></svg>手机快脑驾驶
+            </button>
             <button class="sb-nav-btn" data-nav="agents">
               <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>Agent 中心
             </button>
@@ -965,6 +968,20 @@
 
             <!-- Phone Self-Control Stage (Android Accessibility Bridge!) -->
             <div id="sky-phone-pane" class="hidden">
+              <div class="group-card" style="margin-bottom:10px;">
+                <div class="group-row">
+                  <span class="ico-badge round ico-purple">
+                    <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 12h4M8 10v4"/></svg>
+                  </span>
+                  <div class="row-body">
+                    <div class="row-title">60fps 游戏级手机快脑（USB scrcpy + RTX 5080 训练）</div>
+                    <div class="row-sub">10 指独立多触控 · 手机手搓直录 · 实时训练进度与 &lt;0.4ms 策略推理</div>
+                  </div>
+                  <div class="row-tail">
+                    <button type="button" id="btn-sky-open-pilot" class="act-pill primary" style="height:30px;font-size:12.5px;">打开快脑面板 ↗</button>
+                  </div>
+                </div>
+              </div>
               <div class="group-card">
                 <div class="group-row">
                   <span class="ico-badge round ico-blue">
@@ -1405,6 +1422,77 @@
         </div>
       </section>
 
+      <!-- ══ VIEW 4C: MOBILE PILOT (60fps Android Fast-Brain + RTX 5080 Training) ══ -->
+      <section id="view-pilot" class="view-pane hidden">
+        <div class="scroll-view">
+          <div class="page-wrap">
+            <h1 class="page-title">手机快脑驾驶 · Mobile Pilot</h1>
+            <p class="page-subtitle">USB scrcpy v5.2 硬解 60fps + 10 指独立触控 + 手机真机手搓录制 + RTX 5080 模仿学习训练中心（仅限单人计时赛/离线实验）</p>
+
+            <!-- Connection & Cockpit Hero -->
+            <div class="group-card pad">
+              <div class="mp-hero-bar">
+                <div class="mp-hero-pills">
+                  <span id="mp-rt-tag" class="tag-pill">检查运行时…</span>
+                  <span id="mp-dec-tag" class="tag-pill">检查硬解…</span>
+                  <span id="mp-ng-tag" class="tag-pill">NitroGen…</span>
+                </div>
+                <div class="mp-hero-actions">
+                  <button type="button" id="btn-mp-launch" class="act-pill primary" style="height:32px;font-size:12.5px;">🚀 打开 60fps 驾驶舱</button>
+                  <button type="button" id="btn-mp-snap" class="act-pill soft" style="height:32px;font-size:12.5px;">📸 抓取手机画面</button>
+                  <button type="button" id="btn-mp-refresh" class="act-pill neutral" style="height:32px;font-size:12.5px;">🔄 刷新状态</button>
+                </div>
+              </div>
+              <div id="mp-dev-status" class="mp-hero-pills"></div>
+              <div id="mp-snap-wrap" class="mp-snap-wrap hidden">
+                <img id="mp-snap-img" alt="手机实时画面" />
+              </div>
+            </div>
+
+            <!-- RTX 5080 Live Training Progress Center -->
+            <div class="section-eyebrow">RTX 5080 V3 纯视觉预训练 ACT 训练中心（MobileNetV3 + 运动差分 + 小地图 · 零历史因果混淆）</div>
+            <div id="mp-progress-card" class="group-card pad">
+              <div class="mp-prog-head">
+                <div>
+                  <div class="row-title">实时训练进度 <span id="mp-train-badge" class="tag-pill">待命</span></div>
+                  <div id="mp-train-stage" class="row-sub" style="margin-top:2px;">读取训练状态中…</div>
+                </div>
+                <div class="mp-hero-actions">
+                  <select id="mp-epochs-sel" class="clean-select" style="width:92px;height:32px;">
+                    <option value="18">18 轮</option>
+                    <option value="24" selected>24 轮</option>
+                    <option value="36">36 轮</option>
+                  </select>
+                  <button type="button" id="btn-mp-train" class="act-pill primary" style="height:32px;font-size:12.5px;">⚡ RTX 5080 开始训练</button>
+                  <button type="button" id="btn-mp-train-cancel" class="act-pill danger hidden" style="height:32px;font-size:12.5px;">⏹ 停止</button>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div class="mp-prog-track" style="flex:1;margin:0;"><div id="mp-prog-fill" class="mp-prog-fill"></div></div>
+                <span id="mp-prog-pct" style="font-size:12.5px;font-weight:700;min-width:44px;text-align:right;">0.0%</span>
+              </div>
+              <div id="mp-train-metrics" class="mp-train-metrics"></div>
+              <div id="mp-loss-chart" class="mp-loss-chart hidden"></div>
+              <div id="mp-train-error" class="mp-train-err hidden"></div>
+            </div>
+
+            <!-- Trained Policy Summary & Per-Action F1 -->
+            <div class="section-eyebrow">当前已加载策略模型（RTX 5080 CUDA ~3ms 本地推理）</div>
+            <div class="group-card pad" id="mp-policy-body"></div>
+
+            <!-- Recorded Datasets -->
+            <div class="section-eyebrow">单人练习录制数据集（建议仅勾选同一张单人赛道训练，支持手机手搓直录 + DAgger 3× 纠偏）</div>
+            <div class="group-card" id="mp-recordings-list"></div>
+
+            <!-- 9-Button Calibrated Layout -->
+            <div class="section-eyebrow">已校准 9 键布局（含双氮气 + ECU + 复位）</div>
+            <div class="group-card pad">
+              <div id="mp-profile-grid" class="mp-pad-grid"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ══ VIEW 5: ALL FEATURES ══ -->
       <section id="view-features" class="view-pane hidden">
         <div class="scroll-view">
@@ -1471,6 +1559,11 @@
                   <span class="ico-badge round ico-rose"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span>
                   <div class="tile-title">图像与视频</div>
                   <div class="tile-sub">ComfyUI 8188 联动</div>
+                </button>
+                <button class="tile-card" id="btn-feat-open-pilot">
+                  <span class="ico-badge round ico-purple"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 12h4M8 10v4"/></svg></span>
+                  <div class="tile-title">手机快脑驾驶</div>
+                  <div class="tile-sub">60fps NVDEC 与 RTX 训练</div>
                 </button>
               </div>
 
@@ -1652,6 +1745,11 @@
                 <div class="row-body"><div class="row-title">默认工作区</div></div>
                 <div class="row-tail"><span id="set-ws-lbl" style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">默认工作区</span><span class="chev">›</span></div>
               </div>
+            </div>
+
+            <div class="section-eyebrow">功能模块中心（热插拔开关）</div>
+            <div id="set-modules-card" class="group-card" data-setting-group>
+              <div id="set-modules-list"></div>
             </div>
 
             <div class="section-eyebrow">手机直连与扫码配对</div>
@@ -2498,7 +2596,7 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
   <script src="/jsQR.js?v=1.4.0"></script>
-  <script src="/mobile_local_backend.js?v=40"></script>
+  <script src="/mobile_local_backend.js?v=41"></script>
   <script src="/ui_popovers.js?v=31"></script>
   <script src="/stage3d.js?v=31"></script>
   <script src="/stage_live2d.js?v=31"></script>
@@ -2513,9 +2611,11 @@
   <script src="/skydive.js?v=36"></script>
   <script src="/features.js?v=39"></script>
   <script src="/evolve.js?v=39"></script>
+  <script src="/module_registry.js?v=45"></script>
+  <script src="/mobile_pilot_ui.js?v=44"></script>
   <script src="/auth_models.js?v=40"></script>
   <script src="/host_link.js?v=40"></script>
   <script src="/cortex_ui.js?v=40"></script>
-  <script src="/app.js?v=40"></script>
+  <script src="/app.js?v=42"></script>
 </body>
 </html>
