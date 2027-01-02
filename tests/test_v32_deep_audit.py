@@ -56,8 +56,20 @@ class TestV32DeepAudit(unittest.TestCase):
         self.assertIn(f'APP_VER = "{VERSION}"', mob_js)
 
     def test_v32_ui_controls_present_in_html_and_css(self) -> None:
-        html = (ROOT / "elara_omni" / "web" / "index.html").read_text(encoding="utf-8")
-        css = (ROOT / "elara_omni" / "web" / "styles.css").read_text(encoding="utf-8")
+        web = ROOT / "elara_omni" / "web"
+        html = (web / "index.html").read_text(encoding="utf-8")
+        css = "\n".join(
+            (web / fn).read_text(encoding="utf-8")
+            for fn in (
+                "css_tokens.css",
+                "css_shell.css",
+                "css_chat.css",
+                "css_pages.css",
+                "css_modules_mobile.css",
+                "styles.css",
+            )
+            if (web / fn).exists()
+        )
         for needle in (
             'id="st-live-sub"',
             'id="hv-goal-hint"',

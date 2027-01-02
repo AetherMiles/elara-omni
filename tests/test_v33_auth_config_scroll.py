@@ -49,8 +49,20 @@ class TestV33AuthConfigScroll(unittest.TestCase):
 
     def test_v33_ui_sidebar_scroll_and_unified_active_now_cards(self) -> None:
         self.assertTrue(VERSION.startswith("0."))
-        html = (ROOT / "elara_omni" / "web" / "index.html").read_text(encoding="utf-8")
-        css = (ROOT / "elara_omni" / "web" / "styles.css").read_text(encoding="utf-8")
+        web = ROOT / "elara_omni" / "web"
+        html = (web / "index.html").read_text(encoding="utf-8")
+        css = "\n".join(
+            (web / fn).read_text(encoding="utf-8")
+            for fn in (
+                "css_tokens.css",
+                "css_shell.css",
+                "css_chat.css",
+                "css_pages.css",
+                "css_modules_mobile.css",
+                "styles.css",
+            )
+            if (web / fn).exists()
+        )
         for needle in (
             'id="sb-scroll-body"',
             'id="hub-active-now"',

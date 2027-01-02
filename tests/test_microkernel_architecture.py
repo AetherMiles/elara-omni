@@ -129,20 +129,40 @@ class TestMicrokernelArchitecture(unittest.TestCase):
 
     def test_server_has_no_hardcoded_extracted_routes_and_live_http_roundtrip(self) -> None:
         srv_src = (PROJECT_ROOT / "elara_omni" / "server.py").read_text(encoding="utf-8")
-        self.assertNotIn('"/api/mobile-pilot/', srv_src)
-        self.assertNotIn('"/api/bots"', srv_src)
-        self.assertNotIn('"/api/bots/"', srv_src)
-        self.assertNotIn('"/api/phone/', srv_src)
+        self.assertLessEqual(
+            len(srv_src.splitlines()), 650, "server.py must remain a slim microkernel shell"
+        )
+        self.assertNotIn('if path == "/api/', srv_src)
+        self.assertNotIn('path.startswith("/api/', srv_src)
 
         engine = OmniEngine()
         router, features = build_runtime_router(engine)
-        self.assertIsNotNone(features.get("mobile_pilot"))
+        for pid in ("mobile_pilot", "avatars_live2d", "skydive", "self_evolve"):
+            self.assertIsNotNone(features.get(pid), f"Missing builtin FeaturePlugin {pid}")
+        self.assertGreaterEqual(len(router.routes_summary()), 140)
         self.assertIsNotNone(router.match("GET", "/api/modules"))
         self.assertIsNotNone(router.match("GET", "/api/bots"))
         self.assertIsNotNone(router.match("POST", "/api/bots/bot_1"))
         self.assertIsNotNone(router.match("DELETE", "/api/bots/bot_1"))
         self.assertIsNotNone(router.match("GET", "/api/phone/status"))
         self.assertIsNotNone(router.match("GET", "/api/mobile-pilot/status"))
+        self.assertIsNotNone(router.match("GET", "/api/avatars/av_1/live2d/model/foo.json"))
+        self.assertIsNotNone(router.match("GET", "/api/avatars/av_1/rig2d/export.zip"))
+        self.assertIsNotNone(router.match("POST", "/api/avatars/av_1/auto-decompose"))
+
+        # Verify runtime module disable enforcement returns 503 when disabled
+        router_guard = OmniRouter()
+        router_guard.set_owner_active_checker(lambda owner: owner != "skydive")
+
+        @router_guard.get("/api/skydive/status", owner="skydive")
+        def _sky(ctx: RequestContext) -> None:
+            ctx.send_json({"ok": True})
+
+        h_dis = _DummyHandler(authed=True)
+        p_sky = urllib.parse.urlparse("/api/skydive/status")
+        self.assertTrue(router_guard.dispatch("GET", p_sky.path, p_sky, {}, h_dis, None, 8765))
+        self.assertEqual(h_dis.sent[0][0], 503)
+        self.assertTrue(h_dis.sent[0][1]["disabled"])
 
         # Live ephemeral localhost HTTP round-trip across router + static registry.
         handler_cls = _make_handler(engine, 0)

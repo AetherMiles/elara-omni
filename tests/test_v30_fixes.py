@@ -129,7 +129,19 @@ class TestV30Regressions(unittest.TestCase):
             self.assertEqual(mq2["selected_model"], "hy4std")
 
     def test_css_guardrails_no_switch_check_no_jump_no_clip(self) -> None:
-        css = (ROOT / "elara_omni" / "web" / "styles.css").read_text(encoding="utf-8")
+        web = ROOT / "elara_omni" / "web"
+        css = "\n".join(
+            (web / fn).read_text(encoding="utf-8")
+            for fn in (
+                "css_tokens.css",
+                "css_shell.css",
+                "css_chat.css",
+                "css_pages.css",
+                "css_modules_mobile.css",
+                "styles.css",
+            )
+            if (web / fn).exists()
+        )
         self.assertNotIn('.ios-slider::after', css)
         self.assertNotIn("content-visibility: auto", css)
         vp_match = re.search(r"\.view-pane\s*\{[^}]*\}", css)

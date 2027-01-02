@@ -26,8 +26,20 @@ class TestV34MobileEvolvePolish(unittest.TestCase):
         self.assertIn(f'APP_VER = "{VERSION}"', mob_js)
 
     def test_v34_evolve_mobile_and_host_sheet_controls_present(self) -> None:
-        html = (ROOT / "elara_omni" / "web" / "index.html").read_text(encoding="utf-8")
-        css = (ROOT / "elara_omni" / "web" / "styles.css").read_text(encoding="utf-8")
+        web = ROOT / "elara_omni" / "web"
+        html = (web / "index.html").read_text(encoding="utf-8")
+        css = "\n".join(
+            (web / fn).read_text(encoding="utf-8")
+            for fn in (
+                "css_tokens.css",
+                "css_shell.css",
+                "css_chat.css",
+                "css_pages.css",
+                "css_modules_mobile.css",
+                "styles.css",
+            )
+            if (web / fn).exists()
+        )
         for needle in (
             'id="evo-pipeline-bar"',
             'id="evo-cat-bar"',

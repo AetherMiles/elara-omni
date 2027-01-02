@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
+_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::(path))?\}")
 
 
 @dataclass
@@ -70,13 +70,14 @@ class CompiledRoute:
 def _compile_pattern(pattern: str) -> tuple[str, re.Pattern[str]]:
     if not pattern.startswith("/"):
         raise ValueError(f"Route pattern must start with '/': {pattern!r}")
-    canonical = _PARAM_RE.sub("{}", pattern)
+    canonical = _PARAM_RE.sub(lambda m: "{:path}" if m.group(2) else "{}", pattern)
     parts: list[str] = ["^"]
     pos = 0
     for match in _PARAM_RE.finditer(pattern):
         parts.append(re.escape(pattern[pos : match.start()]))
         name = match.group(1)
-        parts.append(f"(?P<{name}>[^/]+)")
+        kind = match.group(2)
+        parts.append(f"(?P<{name}>.+)" if kind == "path" else f"(?P<{name}>[^/]+)")
         pos = match.end()
     parts.append(re.escape(pattern[pos:]))
     parts.append("$")
@@ -94,6 +95,11 @@ class OmniRouter:
             "DELETE": [],
         }
         self._seen: set[tuple[str, str]] = set()
+        self._owner_active_checker: Callable[[str], bool] | None = None
+
+    def set_owner_active_checker(self, checker: Callable[[str], bool] | None) -> None:
+        """Register an optional runtime guard returning False when an optional module is off."""
+        self._owner_active_checker = checker
 
     def add(
         self,
@@ -175,6 +181,17 @@ class OmniRouter:
         route, params = hit
         if route.auth_required and not handler._check_auth(parsed):
             handler._send_json({"error": "需要主机配对码（X-Elara-Token）"}, status=401)
+            return True
+        if self._owner_active_checker is not None and not self._owner_active_checker(route.owner):
+            handler._send_json(
+                {
+                    "ok": False,
+                    "disabled": True,
+                    "module": route.owner,
+                    "error": f"模块「{route.owner}」已在功能模块中心停用，请先重新开启。",
+                },
+                status=503,
+            )
             return True
         ctx = RequestContext(
             handler=handler,

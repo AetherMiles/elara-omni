@@ -1,0 +1,145 @@
+/* ============================================================================
+   ELARA Omni v0.4.0 — DSH-Go-Grade Mist Glass Design System
+   Desktop 3-Column Workspace + Mobile Native-Feel Frosted App
+   Tokens derived from Mist Glass (light #EBF1FE->#F6F7FC) & Deep-Sea Slate
+   (dark #1D222C->#1B1C23) with 4-tier glass hierarchy and zero scroll traps.
+   ============================================================================ */
+
+:root {
+  /* Light: Mist Glass (晨雾蓝纸面) */
+  --mist-top: #EBF1FE;
+  --mist-bottom: #F6F7FC;
+  --mist-solid: #F0F4FD;
+  --glow-primary: rgba(122, 166, 255, 0.34);
+  --glow-secondary: rgba(182, 162, 238, 0.28);
+
+  --ink: #141925;
+  --ink-muted: #394256;
+  --ink-faint: #556078;
+  --ink-ghost: #7B859B;
+  --rule: #DCE1EA;
+  --rule-hair: rgba(15, 23, 42, 0.075);
+  --rule-inset: rgba(15, 23, 42, 0.055);
+
+  --accent: #485FC7;
+  --accent-strong: #394FB4;
+  --accent-soft: #E6ECFE;
+  --accent-on-soft: #2E4296;
+  --user-bubble: #DCE6FE;
+  --user-bubble-ink: #181C26;
+  --dusk: #6B578F;
+  --dusk-soft: #ECE5FB;
+  --ok: #2D7D54;
+  --ok-soft: #E3F4EB;
+  --warn: #A86A1E;
+  --warn-soft: #FBF1DF;
+  --danger: #A54743;
+  --danger-soft: #FFE2E0;
+
+  /* Luminous Surfaces & Multi-Layer Apple/Linear Shadows */
+  --glass-chrome: rgba(255, 255, 255, 0.92);
+  --glass-sheet: rgba(252, 253, 255, 0.98);
+  --glass-sidebar: rgba(247, 249, 254, 0.96);
+  --glass-card: rgba(255, 255, 255, 0.94);
+  --glass-pill: rgba(255, 255, 255, 0.84);
+  --glass-rim: rgba(255, 255, 255, 0.96);
+  --input-fill: rgba(235, 240, 250, 0.80);
+  --scrim: rgba(15, 23, 42, 0.28);
+
+  --shadow-chrome: 0 8px 26px rgba(24, 39, 75, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-card: 0 4px 16px rgba(24, 39, 75, 0.045), 0 1px 2px rgba(15, 23, 42, 0.035);
+  --shadow-popover: 0 18px 44px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06);
+  --shadow-sheet: 0 -10px 36px rgba(15, 23, 42, 0.14);
+
+  --r-card: 22px;
+  --r-md: 15px;
+  --r-sm: 11px;
+  --r-pill: 999px;
+
+  --ease-glide: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+  --safe-t: max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px));
+  --safe-b: max(env(safe-area-inset-bottom, 0px), var(--native-inset-bottom, 0px));
+  --scroll-thumb: rgba(11, 21, 45, 0.16);
+  --scroll-thumb-hover: rgba(11, 21, 45, 0.28);
+}
+
+body[data-theme="midnight"] {
+  /* Dark: Deep-Sea Slate (深海石板，不刺眼纯黑) */
+  --mist-top: #1D222C;
+  --mist-bottom: #1B1C23;
+  --mist-solid: #1C1F28;
+  --glow-primary: rgba(88, 126, 232, 0.18);
+  --glow-secondary: rgba(132, 108, 198, 0.16);
+
+  --ink: #ECEFF6;
+  --ink-muted: #C2C8D4;
+  --ink-faint: #A6B0C4;
+  --ink-ghost: #7A8396;
+  --rule: #343841;
+  --rule-hair: rgba(255, 255, 255, 0.09);
+  --rule-inset: rgba(255, 255, 255, 0.07);
+
+  --accent: #86A4FF;
+  --accent-strong: #6E91FA;
+  --accent-soft: rgba(134, 164, 255, 0.16);
+  --accent-on-soft: #B8CCFF;
+  --user-bubble: #2D3852;
+  --user-bubble-ink: #EBF0FC;
+  --dusk: #BEAEDE;
+  --dusk-soft: rgba(190, 174, 222, 0.16);
+  --ok: #5CC48B;
+  --ok-soft: rgba(92, 196, 139, 0.15);
+  --warn: #E2A857;
+  --warn-soft: rgba(226, 168, 87, 0.15);
+  --danger: #E69089;
+  --danger-soft: rgba(230, 144, 137, 0.16);
+
+  --glass-chrome: rgba(36, 41, 52, 0.92);
+  --glass-sheet: rgba(30, 34, 44, 0.96);
+  --glass-sidebar: rgba(26, 30, 39, 0.95);
+  --glass-card: rgba(38, 43, 54, 0.90);
+  --glass-pill: rgba(45, 51, 64, 0.86);
+  --glass-rim: rgba(255, 255, 255, 0.10);
+  --input-fill: rgba(46, 52, 66, 0.86);
+  --scrim: rgba(3, 6, 13, 0.56);
+
+  --shadow-chrome: 0 10px 28px rgba(3, 6, 13, 0.42), 0 1px 3px rgba(3, 6, 13, 0.25);
+  --shadow-card: 0 2px 14px rgba(3, 6, 13, 0.28);
+  --shadow-sheet: 0 -12px 40px rgba(3, 6, 13, 0.55);
+  --scroll-thumb: rgba(230, 233, 240, 0.16);
+  --scroll-thumb-hover: rgba(230, 233, 240, 0.30);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "HarmonyOS Sans SC", "PingFang SC",
+    "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  background:
+    radial-gradient(64% 48% at 92% 4%, var(--glow-primary) 0%, transparent 72%),
+    radial-gradient(58% 46% at 6% 96%, var(--glow-secondary) 0%, transparent 72%),
+    linear-gradient(180deg, var(--mist-top) 0%, var(--mist-bottom) 100%);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Custom Sleek Thin Scrollbars */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+
+.hidden { display: none !important; }
+
