@@ -12,7 +12,7 @@
   window.__ELARA_STANDALONE__ = IS_STANDALONE;
   if (!IS_STANDALONE) return;
 
-  const APP_VER = "0.35.0";
+  const APP_VER = "0.36.0";
   const FALLBACK_OTA = "https://github.com/AetherMiles/elara-omni/releases/latest/download/latest.json";
   const OTA_MIRRORS = [
     "https://gh-proxy.com/",
@@ -2800,6 +2800,16 @@
           web_styles: [],
           route_count: 7,
         }],
+      });
+    }
+    if (path === "/api/backup/status" || path === "/api/backup/create" || path === "/api/backup/prune") {
+      return jsonResp({
+        ok: true,
+        standalone: true,
+        snapshot_count: 0,
+        total_bytes: 0,
+        snapshots: [],
+        note: "手机独立模式数据保存在本机存储；连接电脑主机即可一键创建/校验完整离线快照。",
       });
     }
     if (path === "/api/mobile-pilot/status" || path === "/api/mobile-pilot/progress") {

@@ -1757,6 +1757,22 @@
               <div id="set-modules-list"></div>
             </div>
 
+            <div class="section-eyebrow">数据安全与离线备份</div>
+            <div id="set-backup-card" class="group-card" data-setting-group>
+              <div class="group-row mobile-stack-row" data-kw="备份 快照 恢复 数据安全 backup">
+                <span class="ico-badge round ico-green"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></span>
+                <div class="row-body">
+                  <div class="row-title">离线快照备份 <span id="backup-status-pill" class="tag-pill">检查中</span></div>
+                  <div id="backup-summary-sub" class="row-sub">SQLite 完整性校验 + 数字人/Bot/记忆快照（默认不含登录凭据与大缓存）</div>
+                </div>
+                <div class="row-tail">
+                  <button type="button" id="btn-backup-now" class="act-pill primary">立即备份</button>
+                  <button type="button" id="btn-backup-prune" class="act-pill neutral">保留最新 5 份</button>
+                </div>
+              </div>
+              <div id="backup-snapshots-list"></div>
+            </div>
+
             <div class="section-eyebrow">手机直连与扫码配对</div>
             <div class="group-card pad">
               <div id="lan-diag-box" class="lan-diag-box hidden" style="margin-bottom:12px;">

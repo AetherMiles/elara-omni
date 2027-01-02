@@ -565,11 +565,12 @@ async function main() {
       const chatTitleW = Math.round(document.getElementById("st-title")?.getBoundingClientRect()?.width || 0);
       const chatRouteHidden = getComputedStyle(document.getElementById("st-route")).display === "none";
       const hasChatAuthWarnBar = !!document.getElementById("chat-auth-warn-bar");
-      // Check Settings page on 390px (APK relay card + mobile-stack-row)
+      // Check Settings page on 390px (APK relay card + backup card + mobile-stack-row)
       document.getElementById("btn-nav-settings")?.click();
       await new Promise(r => setTimeout(r, 280));
       const settingsOverflow = document.documentElement.scrollWidth - window.innerWidth;
       const hasApkCachePill = !!document.getElementById("apk-cache-pill");
+      const hasBackupCard = !!document.getElementById("set-backup-card") && !!document.getElementById("btn-backup-now");
       // Check DSH-Go minimalist Host Link Sheet on 390px
       document.getElementById("btn-nav-host")?.click();
       await new Promise(r => setTimeout(r, 200));
@@ -595,6 +596,7 @@ async function main() {
         chatRouteHidden,
         hasChatAuthWarnBar,
         hasApkCachePill,
+        hasBackupCard,
         hostSheetOpen,
         hostSheetClosed,
         pilotVisible,
@@ -611,6 +613,7 @@ async function main() {
     assert.equal(mobCheck.chatRouteHidden, true, "Duplicate #st-route must hide on 390px mobile chat topbar");
     assert.equal(mobCheck.hasChatAuthWarnBar, true, "Proactive chat auth expiry banner must exist");
     assert.equal(mobCheck.hasApkCachePill, true, "Settings APK cache pill must exist");
+    assert.equal(mobCheck.hasBackupCard, true, "Settings offline backup card must exist");
     assert.equal(mobCheck.hostSheetOpen, true, "Host Link Sheet must open on 390px mobile");
     assert.equal(mobCheck.hostSheetClosed, true, "Host Link Sheet must close cleanly");
     assert.equal(mobCheck.pilotVisible, true, "Mobile Pilot view must open cleanly on 390px");

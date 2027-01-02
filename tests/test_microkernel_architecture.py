@@ -286,6 +286,31 @@ class TestMicrokernelArchitecture(unittest.TestCase):
             html = (PROJECT_ROOT / "elara_omni" / "web" / "index.html").read_text(encoding="utf-8")
             self.assertIn('id="set-modules-list"', html)
 
+    def test_v36_version_parity_and_wave2_4_guard(self) -> None:
+        from elara_omni import VERSION
+
+        self.assertEqual(VERSION, "0.36.0")
+        pkg = json.loads((PROJECT_ROOT / "mobile_app" / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(pkg["version"], VERSION)
+        web = PROJECT_ROOT / "elara_omni" / "web"
+        mob_js = (web / "mobile_local_backend.js").read_text(encoding="utf-8")
+        self.assertIn(f'APP_VER = "{VERSION}"', mob_js)
+        app_js = (web / "app.js").read_text(encoding="utf-8")
+        self.assertLessEqual(
+            len(app_js.splitlines()), 2050, "app.js must stay modularized (<= 2050 lines)"
+        )
+        for fname in (
+            "chat_stream.js",
+            "agents_view.js",
+            "settings_view.js",
+            "css_tokens.css",
+            "css_shell.css",
+            "css_chat.css",
+            "css_pages.css",
+            "css_modules_mobile.css",
+        ):
+            self.assertTrue((web / fname).is_file(), f"Missing modularized asset {fname}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,7 +42,7 @@ jobs:
         run: node --test tests/test_frontend_logic.mjs
 
       - name: Lint Python
-        run: ruff check elara_omni plugins tests mobile_app/scripts/patch_android.py
+        run: ruff check elara_omni plugins scripts/backup_omni.py tests mobile_app/scripts/patch_android.py
 
       - name: Run Python unit tests
         run: python -m unittest discover -s tests -v

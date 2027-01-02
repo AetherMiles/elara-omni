@@ -48,6 +48,54 @@ window.createSettingsViewUI = function createSettingsViewUI({
     }
   }
 
+  function formatBytes(n) {
+    const v = Number(n || 0);
+    if (v < 1024) return `${v} B`;
+    if (v < 1048576) return `${(v / 1024).toFixed(1)} KB`;
+    return `${(v / 1048576).toFixed(2)} MB`;
+  }
+
+  async function refreshBackupCard() {
+    const pill = $("backup-status-pill");
+    const sub = $("backup-summary-sub");
+    const listEl = $("backup-snapshots-list");
+    if (!pill || !listEl) return;
+    try {
+      const r = await api("/api/backup/status");
+      if (r.standalone) {
+        pill.textContent = "主机专属";
+        pill.className = "tag-pill";
+        if (sub) sub.textContent = r.note || "请连接电脑主机执行离线快照备份与校验。";
+        listEl.innerHTML = "";
+        return;
+      }
+      const snaps = Array.isArray(r.snapshots) ? r.snapshots : [];
+      if (!snaps.length) {
+        pill.textContent = "尚未备份";
+        pill.className = "tag-pill warn";
+        if (sub) sub.textContent = "建议点击「立即备份」生成经 SHA-256 与 SQLite 校验的离线快照。";
+        listEl.innerHTML = "";
+        return;
+      }
+      pill.textContent = `${snaps.length} 份已校验`;
+      pill.className = "tag-pill ok";
+      const latest = snaps[0];
+      const ts = String(latest.created_at || "").slice(0, 19).replace("T", " ");
+      if (sub) {
+        sub.textContent = `最新快照：${latest.name}（${ts} UTC · ${latest.file_count} 文件 · ${formatBytes(latest.total_bytes)}）`;
+      }
+      listEl.innerHTML = snaps.slice(0, 5).map((s) => {
+        const sTs = String(s.created_at || "").slice(0, 19).replace("T", " ");
+        return `<div class="group-row no-ico">
+          <div class="row-body">
+            <div class="row-title">${esc(s.name)} <span class="tag-pill">v${esc(s.version || "")}</span></div>
+            <div class="row-sub">${esc(sTs)} UTC · ${Number(s.file_count || 0)} 文件 · ${formatBytes(s.total_bytes)}</div>
+          </div>
+        </div>`;
+      }).join("");
+    } catch {}
+  }
+
   async function saveSetting(patch) {
     const r = await api("/api/settings", { method: "POST", body: JSON.stringify(patch) });
     state.boot.settings = r.settings;
@@ -79,6 +127,7 @@ window.createSettingsViewUI = function createSettingsViewUI({
     window.ElaraModules?.renderModulesSettingsCard($("set-modules-list"), {
       api, esc, toast, setView, getCurrentView: () => state.view,
     }).catch(() => {});
+    refreshBackupCard().catch(() => {});
     $("set-cur-agent-lbl").textContent = s.default_agent || "elara";
     $("set-perm").value = s.permission_mode;
     if ($("set-max-steps")) {
@@ -162,6 +211,53 @@ window.createSettingsViewUI = function createSettingsViewUI({
       }
     };
   }
+  if ($("btn-backup-now")) {
+    $("btn-backup-now").onclick = async () => {
+      const btn = $("btn-backup-now");
+      btn.disabled = true; btn.textContent = "备份校验中…";
+      try {
+        const r = await api("/api/backup/create", { method: "POST", body: "{}" });
+        if (r.standalone) {
+          toast(r.note || "请在电脑主机端执行完整快照备份", "info");
+        } else if (r.ok) {
+          toast(`备份已校验：${r.name}（${r.file_count} 文件）`, "ok");
+          await refreshBackupCard();
+        } else {
+          toast(r.error || "备份失败", "err");
+        }
+      } catch {
+        toast("备份请求失败", "err");
+      } finally {
+        btn.disabled = false; btn.textContent = "立即备份";
+      }
+    };
+  }
+  if ($("btn-backup-prune")) {
+    $("btn-backup-prune").onclick = async () => {
+      if (!window.confirm("仅保留最新 5 份已校验快照并清理更早的快照？")) return;
+      const btn = $("btn-backup-prune");
+      btn.disabled = true;
+      try {
+        const r = await api("/api/backup/prune", {
+          method: "POST",
+          body: JSON.stringify({ confirmed: true, keep_last: 5 }),
+        });
+        if (r.standalone) {
+          toast(r.note || "请在电脑主机端管理快照", "info");
+        } else if (r.ok) {
+          const n = Array.isArray(r.removed) ? r.removed.length : 0;
+          toast(n ? `已清理 ${n} 份旧快照，保留最新 ${r.kept.length} 份` : "快照数量在 5 份以内，无需清理", "ok");
+          await refreshBackupCard();
+        } else {
+          toast(r.error || "清理失败", "err");
+        }
+      } catch {
+        toast("清理旧快照失败", "err");
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
   $("btn-check-update").onclick = () => checkAndPromptOta({ silent: false });
   $("btn-ota-sheet-go").onclick = (e) => {
     const url = $("btn-ota-sheet-go").dataset.apkUrl || $("btn-ota-sheet-go").href;
@@ -179,5 +275,5 @@ window.createSettingsViewUI = function createSettingsViewUI({
     if (e.target === $("ota-update-sheet")) $("ota-update-sheet").classList.add("hidden");
   };
 
-  return { renderSettingsPage, refreshLanDoctor, refreshApkRelayCard, saveSetting, checkAndPromptOta };
+  return { renderSettingsPage, refreshLanDoctor, refreshApkRelayCard, refreshBackupCard, saveSetting, checkAndPromptOta };
 };

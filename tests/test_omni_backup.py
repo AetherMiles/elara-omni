@@ -105,6 +105,38 @@ class TestOmniBackup(unittest.TestCase):
             self.assertEqual(pruned["removed"], ["snap_0"])
             self.assertFalse((bk_root / "snap_0").exists())
 
+            listed = backup_omni.list_omni_backups(bk_root)
+            self.assertEqual(len(listed), 2)
+            self.assertEqual(listed[0]["name"], "snap_2")
+            self.assertGreater(listed[0]["file_count"], 0)
+
+            nxt = backup_omni.next_backup_destination(bk_root, prefix="omni")
+            self.assertFalse(nxt.exists())
+            self.assertEqual(nxt.parent, bk_root)
+
+    def test_backup_routes_and_settings_ui_present(self) -> None:
+        from elara_omni.router import OmniRouter
+        from elara_omni.routes.system_host_routes import register_system_host_routes
+
+        router = OmniRouter()
+        register_system_host_routes(router, engine=object())
+        for method, path in (
+            ("GET", "/api/backup/status"),
+            ("POST", "/api/backup/create"),
+            ("POST", "/api/backup/prune"),
+        ):
+            self.assertIsNotNone(router.match(method, path), f"missing route {method} {path}")
+
+        web = PROJECT_ROOT / "elara_omni" / "web"
+        html = (web / "index.html").read_text(encoding="utf-8")
+        settings_js = (web / "settings_view.js").read_text(encoding="utf-8")
+        mob_js = (web / "mobile_local_backend.js").read_text(encoding="utf-8")
+        self.assertIn('id="set-backup-card"', html)
+        self.assertIn('id="btn-backup-now"', html)
+        self.assertIn("/api/backup/create", settings_js)
+        self.assertIn("/api/backup/prune", settings_js)
+        self.assertIn("/api/backup/status", mob_js)
+
 
 if __name__ == "__main__":
     unittest.main()

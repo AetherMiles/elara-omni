@@ -25,7 +25,15 @@ from elara_omni.apk_relay import (
     launch_firewall_fixer,
     run_adb_reverse,
 )
-from elara_omni.config import CHANNEL_PRESETS, get_build_info, get_lan_ip
+from elara_omni.backup_service import (
+    create_omni_backup,
+    default_backup_root,
+    list_omni_backups,
+    next_backup_destination,
+    prune_omni_backups,
+    validate_omni_backup,
+)
+from elara_omni.config import CHANNEL_PRESETS, DATA_DIR, get_build_info, get_lan_ip
 from elara_omni.pairing import (
     _HANDOFF_TTL_SECONDS,
     create_devhub_handoff,
@@ -396,6 +404,59 @@ def register_system_host_routes(router: OmniRouter, engine: Any) -> None:
     @router.delete("/api/transfer/{tid}", owner="system")
     def _transfer_delete(ctx: RequestContext) -> None:
         ctx.send_json({"ok": TRANSFER_HUB.delete_item(ctx.params["tid"].strip("/"))})
+
+    @router.get("/api/backup/status", owner="system")
+    def _backup_status(ctx: RequestContext) -> None:
+        bk_root = default_backup_root()
+        snaps = list_omni_backups(bk_root, limit=12)
+        total_bytes = sum(int(s.get("total_bytes") or 0) for s in snaps)
+        ctx.send_json(
+            {
+                "ok": True,
+                "snapshot_count": len(snaps),
+                "total_bytes": total_bytes,
+                "latest": snaps[0] if snaps else None,
+                "snapshots": snaps,
+            }
+        )
+
+    @router.post("/api/backup/create", owner="system")
+    def _backup_create(ctx: RequestContext) -> None:
+        bk_root = default_backup_root()
+        try:
+            dest = next_backup_destination(bk_root, prefix="omni")
+            manifest = create_omni_backup(DATA_DIR, dest, include_secrets=False)
+            validate_omni_backup(dest)
+            snaps = list_omni_backups(bk_root, limit=12)
+            ctx.send_json(
+                {
+                    "ok": True,
+                    "name": dest.name,
+                    "file_count": len(manifest["files"]),
+                    "created_at": manifest["created_at"],
+                    "snapshots": snaps,
+                }
+            )
+        except (ValueError, OSError) as exc:
+            ctx.send_json({"ok": False, "error": f"备份失败：{exc}"}, status=500)
+
+    @router.post("/api/backup/prune", owner="system")
+    def _backup_prune(ctx: RequestContext) -> None:
+        body = ctx.read_json()
+        if not body.get("confirmed"):
+            ctx.send_json({"ok": False, "error": "清理旧快照需要显式确认"}, status=400)
+            return
+        keep_last = max(1, min(50, int(body.get("keep_last") or 5)))
+        bk_root = default_backup_root()
+        if not bk_root.is_dir():
+            ctx.send_json({"ok": True, "kept": [], "removed": [], "snapshots": []})
+            return
+        try:
+            res = prune_omni_backups(bk_root, keep_last=keep_last)
+            snaps = list_omni_backups(bk_root, limit=12)
+            ctx.send_json({"ok": True, **res, "snapshots": snaps})
+        except (ValueError, OSError) as exc:
+            ctx.send_json({"ok": False, "error": f"清理失败：{exc}"}, status=400)
 
     @router.get("/api/version/check", owner="system")
     def _version_check(ctx: RequestContext) -> None:
